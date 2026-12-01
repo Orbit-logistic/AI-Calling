@@ -15,7 +15,7 @@ export async function updateSession(request: NextRequest) {
           return request.cookies.getAll()
         },
         setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value, options }) => request.cookies.set(name, value))
+          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
           supabaseResponse = NextResponse.next({
             request,
           })
@@ -28,28 +28,25 @@ export async function updateSession(request: NextRequest) {
   )
 
   const code = request.nextUrl.searchParams.get('code')
-  
+
   if (code) {
-    // Exchange the code for a session
     const { error } = await supabase.auth.exchangeCodeForSession(code)
     if (!error) {
-      // Successfully authenticated! 
       let next = request.nextUrl.searchParams.get('next')
       if (!next) {
         if (request.nextUrl.pathname === '/update-password' || request.nextUrl.pathname === '/activate') {
-          next = request.nextUrl.pathname;
+          next = request.nextUrl.pathname
         } else {
-          next = '/admin';
+          next = '/admin'
         }
       }
-      
+
       const redirectUrl = request.nextUrl.clone()
       redirectUrl.pathname = next
       redirectUrl.searchParams.delete('code')
       redirectUrl.searchParams.delete('next')
       return NextResponse.redirect(redirectUrl)
     } else {
-      // Error exchanging code!
       const redirectUrl = request.nextUrl.clone()
       redirectUrl.pathname = '/login'
       redirectUrl.searchParams.delete('code')
@@ -58,21 +55,87 @@ export async function updateSession(request: NextRequest) {
     }
   }
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  const publicPrefixes = [
+    '/login',
+    '/register',
+    '/forgot-password',
+    '/update-password',
+    '/activate',
+    '/api/auth',
+    '/auth',
+    '/products',
+    '/solutions',
+    '/resources',
+    '/integrations',
+    '/pricing',
+    '/free-trial',
+    '/privacy-policy',
+    '/terms-and-conditions',
+    '/api/free-trial',
+    '/api/public',
+  ]
 
-  if (
-    !user &&
-    !request.nextUrl.pathname.startsWith('/login') &&
-    !request.nextUrl.pathname.startsWith('/register') &&
-    !request.nextUrl.pathname.startsWith('/forgot-password') &&
-    !request.nextUrl.pathname.startsWith('/update-password') &&
-    !request.nextUrl.pathname.startsWith('/activate') &&
-    !request.nextUrl.pathname.startsWith('/api/auth') &&
-    !request.nextUrl.pathname.startsWith('/auth') &&
-    request.nextUrl.pathname !== '/'
-  ) {
+  const isPublicPath =
+    request.nextUrl.pathname === '/' ||
+    publicPrefixes.some((prefix) => request.nextUrl.pathname.startsWith(prefix))
+
+  const isPrefetch =
+    request.headers.get('purpose') === 'prefetch' ||
+    request.headers.has('next-router-prefetch') ||
+    request.headers.get('x-middleware-prefetch') === '1'
+
+  const {
+    data: { session },
+  } = await supabase.auth.getSession()
+
+  const hasValidLocalSession =
+    Boolean(session?.user) && ((session?.expires_at ?? 0) * 1000 > Date.now() + 15000)
+
+  // Avoid hammering Supabase Auth & racing refresh tokens on parallel Link prefetches or unexpired active sessions
+  if (isPrefetch || hasValidLocalSession) {
+    if (!session?.user && !isPublicPath) {
+      const url = request.nextUrl.clone()
+      url.pathname = '/login'
+      return NextResponse.redirect(url)
+    }
+    return supabaseResponse
+  }
+
+  // Only perform remote getUser / refresh when local access token is absent or near expiry
+  let resolvedUser = session?.user ?? null
+  try {
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser()
+
+    if (user) {
+      resolvedUser = user
+    } else if (error) {
+      const msg = error.message?.toLowerCase() || ''
+      const isRefreshRace =
+        msg.includes('already used') ||
+        msg.includes('fetch') ||
+        msg.includes('network') ||
+        msg.includes('timeout') ||
+        (error.status !== undefined && error.status >= 500)
+
+      if (isRefreshRace && session?.user) {
+        // Preserve session across transient network/refresh-token races; do not return cookie-wiping response
+        return NextResponse.next({ request })
+      }
+      resolvedUser = null
+    } else {
+      resolvedUser = null
+    }
+  } catch {
+    if (session?.user) {
+      return NextResponse.next({ request })
+    }
+    resolvedUser = null
+  }
+
+  if (!resolvedUser && !isPublicPath) {
     const url = request.nextUrl.clone()
     url.pathname = '/login'
     return NextResponse.redirect(url)

@@ -1,52 +1,278 @@
-
 import { NextResponse } from 'next/server';
+import { resolveEngineConfig } from '@/lib/ai/resolveEngine';
+import { getGoogleAuthHeaders } from '@/lib/ai/googleAuth';
+import { buildOrganizationKnowledgeContext } from '@/lib/knowledge/urgentNotice';
+import { prisma } from '@/lib/db';
+import {
+  filterVoiceAudioTags,
+  stripVoiceAudioTags,
+  VOICE_CHARACTERS,
+  voiceProfileFromRecord,
+  type VoiceProfile,
+} from '@/lib/ai/voice-profile';
+
+function isGeminiEndpoint(url?: string | null, provider?: string | null): boolean {
+  const target = `${url || ''} ${provider || ''}`.toLowerCase();
+  return target.includes('generativelanguage.googleapis.com') || target.includes('gemini');
+}
+
+function isDialogflowEndpoint(url?: string | null, provider?: string | null): boolean {
+  const target = `${url || ''} ${provider || ''}`.toLowerCase();
+  return target.includes('dialogflow.googleapis.com') || target.includes('dialogflow');
+}
+
+function isOpenAIEndpoint(url?: string | null, provider?: string | null): boolean {
+  const target = `${url || ''} ${provider || ''}`.toLowerCase();
+  return target.includes('api.openai.com') || target.includes('openai');
+}
+
+function formatAgentResponse(text: string, profile: VoiceProfile | null) {
+  const speechText = filterVoiceAudioTags(
+    text,
+    profile?.audioTags || [],
+    Boolean(profile?.expressiveMode)
+  );
+  return { response: stripVoiceAudioTags(speechText), speechText };
+}
 
 export async function POST(req: Request) {
   try {
-    const { prompt, history, knowledgeContext } = await req.json();
-    
-    // Construct System Prompt with Knowledge Base
-    const systemPrompt = `You are a helpful AI assistant. You MUST reply in the Nepali language (Devanagari script) only. Keep your answers short and conversational (under 20 words if possible).
-    
-${knowledgeContext ? knowledgeContext : ''}`;
+    const body = await req.json();
+    const { prompt, history, knowledgeContext, organizationId } = body;
 
-    // Construct Messages Array
-    const messages = [
-      { role: "system", content: systemPrompt }
-    ];
+    let liveOrgKnowledge = '';
+    let voiceProfile: VoiceProfile | null = null;
+    if (organizationId && typeof organizationId === 'string') {
+      const [kbData, savedVoiceProfile] = await Promise.all([
+        buildOrganizationKnowledgeContext(organizationId),
+        prisma.voiceProfile.findUnique({ where: { organizationId } }),
+      ]);
+      liveOrgKnowledge = kbData.contextText;
+      voiceProfile = voiceProfileFromRecord(savedVoiceProfile);
+    }
 
-    if (history && history.length > 0) {
-      history.forEach((msg: any) => {
+    const mergedKnowledge = [liveOrgKnowledge, knowledgeContext ? String(knowledgeContext) : '']
+      .filter(Boolean)
+      .join('\n\n');
+    const audioTagGuidance =
+      voiceProfile?.expressiveMode && voiceProfile.audioTags.length > 0
+        ? `Use only these tags sparingly, at most one per reply, placed before the sentence they modify: ${voiceProfile.audioTags.map((tag) => `[${tag}]`).join(', ')}.`
+        : 'Do not use any audio tags in your replies.';
+    const selectedCharacter = VOICE_CHARACTERS.find(
+      (character) => character.id === voiceProfile?.character
+    );
+    const voiceCharacterGuidance = selectedCharacter
+      ? `Use the ${selectedCharacter.label} voice character in your wording and delivery.`
+      : '';
+
+    // Construct System Prompt with Urgent Notice Board & Knowledge Base
+    const systemPrompt = `You are a warm, friendly, professional AI receptionist. ${voiceCharacterGuidance} Start every reply with a short, natural acknowledgement in the caller's language; vary it naturally instead of repeating the same phrase. You MUST reply in the Nepali language (Devanagari script) unless the caller speaks English. Keep answers clear, conversational, and concise, as if speaking naturally to a caller. Do not use Markdown, headings, bullets, asterisks, hashtags, or decorative symbols because replies are spoken aloud. ${audioTagGuidance} Whenever the caller asks about today's notices, announcements, schedules, rules, or updates, check URGENT ACTIVE NOTICE BOARD first and answer using that exact information. If the caller asks to speak to a human agent or specific department extension, include [TRANSFER:EXT] at the end (for example [TRANSFER:100]).
+    
+${mergedKnowledge}`;
+
+    const config = await resolveEngineConfig('LLM', body);
+
+    // Google Dialogflow ES / CX
+    if (isDialogflowEndpoint(config.baseUrl, config.provider)) {
+      const cred = config.apiKey || process.env.GOOGLE_CLOUD_API_KEY || '';
+      const { headers: googleAuthHeaders, projectId } = await getGoogleAuthHeaders(cred);
+
+      if (!projectId && !config.baseUrl.includes('/projects/')) {
+        throw new Error('Dialogflow requires a Google Service Account JSON containing project_id');
+      }
+
+      const sessionId = organizationId || 'default-session';
+      const endpoint = config.baseUrl.includes(':detectIntent')
+        ? config.baseUrl
+        : `https://dialogflow.googleapis.com/v2/projects/${projectId}/agent/sessions/${sessionId}:detectIntent`;
+
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...googleAuthHeaders,
+        },
+        body: JSON.stringify({
+          queryInput: {
+            text: {
+              text: stripVoiceAudioTags(String(prompt || '')),
+              languageCode: config.modelId && config.modelId !== 'default' ? config.modelId : 'ne',
+            },
+          },
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error?.message || 'Failed to detect intent via Google Dialogflow');
+      }
+
+      const fulfillment =
+        data?.queryResult?.fulfillmentText ||
+        data?.queryResult?.responseMessages
+          ?.map((m: { text?: { text?: string[] } }) => (m.text?.text || []).join(' '))
+          .join(' ') ||
+        '';
+
+      return NextResponse.json(formatAgentResponse(
+        fulfillment || 'माफ गर्नुहोस्, मैले बुझ्न सकिन।',
+        voiceProfile
+      ));
+    }
+
+    const useGemini =
+      isGeminiEndpoint(config.baseUrl, config.provider) ||
+      (!config.baseUrl && !!process.env.GEMINI_API_KEY && !process.env.GROQ_API_KEY && !process.env.OPENAI_API_KEY);
+
+    if (useGemini) {
+      const geminiKey = config.apiKey || process.env.GEMINI_API_KEY || '';
+      const { headers: googleAuthHeaders } = await getGoogleAuthHeaders(
+        geminiKey,
+        ['https://www.googleapis.com/auth/generative-language']
+      );
+
+      const model = config.modelId && config.modelId !== 'default' ? config.modelId : 'gemini-3.0-flash';
+      const endpoint =
+        config.baseUrl && config.baseUrl.includes('generativelanguage.googleapis.com')
+          ? config.baseUrl
+          : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+      const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+      if (Array.isArray(history) && history.length > 0) {
+        for (const msg of history) {
+          contents.push({
+            role: msg.role === 'agent' ? 'model' : 'user',
+            parts: [{ text: stripVoiceAudioTags(String(msg.text || '')) }],
+          });
+        }
+      }
+      contents.push({ role: 'user', parts: [{ text: stripVoiceAudioTags(String(prompt || '')) }] });
+
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...googleAuthHeaders,
+        },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: systemPrompt }],
+          },
+          contents,
+          generationConfig: {
+            temperature: 0.5,
+          },
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        const geminiError = String(data.error?.message || 'Failed to generate response from Google Gemini');
+        const shouldFallback = !!process.env.GROQ_API_KEY && (response.status === 401 || response.status === 403);
+
+        if (shouldFallback) {
+          const messages = [{ role: 'system', content: systemPrompt }];
+          if (Array.isArray(history) && history.length > 0) {
+            history.forEach((msg: { role?: string; text?: string }) => {
+              messages.push({
+                role: msg.role === 'agent' ? 'assistant' : 'user',
+                content: stripVoiceAudioTags(String(msg.text || '')),
+              });
+            });
+          }
+          messages.push({ role: 'user', content: stripVoiceAudioTags(String(prompt || '')) });
+
+          const fallbackResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+            },
+            body: JSON.stringify({
+              model: 'openai/gpt-oss-20b',
+              messages,
+              temperature: 0.5,
+            }),
+          });
+          const fallbackData = await fallbackResponse.json();
+          if (fallbackResponse.ok) {
+            const fallbackReply = String(fallbackData.choices?.[0]?.message?.content || '').trim();
+            if (fallbackReply) {
+              return NextResponse.json(formatAgentResponse(fallbackReply, voiceProfile));
+            }
+          }
+        }
+
+        throw new Error(geminiError);
+      }
+
+      const replyText =
+        data?.candidates?.[0]?.content?.parts
+          ?.map((part: { text?: string }) => part.text || '')
+          .join('')
+          .trim() || '';
+
+      if (!replyText) {
+        throw new Error('Empty response returned by Google Gemini');
+      }
+
+      return NextResponse.json(formatAgentResponse(replyText, voiceProfile));
+    }
+
+    // OpenAI or Groq (OpenAI-compatible chat completions)
+    const messages = [{ role: 'system', content: systemPrompt }];
+
+    if (Array.isArray(history) && history.length > 0) {
+      history.forEach((msg: { role?: string; text?: string }) => {
         messages.push({
           role: msg.role === 'agent' ? 'assistant' : 'user',
-          content: msg.text
+          content: stripVoiceAudioTags(String(msg.text || '')),
         });
       });
     }
 
-    messages.push({ role: "user", content: prompt });
+    messages.push({ role: 'user', content: stripVoiceAudioTags(String(prompt || '')) });
 
-    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    const useOpenAI = isOpenAIEndpoint(config.baseUrl, config.provider);
+    const endpoint =
+      config.baseUrl ||
+      (useOpenAI ? 'https://api.openai.com/v1/chat/completions' : 'https://api.groq.com/openai/v1/chat/completions');
+    const apiKey =
+      config.apiKey ||
+      (useOpenAI ? process.env.OPENAI_API_KEY : process.env.GROQ_API_KEY) ||
+      '';
+    const model =
+      config.modelId && config.modelId !== 'default'
+        ? config.modelId
+        : useOpenAI
+          ? 'gpt-4o-mini'
+          : 'openai/gpt-oss-20b';
+
+    if (!apiKey) {
+      throw new Error(`${useOpenAI ? 'OpenAI' : 'Groq'} API key is not configured`);
+    }
+
+    const response = await fetch(endpoint, {
       method: 'POST',
-      headers: { 
+      headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${process.env.GROQ_API_KEY}`
+        'Authorization': `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: "openai/gpt-oss-20b",
-        messages: messages,
+        model,
+        messages,
         temperature: 0.5,
       }),
     });
-    
+
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.error?.message || 'Failed to generate response');
     }
 
-    // Return the format that our frontend expects (similar to Ollama's format)
-    return NextResponse.json({ response: data.choices[0].message.content });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(formatAgentResponse(String(data.choices[0].message.content || ''), voiceProfile));
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Script from 'next/script';
 import './globals.css';
 import { ThemeProvider } from '@/components/ThemeProvider';
 
@@ -15,9 +14,18 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="bg-gray-50 dark:bg-[#0a0a0b] text-slate-900 dark:text-slate-100 font-sans transition-colors duration-300">
-        <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
-          <main className="min-h-screen">
+      <body
+        suppressHydrationWarning
+        className="org-ethereal-bg text-[#1e1b4b] dark:text-slate-100 font-sans antialiased transition-colors duration-300 min-h-screen relative overflow-x-hidden"
+      >
+        <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden" aria-hidden="true">
+          <div className="absolute -top-28 left-[8%] w-[38rem] h-[38rem] bg-purple-400/22 rounded-full blur-[120px]" />
+          <div className="absolute top-[12%] -right-24 w-[36rem] h-[36rem] bg-sky-300/32 rounded-full blur-[130px]" />
+          <div className="absolute -bottom-32 left-[35%] w-[38rem] h-[34rem] bg-indigo-300/26 rounded-full blur-[130px]" />
+          <div className="absolute bottom-[10%] right-[10%] w-64 h-64 bg-rose-300/18 rounded-full blur-[95px]" />
+        </div>
+        <ThemeProvider>
+          <main suppressHydrationWarning className="min-h-screen relative z-10">
             {children}
           </main>
         </ThemeProvider>

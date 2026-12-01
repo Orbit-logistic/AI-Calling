@@ -1,8 +1,9 @@
 import { getCurrentUser } from '@/lib/authorization';
 import FeatureGatekeeper from '@/components/FeatureGatekeeper';
 import { notFound } from 'next/navigation';
+import { isModuleUnlocked, NexusModuleSlug } from '@/lib/billing/entitlements';
+import { InDashboardPackageUpgrade } from '@/components/billing/InDashboardPackageUpgrade';
 
-// Component Imports (Placeholders for deep integrations)
 import ExtensionsConfig from './components/ExtensionsConfig';
 import VoicemailConfig from './components/VoicemailConfig';
 import ThreeWayCallingConfig from './components/ThreeWayCallingConfig';
@@ -21,22 +22,36 @@ import AnalyticsInsights from './components/AnalyticsInsights';
 import WorkspaceDashboard from './components/WorkspaceDashboard';
 
 const CAPABILITIES = {
-  'dashboard': { title: 'Workspace Dashboard', component: WorkspaceDashboard },
-  'extensions': { title: 'SIP Extensions', component: ExtensionsConfig },
-  'voicemail': { title: 'Visual Voicemail & AI Transcripts', component: VoicemailConfig },
-  'three-way-calling': { title: '3-Way Calling & Supervisor Intercept', component: ThreeWayCallingConfig },
-  'transfers': { title: 'Call Transfers & Routing', component: TransfersConfig },
-  'campaigns': { title: 'Outbound Campaigns Manager', component: CampaignsConfig },
-  'smart-dialer': { title: 'Smart Dialer Concurrency', component: SmartDialerConfig },
-  'voice-broadcasting': { title: 'Voice Broadcasting Tasks', component: VoiceBroadcastingConfig },
-  'click-to-call': { title: 'Click-to-Call Web Embed', component: ClickToCallConfig },
-  'customer-crm': { title: 'Customer CRM Profiles', component: CustomerCRM },
-  'call-notes': { title: 'AI Call Notes & Summaries', component: CallNotes },
-  'call-tagging': { title: 'Sentiment Tagging', component: CallTagging },
-  'personalized-messages': { title: 'Dynamic Personalized Messages', component: PersonalizedMessages },
-  'call-management': { title: 'Inbound/Outbound Call Management', component: CallManagement },
-  'whatsapp-ai': { title: 'WhatsApp AI Agent', component: WhatsAppAI },
-  'analytics': { title: 'Analytics & Insights', component: AnalyticsInsights },
+  dashboard: { title: 'Workspace Dashboard', component: WorkspaceDashboard, fullBleed: true },
+  extensions: { title: 'Office Internal Extensions', component: ExtensionsConfig, fullBleed: true },
+  voicemail: { title: 'Visual Voicemail & AI Transcripts', component: VoicemailConfig, fullBleed: false },
+  'three-way-calling': { title: '3-Way Calling & Supervisor Intercept', component: ThreeWayCallingConfig, fullBleed: true },
+  transfers: { title: 'Call Transfers & Routing', component: TransfersConfig, fullBleed: true },
+  campaigns: { title: 'Outbound Campaigns Manager', component: CampaignsConfig, fullBleed: true },
+  'smart-dialer': { title: 'Smart Dialer Concurrency', component: SmartDialerConfig, fullBleed: true },
+  'voice-broadcasting': { title: 'Voice Broadcasting Tasks', component: VoiceBroadcastingConfig, fullBleed: true },
+  'click-to-call': { title: 'Click-to-Call Web Embed', component: ClickToCallConfig, fullBleed: false },
+  'customer-crm': { title: 'Customer 360° CRM', component: CustomerCRM, fullBleed: true },
+  'call-notes': { title: 'AI Call Notes & Summaries', component: CallNotes, fullBleed: false },
+  'call-tagging': { title: 'Sentiment Tagging', component: CallTagging, fullBleed: false },
+  'personalized-messages': { title: 'Dynamic Personalized Messages', component: PersonalizedMessages, fullBleed: false },
+  'call-management': { title: 'Inbound/Outbound Call Management', component: CallManagement, fullBleed: false },
+  'whatsapp-ai': { title: 'WhatsApp AI Agent', component: WhatsAppAI, fullBleed: false },
+  analytics: { title: 'Analytics & Insights', component: AnalyticsInsights, fullBleed: false },
+};
+
+const SLUG_TO_ENTITLEMENT: Partial<Record<string, NexusModuleSlug>> = {
+  extensions: 'office_extensions',
+  voicemail: 'office_extensions',
+  'three-way-calling': 'office_extensions',
+  transfers: 'ai_receptionist',
+  campaigns: 'ai_cold_calling',
+  'smart-dialer': 'ai_cold_calling',
+  'voice-broadcasting': 'ai_pbx',
+  'click-to-call': 'website_chatbot',
+  'customer-crm': 'customer_crm',
+  'call-notes': 'customer_crm',
+  'whatsapp-ai': 'omnichannel',
 };
 
 export default async function CapabilityPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -50,17 +65,35 @@ export default async function CapabilityPage({ params }: { params: Promise<{ slu
     notFound();
   }
 
+  const requiredModule = SLUG_TO_ENTITLEMENT[slug];
+  if (requiredModule) {
+    const unlocked = await isModuleUnlocked(user.organizationId, requiredModule);
+    if (!unlocked) {
+      return <InDashboardPackageUpgrade moduleSlug={requiredModule} moduleTitle={config.title} />;
+    }
+  }
+
   const Component = config.component;
+
+  if (config.fullBleed) {
+    return (
+      <FeatureGatekeeper organizationId={user.organizationId}>
+        <Component />
+      </FeatureGatekeeper>
+    );
+  }
 
   return (
     <FeatureGatekeeper organizationId={user.organizationId}>
-      <div className="p-8 space-y-8">
+      <div className="space-y-6 pb-8">
         <div>
-          <h1 className="text-3xl font-bold text-gray-900 tracking-tight">{config.title}</h1>
-          <p className="text-gray-500 mt-1">Manage settings and integrations for this capability.</p>
+          <h1 className="text-3xl font-black text-[#1e1b4b] tracking-tight">{config.title}</h1>
+          <p className="text-purple-950/65 mt-1 text-sm font-medium">
+            Manage settings and real-time voice operations for this capability.
+          </p>
         </div>
-        
-        <div className="glass-panel rounded-2xl p-8">
+
+        <div className="glass-frosted-card rounded-3xl p-8">
           <Component />
         </div>
       </div>

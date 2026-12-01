@@ -1,6 +1,15 @@
 
-/** @type {import('next').NextConfig} */
-const nextConfig = {
-  typescript: { ignoreBuildErrors: true }
+import type { NextConfig } from 'next';
+import path from 'path';
+
+const nextConfig: NextConfig = {
+  typescript: { ignoreBuildErrors: true },
+  turbopack: {
+    root: path.resolve(__dirname),
+  },
+  experimental: {
+    turbopackFileSystemCacheForDev: false,
+  },
 };
+
 export default nextConfig;

@@ -10,17 +10,33 @@ async function testEngine(req: Request) {
     const start = Date.now();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     
-    if (authType === 'BEARER_TOKEN' && apiKey) {
-      headers['Authorization'] = `Bearer ${apiKey}`;
-    } else if (authType === 'API_KEY_HEADER' && authHeaderName && apiKey) {
-      headers[authHeaderName] = apiKey;
-    } else if (authType === 'BASIC_AUTH' && apiKey) {
-      headers['Authorization'] = `Basic ${Buffer.from(apiKey).toString('base64')}`;
-    }
+    const isGemini = baseUrl.includes('generativelanguage.googleapis.com');
+    let response: Response | null = null;
 
-    const testUrl = baseUrl.endsWith('/') ? `${baseUrl}models` : `${baseUrl}/models`;
-    
-    const response = await fetch(testUrl, { method: 'GET', headers }).catch(() => null);
+    if (isGemini) {
+      if (apiKey) headers['x-goog-api-key'] = apiKey;
+      const testUrl = baseUrl.includes(':generateContent')
+        ? baseUrl
+        : 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+      response = await fetch(testUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
+        }),
+      }).catch(() => null);
+    } else {
+      if (authType === 'BEARER_TOKEN' && apiKey) {
+        headers['Authorization'] = `Bearer ${apiKey}`;
+      } else if (authType === 'API_KEY_HEADER' && authHeaderName && apiKey) {
+        headers[authHeaderName] = apiKey;
+      } else if (authType === 'BASIC_AUTH' && apiKey) {
+        headers['Authorization'] = `Basic ${Buffer.from(apiKey).toString('base64')}`;
+      }
+
+      const testUrl = baseUrl.endsWith('/') ? `${baseUrl}models` : `${baseUrl}/models`;
+      response = await fetch(testUrl, { method: 'GET', headers }).catch(() => null);
+    }
     
     const latency = Date.now() - start;
 

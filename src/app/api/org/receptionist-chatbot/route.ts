@@ -1,0 +1,207 @@
+import { NextResponse } from 'next/server';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/db';
+import { requireOrganizationMember } from '@/lib/authorization';
+
+export async function GET() {
+  try {
+    const user = await requireOrganizationMember();
+    if (!user.organizationId) {
+      return NextResponse.json({ error: 'Organization access required' }, { status: 403 });
+    }
+
+    const [
+      receptionistFeature,
+      chatbotFeature,
+      extensions,
+      kbCount,
+      pendingRemindersCount,
+      openTicketsCount,
+      org,
+    ] = await Promise.all([
+      prisma.featureConfiguration.findUnique({
+        where: {
+          organizationId_featureKey: {
+            organizationId: user.organizationId,
+            featureKey: 'TRANSFERS',
+          },
+        },
+      }),
+      prisma.featureConfiguration.findUnique({
+        where: {
+          organizationId_featureKey: {
+            organizationId: user.organizationId,
+            featureKey: 'CLICK_TO_CALL',
+          },
+        },
+      }),
+      prisma.officeExtension.findMany({
+        where: { organizationId: user.organizationId },
+        orderBy: { extensionNumber: 'asc' },
+        select: { id: true, extensionNumber: true, label: true, status: true },
+      }),
+      prisma.knowledgeBase.count({ where: { organizationId: user.organizationId } }),
+      prisma.crmReminder.count({
+        where: { organizationId: user.organizationId, status: 'PENDING' },
+      }),
+      prisma.crmTicket.count({
+        where: { organizationId: user.organizationId, status: 'OPEN' },
+      }),
+      prisma.organization.findUnique({
+        where: { id: user.organizationId },
+        select: { id: true, name: true },
+      }),
+    ]);
+
+    return NextResponse.json({
+      organizationId: user.organizationId,
+      organizationName: org?.name || 'Organization',
+      extensions,
+      stats: {
+        kbCount,
+        pendingRemindersCount,
+        openTicketsCount,
+      },
+      receptionist: {
+        enabled: receptionistFeature?.isEnabledByAdmin ?? true,
+        config: {
+          greeting:
+            'नमस्ते! स्वागत छ। तपाईं कुन सेवा वा विभागको बारेमा बुझ्न चाहनुहुन्छ? आवश्यक परे म तपाईंको कल सिधै सम्बन्धित डेस्कमा पठाइदिनेछु।',
+          language: 'ne-NP',
+          voiceTonePreset: 'neutral',
+          afterHoursAutoAnswer: true,
+          firstRingPickup: true,
+          defaultTransferExt: extensions[0]?.extensionNumber || '',
+          autoBookReminders: true,
+          autoCreateTickets: true,
+          workingHours: '10:00 - 17:00',
+          ...((receptionistFeature?.configData as Record<string, unknown>) || {}),
+        },
+      },
+      chatbot: {
+        enabled: chatbotFeature?.isEnabledByAdmin ?? true,
+        config: (chatbotFeature?.configData as Record<string, unknown>) || {
+          widgetTitle: `${org?.name || 'Nexus'} AI Assistant`,
+          welcomeMessage:
+            'Hello! Ask anything by voice or chat about our services, timings, or follow-ups.',
+          language: 'bilingual',
+          voiceEnabled: true,
+          chatEnabled: true,
+          syncToCrm: true,
+          allowedDomain: '',
+        },
+      },
+    });
+  } catch (error) {
+    console.error('[GET /api/org/receptionist-chatbot]', error);
+    return NextResponse.json({ error: 'Unauthorized or failed to load config' }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const user = await requireOrganizationMember();
+    if (!user.organizationId) {
+      return NextResponse.json({ error: 'Organization access required' }, { status: 403 });
+    }
+
+    const body = (await request.json()) as {
+      section?: 'receptionist' | 'website-chatbot';
+      enabled?: boolean;
+      config?: Record<string, unknown>;
+    };
+
+    if (body.section !== 'receptionist' && body.section !== 'website-chatbot') {
+      return NextResponse.json({ error: 'Invalid section' }, { status: 400 });
+    }
+
+    const featureKey = body.section === 'receptionist' ? 'TRANSFERS' : 'CLICK_TO_CALL';
+    const existingFeature = await prisma.featureConfiguration.findUnique({
+      where: {
+        organizationId_featureKey: {
+          organizationId: user.organizationId,
+          featureKey,
+        },
+      },
+      select: { configData: true },
+    });
+    const existingConfig =
+      existingFeature?.configData &&
+      typeof existingFeature.configData === 'object' &&
+      !Array.isArray(existingFeature.configData)
+        ? (existingFeature.configData as Record<string, unknown>)
+        : {};
+    const configData = {
+      ...existingConfig,
+      ...(body.config || {}),
+    } as Prisma.InputJsonObject;
+
+    const saved = await prisma.featureConfiguration.upsert({
+      where: {
+        organizationId_featureKey: {
+          organizationId: user.organizationId,
+          featureKey,
+        },
+      },
+      update: {
+        isEnabledByAdmin: body.enabled ?? true,
+        configData,
+      },
+      create: {
+        organizationId: user.organizationId,
+        featureKey,
+        isEnabledByAdmin: body.enabled ?? true,
+        isUnlockedByPayment: true,
+        configData,
+      },
+    });
+
+    // Also sync Receptionist settings straight into primary AIAgent & Organization businessHours for live SIP calls
+    if (body.section === 'receptionist' && body.config) {
+      const cfg = body.config as {
+        greeting?: string;
+        workingHours?: string;
+        defaultTransferExt?: string;
+      };
+      const firstAgent = await prisma.aIAgent.findFirst({
+        where: { organizationId: user.organizationId },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      });
+      if (firstAgent) {
+        await prisma.aIAgent.update({
+          where: { id: firstAgent.id },
+          data: {
+            ...(cfg.greeting ? { greeting: String(cfg.greeting) } : {}),
+            ...(cfg.defaultTransferExt !== undefined
+              ? { fallbackTarget: cfg.defaultTransferExt ? `Ext ${cfg.defaultTransferExt}` : 'Voicemail' }
+              : {}),
+          },
+        });
+      }
+      if (cfg.workingHours) {
+        const match = String(cfg.workingHours).match(/(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})/);
+        if (match) {
+          await prisma.organization.update({
+            where: { id: user.organizationId },
+            data: {
+              businessHours: {
+                start: match[1].padStart(5, '0'),
+                end: match[2].padStart(5, '0'),
+              },
+            },
+          });
+        }
+      }
+    }
+
+    return NextResponse.json({
+      ok: true,
+      enabled: saved.isEnabledByAdmin,
+      config: saved.configData,
+    });
+  } catch (error) {
+    console.error('[POST /api/org/receptionist-chatbot]', error);
+    return NextResponse.json({ error: 'Failed to save configuration' }, { status: 500 });
+  }
+}

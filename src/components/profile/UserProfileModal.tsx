@@ -1,56 +1,86 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { X, Moon, Sun, User, Mail, Phone, Camera, Briefcase, Building2 } from 'lucide-react';
-import { useTheme } from 'next-themes';
+import React, { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
+import {
+  Briefcase,
+  Building2,
+  Camera,
+  CheckCircle2,
+  Mail,
+  Moon,
+  Phone,
+  Sparkles,
+  Sun,
+  Upload,
+  User,
+  X,
+} from 'lucide-react';
+import { useTheme } from '@/components/ThemeProvider';
 import { createClient } from '@/utils/supabase/client';
 import { Button } from '@/components/Button';
 
-export function UserProfileModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+export function UserProfileModal({
+  isOpen,
+  onClose,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+}) {
   const { theme, setTheme } = useTheme();
   const [loading, setLoading] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [fetching, setFetching] = useState(true);
-  const [mounted, setMounted] = useState(false);
-  const [formData, setFormData] = useState({ 
-    name: '', email: '', phone: '', avatarUrl: '', jobTitle: '', department: ''
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [formData, setFormData] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    avatarUrl: '',
+    jobTitle: '',
+    department: '',
   });
   const [userRole, setUserRole] = useState('');
   const [orgName, setOrgName] = useState('');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const supabase = createClient();
 
-  useEffect(() => { setMounted(true); }, []);
-
   useEffect(() => {
-    if (isOpen) {
-      setFetching(true);
-      
-      // Fetch Supabase Auth Data
-      supabase.auth.getUser().then(({ data: { user } }) => {
-        if (user) {
-          setFormData({
-            name: user.user_metadata?.name || '',
-            email: user.email || '',
-            phone: user.user_metadata?.phone || '',
-            avatarUrl: user.user_metadata?.avatarUrl || '',
-            jobTitle: user.user_metadata?.jobTitle || '',
-            department: user.user_metadata?.department || ''
-          });
-          
-          // Fetch Prisma Data for Role & Org
-          fetch('/api/user/profile')
-            .then(res => res.json())
-            .then(data => {
-              setUserRole(data?.role || '');
-              setOrgName(data?.organization?.name || 'Unassigned');
-            })
-            .finally(() => setFetching(false));
-        } else {
-          setFetching(false);
-        }
+    if (!isOpen) return;
+    let active = true;
+
+    Promise.all([
+      supabase.auth.getUser(),
+      fetch('/api/user/profile', { cache: 'no-store' }).then((res) =>
+        res.ok ? res.json() : null
+      ),
+    ])
+      .then(([{ data: authData }, dbProfile]) => {
+        if (!active) return;
+        const sbUser = authData?.user;
+        const meta = sbUser?.user_metadata || {};
+        setFeedback(null);
+        setFormData({
+          name: dbProfile?.name || meta.name || '',
+          email: dbProfile?.email || sbUser?.email || '',
+          phone: dbProfile?.phone || meta.phone || '',
+          avatarUrl: dbProfile?.avatarUrl || meta.avatarUrl || '',
+          jobTitle: meta.jobTitle || '',
+          department: meta.department || '',
+        });
+        setUserRole(dbProfile?.role || '');
+        setOrgName(dbProfile?.organization?.name || 'Unassigned');
+      })
+      .finally(() => {
+        if (active) setFetching(false);
       });
-    }
-  }, [isOpen]);
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, supabase.auth]);
 
   if (!isOpen) return null;
 
@@ -58,178 +88,302 @@ export function UserProfileModal({ isOpen, onClose }: { isOpen: boolean; onClose
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
+  const handlePhotoUpload = async (file: File | null) => {
+    if (!file) return;
+    setUploadingPhoto(true);
+    setFeedback(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/user/profile', {
+        method: 'POST',
+        body: fd,
+      });
+      const out = (await res.json()) as { success?: boolean; avatarUrl?: string; error?: string };
+      if (!res.ok || !out.avatarUrl) {
+        setFeedback({ type: 'err', text: out.error || 'Failed to upload photo.' });
+        return;
+      }
+      setFormData((prev) => ({ ...prev, avatarUrl: out.avatarUrl || prev.avatarUrl }));
+      await supabase.auth.updateUser({
+        data: { avatarUrl: out.avatarUrl },
+      });
+      setFeedback({ type: 'ok', text: 'Profile photo uploaded & saved!' });
+    } finally {
+      setUploadingPhoto(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    
-    // Update Supabase Auth metadata
-    const { error } = await supabase.auth.updateUser({
-      email: formData.email,
-      data: { 
-        name: formData.name, 
-        phone: formData.phone, 
-        avatarUrl: formData.avatarUrl,
-        jobTitle: formData.jobTitle,
-        department: formData.department
-      }
-    });
-    
-    if (error) {
-      alert('Error updating profile: ' + error.message);
-      setLoading(false);
-      return;
-    }
+    setFeedback(null);
 
-    // Update Prisma User (name, phone, avatarUrl are stored there too)
-    await fetch('/api/user/profile', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: formData.name,
+    try {
+      const { error } = await supabase.auth.updateUser({
         email: formData.email,
-        phone: formData.phone,
-        avatarUrl: formData.avatarUrl
-      })
-    });
+        data: {
+          name: formData.name,
+          phone: formData.phone,
+          avatarUrl: formData.avatarUrl,
+          jobTitle: formData.jobTitle,
+          department: formData.department,
+        },
+      });
 
-    alert('Profile updated successfully!');
-    setLoading(false);
-    onClose();
+      if (error) {
+        setFeedback({ type: 'err', text: 'Error updating profile: ' + error.message });
+        return;
+      }
+
+      const dbRes = await fetch('/api/user/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: formData.name,
+          phone: formData.phone,
+          avatarUrl: formData.avatarUrl,
+        }),
+      });
+      if (!dbRes.ok) {
+        setFeedback({ type: 'err', text: 'Failed to save profile to database.' });
+        return;
+      }
+
+      setFeedback({ type: 'ok', text: 'Profile updated successfully!' });
+      setTimeout(() => {
+        onClose();
+      }, 700);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-gray-900/40 dark:bg-slate-950/60 backdrop-blur-md">
-      <div className="w-full max-w-2xl glass-card rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="flex justify-between items-center p-6 border-b border-gray-100/20 dark:border-white/10 bg-white/20 dark:bg-slate-900/30">
-          <h2 className="text-xl font-bold text-gray-900 dark:text-white">Profile & Settings</h2>
-          <button onClick={onClose} className="p-2 rounded-full text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-200 dark:hover:bg-slate-800 transition-colors">
-            <X className="w-5 h-5" />
+    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-[#140e36]/55 backdrop-blur-md">
+      <div className="w-full max-w-2xl crystal-glass-box rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] text-[#1e1b4b]">
+        {/* Curved Header */}
+        <div className="flex justify-between items-center p-5 sm:p-6 border-b border-purple-900/10 bg-white/55">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-2xl bg-gradient-to-br from-purple-700 to-violet-600 text-white flex items-center justify-center shadow-sm">
+              <Sparkles className="w-4 h-4" />
+            </span>
+            <div>
+              <h2 className="text-lg sm:text-xl font-black text-[#1e1b4b]">Profile &amp; Settings</h2>
+              <p className="text-[11px] font-semibold text-purple-950/65">
+                Manage personal identity, uploaded avatar, and workspace theme
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-full bg-white/80 border border-purple-200 text-purple-900 hover:bg-purple-50 transition-colors"
+          >
+            <X className="w-4 h-4" />
           </button>
         </div>
-        
+
         {fetching ? (
-          <div className="p-12 text-center text-gray-500 font-medium">Loading profile data...</div>
+          <div className="p-12 text-center text-xs font-bold text-purple-900">
+            Loading profile data...
+          </div>
         ) : (
-          <div className="flex-1 overflow-y-auto p-6 md:p-8">
-            <form onSubmit={handleSubmit} className="space-y-8">
-              
-              {/* Top Section: Avatar & System Role */}
-              <div className="flex flex-col md:flex-row gap-8 items-start">
-                <div className="flex flex-col items-center gap-3">
-                  <div className="relative group cursor-pointer">
+          <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
+            {feedback && (
+              <div
+                className={`crystal-glass-box rounded-2xl px-4 py-3 text-xs font-extrabold flex items-center gap-2 border ${
+                  feedback.type === 'ok'
+                    ? 'border-emerald-300 text-emerald-800 bg-emerald-50/90'
+                    : 'border-rose-300 text-rose-800 bg-rose-50/90'
+                }`}
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{feedback.text}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-5">
+              {/* Top Profile Hero Card */}
+              <div className="crystal-glass-box rounded-3xl p-5 flex flex-col sm:flex-row gap-5 items-center sm:items-start">
+                <div className="flex flex-col items-center gap-2.5 shrink-0">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={(e) => void handlePhotoUpload(e.target.files?.[0] || null)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="relative group cursor-pointer rounded-full focus:outline-none"
+                    title="Click to upload profile photo"
+                  >
                     {formData.avatarUrl ? (
-                      <img src={formData.avatarUrl} alt="Avatar" className="w-28 h-28 rounded-full object-cover border-4 border-white dark:border-slate-800 shadow-md" />
+                      <Image
+                        src={formData.avatarUrl}
+                        alt="Profile Avatar"
+                        width={96}
+                        height={96}
+                        unoptimized
+                        className="w-24 h-24 rounded-full object-cover border-4 border-white shadow-md"
+                      />
                     ) : (
-                      <div className="w-28 h-28 rounded-full bg-indigo-50 dark:bg-slate-800 border-4 border-white dark:border-slate-800 shadow-md flex items-center justify-center">
-                        <User className="w-10 h-10 text-indigo-300 dark:text-slate-500" />
+                      <div className="w-24 h-24 rounded-full bg-purple-100 border-4 border-white shadow-md flex items-center justify-center">
+                        <User className="w-9 h-9 text-purple-600" />
                       </div>
                     )}
-                    <div className="absolute inset-0 bg-black/40 rounded-full opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <div className="absolute inset-0 bg-[#1e1b4b]/50 rounded-full opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                       <Camera className="w-6 h-6 text-white" />
                     </div>
-                  </div>
-                  <input 
-                    name="avatarUrl"
-                    value={formData.avatarUrl}
-                    onChange={handleChange}
-                    placeholder="Image URL..."
-                    className="w-32 text-center text-xs bg-gray-50 dark:bg-slate-950 border border-gray-200 dark:border-slate-700 text-gray-600 dark:text-gray-300 rounded-md px-2 py-1 outline-none focus:border-indigo-500"
-                  />
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-3 py-1.5 rounded-xl bg-white/90 border border-purple-300 hover:bg-purple-50 text-[11px] font-black text-purple-900 inline-flex items-center gap-1.5 shadow-sm"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>{uploadingPhoto ? 'Uploading...' : 'Upload Photo'}</span>
+                  </button>
                 </div>
 
-                <div className="flex-1 space-y-4">
+                <div className="flex-1 text-center sm:text-left space-y-2.5 min-w-0">
                   <div>
-                    <h3 className="text-2xl font-bold text-gray-900 dark:text-white">{formData.name || 'No Name Set'}</h3>
-                    <p className="text-gray-500 dark:text-slate-400">{formData.email}</p>
+                    <h3 className="text-xl font-black text-[#1e1b4b] truncate">
+                      {formData.name || 'No Name Set'}
+                    </h3>
+                    <p className="text-xs font-semibold text-purple-950/70 truncate">
+                      {formData.email}
+                    </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <span className="inline-flex px-3 py-1 bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300 text-xs font-bold rounded-full uppercase tracking-wide">
-                      System Role: {userRole || 'VIEWER'}
+                  <div className="flex flex-wrap justify-center sm:justify-start gap-2">
+                    <span className="inline-flex px-3 py-1 bg-purple-700/12 border border-purple-500/25 text-purple-900 text-[10px] font-black rounded-full uppercase tracking-wider">
+                      Role: {userRole || 'MEMBER'}
                     </span>
-                    <span className="inline-flex px-3 py-1 bg-gray-100 text-gray-700 dark:bg-slate-800 dark:text-slate-300 text-xs font-bold rounded-full uppercase tracking-wide">
+                    <span className="inline-flex px-3 py-1 bg-white/85 border border-purple-200 text-[#1e1b4b] text-[10px] font-black rounded-full uppercase tracking-wider">
                       Org: {orgName}
                     </span>
                   </div>
                 </div>
-                
-                {/* Theme Toggle */}
-                {mounted && (
-                  <div className="hidden md:flex flex-col items-center gap-2 bg-gray-50 dark:bg-slate-800/50 p-3 rounded-2xl border border-gray-100 dark:border-white/5">
-                    <span className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">Theme</span>
-                    <button 
-                      type="button"
-                      onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                      className="p-3 rounded-xl bg-white dark:bg-slate-700 text-gray-800 dark:text-white shadow-sm border border-gray-200 dark:border-slate-600 hover:border-indigo-500 transition-colors"
-                    >
-                      {theme === 'dark' ? <Sun className="w-5 h-5 text-amber-400" /> : <Moon className="w-5 h-5 text-indigo-600" />}
-                    </button>
-                  </div>
-                )}
-              </div>
 
-              {/* Form Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 bg-gray-50 dark:bg-slate-900/50 p-6 rounded-2xl border border-gray-100 dark:border-white/5">
-                
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Full Name</label>
-                  <div className="relative">
-                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                    <input name="name" value={formData.name} onChange={handleChange} className="w-full bg-white dark:bg-slate-950 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white rounded-xl pl-10 pr-4 py-2.5 focus:ring-2 focus:ring-indigo-500 outline-none transition-all" />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Phone Number</label>
-                  <div className="relative">
-                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                    <input name="phone" value={formData.phone} onChange={handleChange} className="w-full bg-white dark:bg-slate-950 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white rounded-xl pl-10 pr-4 py-2.5 focus:ring-2 focus:ring-indigo-500 outline-none transition-all" />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Job Title / Designation</label>
-                  <div className="relative">
-                    <Briefcase className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                    <input name="jobTitle" placeholder="e.g. Accountant, IT Admin..." value={formData.jobTitle} onChange={handleChange} className="w-full bg-white dark:bg-slate-950 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white rounded-xl pl-10 pr-4 py-2.5 focus:ring-2 focus:ring-indigo-500 outline-none transition-all" />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Department / Office</label>
-                  <div className="relative">
-                    <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                    <input name="department" placeholder="e.g. Finance, Support..." value={formData.department} onChange={handleChange} className="w-full bg-white dark:bg-slate-950 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white rounded-xl pl-10 pr-4 py-2.5 focus:ring-2 focus:ring-indigo-500 outline-none transition-all" />
-                  </div>
-                </div>
-
-                <div className="md:col-span-2 space-y-1.5">
-                  <label className="text-xs font-bold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Email Address</label>
-                  <div className="relative">
-                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                    <input name="email" type="email" value={formData.email} onChange={handleChange} className="w-full bg-white dark:bg-slate-950 border border-gray-200 dark:border-white/10 text-gray-900 dark:text-white rounded-xl pl-10 pr-4 py-2.5 focus:ring-2 focus:ring-indigo-500 outline-none transition-all" />
-                  </div>
-                  <p className="text-[10px] text-gray-500 mt-1">* Note: Changing email will require verification.</p>
-                </div>
-              </div>
-
-              {mounted && (
-                <div className="md:hidden flex items-center justify-between bg-gray-50 dark:bg-slate-800/50 p-4 rounded-xl border border-gray-100 dark:border-white/5">
-                  <span className="text-sm font-bold text-gray-700 dark:text-slate-300">App Theme</span>
-                  <button 
+                <div className="crystal-glass-box rounded-2xl p-3 flex flex-col items-center gap-1.5 shrink-0">
+                  <span className="text-[10px] font-black text-purple-950/65 uppercase">
+                    Theme
+                  </span>
+                  <button
                     type="button"
                     onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                    className="p-2 rounded-lg bg-white dark:bg-slate-700 text-gray-800 dark:text-white border border-gray-200 dark:border-slate-600"
+                    className="p-2.5 rounded-xl bg-white border border-purple-200 text-purple-900 shadow-sm hover:border-purple-500 transition-colors"
                   >
-                    {theme === 'dark' ? <Sun className="w-5 h-5 text-amber-400" /> : <Moon className="w-5 h-5 text-indigo-600" />}
+                    {theme === 'dark' ? (
+                      <Sun className="w-4 h-4 text-amber-500" />
+                    ) : (
+                      <Moon className="w-4 h-4 text-purple-700" />
+                    )}
                   </button>
                 </div>
-              )}
+              </div>
 
-              <div className="pt-4 flex justify-end gap-3">
-                <Button type="button" onClick={onClose} className="bg-gray-100 hover:bg-gray-200 text-gray-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 font-bold px-6">
+              {/* Curved Form Card */}
+              <div className="crystal-glass-box rounded-3xl p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-black text-purple-950/70 uppercase tracking-wider">
+                    Full Name
+                  </label>
+                  <div className="relative">
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-purple-700/60" />
+                    <input
+                      name="name"
+                      value={formData.name}
+                      onChange={handleChange}
+                      placeholder="Enter your full name"
+                      className="w-full bg-white/90 border border-purple-200 text-[#1e1b4b] text-xs font-bold rounded-xl pl-9 pr-3 py-2.5 focus:border-purple-600 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-black text-purple-950/70 uppercase tracking-wider">
+                    Phone Number
+                  </label>
+                  <div className="relative">
+                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-purple-700/60" />
+                    <input
+                      name="phone"
+                      value={formData.phone}
+                      onChange={handleChange}
+                      placeholder="+977 98..."
+                      className="w-full bg-white/90 border border-purple-200 text-[#1e1b4b] text-xs font-bold rounded-xl pl-9 pr-3 py-2.5 focus:border-purple-600 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-black text-purple-950/70 uppercase tracking-wider">
+                    Job Title / Designation
+                  </label>
+                  <div className="relative">
+                    <Briefcase className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-purple-700/60" />
+                    <input
+                      name="jobTitle"
+                      placeholder="e.g. Administrator, Manager..."
+                      value={formData.jobTitle}
+                      onChange={handleChange}
+                      className="w-full bg-white/90 border border-purple-200 text-[#1e1b4b] text-xs font-bold rounded-xl pl-9 pr-3 py-2.5 focus:border-purple-600 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-black text-purple-950/70 uppercase tracking-wider">
+                    Department / Office
+                  </label>
+                  <div className="relative">
+                    <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-purple-700/60" />
+                    <input
+                      name="department"
+                      placeholder="e.g. Operations, Support..."
+                      value={formData.department}
+                      onChange={handleChange}
+                      className="w-full bg-white/90 border border-purple-200 text-[#1e1b4b] text-xs font-bold rounded-xl pl-9 pr-3 py-2.5 focus:border-purple-600 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="md:col-span-2 space-y-1">
+                  <label className="text-[11px] font-black text-purple-950/70 uppercase tracking-wider">
+                    Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-purple-700/60" />
+                    <input
+                      name="email"
+                      type="email"
+                      value={formData.email}
+                      onChange={handleChange}
+                      className="w-full bg-white/90 border border-purple-200 text-[#1e1b4b] text-xs font-bold rounded-xl pl-9 pr-3 py-2.5 focus:border-purple-600 outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-1">
+                <Button
+                  type="button"
+                  onClick={onClose}
+                  className="bg-white/85 border border-purple-200 hover:bg-purple-50 text-purple-900 font-black text-xs px-5 rounded-2xl"
+                >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={loading} className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-8 shadow-md">
+                <Button
+                  type="submit"
+                  disabled={loading || uploadingPhoto}
+                  className="bg-gradient-to-r from-purple-700 to-violet-700 hover:opacity-95 text-white font-black text-xs px-6 rounded-2xl shadow-lg"
+                >
                   {loading ? 'Saving...' : 'Save Profile Changes'}
                 </Button>
               </div>

@@ -1,45 +1,205 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/db';
+import { requireSuperAdmin, withAuth } from '@/lib/authorization';
+import { encryptSecret } from '@/lib/encryption';
+import { getPresetByKey } from '@/lib/ai/presets';
 
-const prisma = new PrismaClient();
+async function resolveOrCreateNodeId(
+  rawNodeId: string | null | undefined,
+  encryptedCreds: string | null
+): Promise<string | null> {
+  if (!rawNodeId) return null;
+  if (!rawNodeId.startsWith('preset:')) return rawNodeId;
 
-export async function POST(request: Request) {
+  const preset = getPresetByKey(rawNodeId.replace('preset:', ''));
+  if (!preset) return null;
+
+  const existing = await prisma.aIEngineConfig.findFirst({
+    where: {
+      category: preset.category,
+      OR: [{ providerName: preset.name }, { baseUrl: preset.endpoint }],
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (existing) return existing.id;
+
+  const isGoogle =
+    preset.endpoint.includes('googleapis.com') ||
+    preset.name.toLowerCase().includes('google') ||
+    preset.name.toLowerCase().includes('dialogflow');
+
+  const created = await prisma.aIEngineConfig.create({
+    data: {
+      providerName: preset.name,
+      category: preset.category,
+      providerType: 'CUSTOM_OPENSOURCE',
+      baseUrl: preset.endpoint,
+      authType: isGoogle && encryptedCreds ? 'API_KEY_HEADER' : 'BEARER_TOKEN',
+      apiKey: isGoogle && encryptedCreds ? encryptedCreds : '',
+      modelId: preset.modelId,
+      status: 'ACTIVE',
+    },
+  });
+  return created.id;
+}
+
+async function createSipTrunk(request: Request) {
+  await requireSuperAdmin();
   try {
     const data = await request.json();
-    
-    // Instead of global TelephonyProvider, insert into OrganizationSipTrunk
+
+    if (!data.organizationId) {
+      return NextResponse.json({ error: 'Organization is required' }, { status: 400 });
+    }
+
+    const rawCreds = typeof data.googleCredentialsJson === 'string' ? data.googleCredentialsJson.trim() : '';
+    if (rawCreds.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(rawCreds);
+        if (!parsed.client_email || !parsed.private_key) {
+          return NextResponse.json(
+            { error: 'Google Service Account JSON must include client_email and private_key' },
+            { status: 400 }
+          );
+        }
+      } catch {
+        return NextResponse.json({ error: 'Invalid Google Credentials JSON format' }, { status: 400 });
+      }
+    }
+
+    const encryptedCreds = rawCreds ? encryptSecret(rawCreds) : null;
+
+    const isIpTrunk =
+      data.connectionMode === 'IP_TO_IP_TRUNK_MODE' || data.connectionMode === 'IP_TO_IP_TRUNK';
+    const connectionMode = isIpTrunk ? 'IP_TO_IP_TRUNK_MODE' : 'SIP_REGISTER_MODE';
+    if (connectionMode === 'SIP_REGISTER_MODE' && !data.username) {
+      return NextResponse.json({ error: 'Auth username is required for SIP Register Mode' }, { status: 400 });
+    }
+
+    const [resolvedLlmNodeId, resolvedSttNodeId, resolvedTtsNodeId] = await Promise.all([
+      resolveOrCreateNodeId(data.aiEngineNodeId, encryptedCreds),
+      resolveOrCreateNodeId(data.sttNodeId, encryptedCreds),
+      resolveOrCreateNodeId(data.ttsNodeId, encryptedCreds),
+    ]);
+
     const trunk = await prisma.organizationSipTrunk.create({
       data: {
         organizationId: data.organizationId,
         providerLabel: data.providerLabel,
+        botProvider: data.botProvider || null,
+        aiEngineNodeId: resolvedLlmNodeId,
+        sttNodeId: resolvedSttNodeId,
+        ttsNodeId: resolvedTtsNodeId,
+        inboundExtension: data.inboundExtension || null,
+        audioCodec: data.audioCodec || 'PCMU',
+        maxConcurrentCalls: parseInt(data.maxConcurrentCalls, 10) || 10,
+        techPrefix: data.techPrefix ? String(data.techPrefix).trim() : '45454',
+        status: data.status || 'ACTIVE',
+        peerMonitoring: Boolean(data.peerMonitoring),
+        connectionMode,
+        encryptedCredentialsJson: encryptedCreds,
         host: data.host,
-        port: parseInt(data.port),
-        username: data.username,
-        // In real system, password should be encrypted
-        encryptedPassword: data.password,
-        didsJson: JSON.stringify(data.didNumbers.split(',').map((n: string) => n.trim()))
-      }
+        port: parseInt(data.port, 10) || 5060,
+        username: connectionMode === 'SIP_REGISTER_MODE' ? String(data.username || '') : null,
+        encryptedPassword:
+          connectionMode === 'SIP_REGISTER_MODE' && data.password
+            ? encryptSecret(String(data.password))
+            : null,
+        didsJson: JSON.stringify(
+          String(data.didNumbers || '')
+            .split(',')
+            .map((n: string) => n.trim())
+            .filter(Boolean)
+        ),
+      },
     });
 
-    return NextResponse.json({ success: true, trunk });
-  } catch (error: any) {
+    // Sync selected Global AI Nodes (STT / TTS / LLM) to this Organization's AI pipeline
+    const selectedNodeIds = [resolvedLlmNodeId, resolvedSttNodeId, resolvedTtsNodeId].filter(
+      (id): id is string => Boolean(id)
+    );
+
+    if (selectedNodeIds.length > 0) {
+      const globalNodes = await prisma.aIEngineConfig.findMany({
+        where: { id: { in: selectedNodeIds } },
+      });
+
+      if (globalNodes.length > 0) {
+        const categoriesToReplace = globalNodes.map((n) => n.category);
+        await prisma.organizationAiNode.deleteMany({
+          where: {
+            organizationId: data.organizationId,
+            nodeType: { in: categoriesToReplace },
+          },
+        });
+
+        await prisma.organizationAiNode.createMany({
+          data: globalNodes.map((n) => {
+            const isGoogle = `${n.providerName} ${n.baseUrl}`.toLowerCase().includes('google') ||
+              `${n.providerName} ${n.baseUrl}`.toLowerCase().includes('gemini') ||
+              `${n.providerName} ${n.baseUrl}`.toLowerCase().includes('dialogflow');
+            return {
+              organizationId: data.organizationId,
+              nodeType: n.category,
+              nodeName: n.providerName,
+              baseUrl: n.baseUrl,
+              // Prefer explicit Bot Credentials if uploaded for Google Cloud/Dialogflow, else Global Node's API key
+              encryptedAuthToken: (isGoogle && encryptedCreds) ? encryptedCreds : (n.apiKey || encryptedCreds || null),
+              modelId: n.modelId,
+            };
+          }),
+        });
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      trunk: {
+        id: trunk.id,
+        organizationId: trunk.organizationId,
+        providerLabel: trunk.providerLabel,
+        botProvider: trunk.botProvider,
+        aiEngineNodeId: trunk.aiEngineNodeId,
+        sttNodeId: trunk.sttNodeId,
+        ttsNodeId: trunk.ttsNodeId,
+        inboundExtension: trunk.inboundExtension,
+        audioCodec: trunk.audioCodec,
+        maxConcurrentCalls: trunk.maxConcurrentCalls,
+        techPrefix: trunk.techPrefix,
+        status: trunk.status,
+        peerMonitoring: trunk.peerMonitoring,
+        connectionMode: trunk.connectionMode,
+        host: trunk.host,
+        port: trunk.port,
+        username: trunk.username,
+        didsJson: trunk.didsJson,
+        hasCredentials: Boolean(trunk.encryptedCredentialsJson),
+      },
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Error saving SIP Trunk';
     console.error('Error saving SIP Trunk:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
-export async function DELETE(request: Request) {
+async function deleteSipTrunk(request: Request) {
+  await requireSuperAdmin();
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     if (!id) throw new Error('ID missing');
-    
+
     await prisma.organizationSipTrunk.delete({
-      where: { id }
+      where: { id },
     });
-    
+
     return NextResponse.json({ success: true });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to delete SIP Trunk';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
+
+export const POST = withAuth(createSipTrunk);
+export const DELETE = withAuth(deleteSipTrunk);

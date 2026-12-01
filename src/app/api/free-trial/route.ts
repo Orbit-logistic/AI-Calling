@@ -1,23 +1,111 @@
 import { NextResponse } from 'next/server';
+import { prisma } from '@/lib/db';
 
-export async function POST(req: Request) {
+interface TrialRequestBody {
+  fullName?: string;
+  designation?: string;
+  workEmail?: string;
+  mobilePhone?: string;
+  organizationName?: string;
+  industry?: string;
+  officeLandline?: string;
+  officialAddress?: string;
+  teamSize?: string;
+  websiteOrPan?: string;
+  authorizedConsent?: boolean;
+  requestType?: string;
+  selectedPlanSummary?: string;
+}
+
+export async function POST(request: Request) {
   try {
-    const data = await req.json();
-    
-    // Here we would typically save to database and send an email
-    // e.g. await sendEmail({ to: data.email, subject: "Welcome to Nexus Voice Trial" });
-    
-    // Simulate processing delay
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const body = (await request.json()) as TrialRequestBody;
 
-    console.log("Free trial form submitted:", data);
-    console.log(`Simulated sending confirmation email to: ${data.email}`);
+    const fullName = body.fullName?.trim() || '';
+    const designation = body.designation?.trim() || '';
+    const workEmail = body.workEmail?.trim().toLowerCase() || '';
+    const mobilePhone = body.mobilePhone?.trim() || '';
+    const organizationName = body.organizationName?.trim() || '';
+    const industry = body.industry?.trim() || '';
+    const officeLandline = body.officeLandline?.trim() || '';
+    const officialAddress = body.officialAddress?.trim() || '';
+    const teamSize = body.teamSize?.trim() || '';
+    const websiteOrPan = body.websiteOrPan?.trim() || '';
 
-    return NextResponse.json({ 
-      success: true, 
-      message: 'Thank you, your form has been submitted. A confirmation email has been sent to you.' 
+    if (
+      !fullName ||
+      !designation ||
+      !workEmail ||
+      !mobilePhone ||
+      !organizationName ||
+      !industry ||
+      !officeLandline ||
+      !officialAddress ||
+      !teamSize ||
+      !websiteOrPan ||
+      !body.authorizedConsent
+    ) {
+      return NextResponse.json(
+        { error: 'Please complete all mandatory personal and official organization fields.' },
+        { status: 400 }
+      );
+    }
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(workEmail)) {
+      return NextResponse.json(
+        { error: 'Please provide a valid work email address.' },
+        { status: 400 }
+      );
+    }
+
+    const nameParts = fullName.split(/\s+/);
+    const firstName = nameParts[0] || fullName;
+    const lastName = nameParts.slice(1).join(' ') || '-';
+    const reqLabel = body.requestType === 'DEMO' ? 'Demo Request' : 'Official Free Trial';
+    const selectedPlan = body.selectedPlanSummary?.trim();
+    const profilePayload = selectedPlan
+      ? `${reqLabel} • ${selectedPlan} • ${industry} • ${teamSize}`
+      : `${reqLabel} • ${industry} • ${teamSize}`;
+
+    const saved = await prisma.pendingRegistration.upsert({
+      where: { email: workEmail },
+      update: {
+        firstName,
+        lastName,
+        phone: `${mobilePhone} | Office: ${officeLandline}`,
+        companyName: organizationName,
+        website: websiteOrPan,
+        jobTitle: designation,
+        country: officialAddress,
+        pbxProfile: profilePayload,
+        status: 'PENDING',
+      },
+      create: {
+        firstName,
+        lastName,
+        email: workEmail,
+        phone: `${mobilePhone} | Office: ${officeLandline}`,
+        companyName: organizationName,
+        website: websiteOrPan,
+        jobTitle: designation,
+        country: officialAddress,
+        pbxProfile: profilePayload,
+        status: 'PENDING',
+      },
     });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+
+    return NextResponse.json({
+      ok: true,
+      id: saved.id,
+      organizationName: saved.companyName,
+      message: 'Official organization trial request received. Our team will review and activate your workspace shortly.',
+    });
+  } catch (error) {
+    console.error('[POST /api/free-trial] Error:', error);
+    return NextResponse.json(
+      { error: 'Failed to submit organization trial request. Please try again.' },
+      { status: 500 }
+    );
   }
 }

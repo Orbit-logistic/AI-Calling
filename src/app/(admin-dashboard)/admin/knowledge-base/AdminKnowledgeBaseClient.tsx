@@ -3,8 +3,19 @@
 import { useState } from 'react';
 import { Building2, Database, Phone, Link2, FileText, Globe, Upload, FileSpreadsheet, Plus, X, Search } from 'lucide-react';
 import { Button } from '@/components/Button';
+import VoiceCharacterSettings from '@/components/VoiceCharacterSettings';
 
-export function AdminKnowledgeBaseClient({ organizations }: { organizations: any[] }) {
+interface AdminKnowledgeBaseOrganization {
+  id: string;
+  name: string;
+  isActive: boolean;
+  organizationBalance?: { remainingMinutes: number | null } | null;
+  knowledgeBases: Array<{ id: string; name: string; createdAt: string | Date }>;
+  sips?: Array<{ id: string; phoneNumber: string; provider?: { name: string } | null }>;
+  voiceProfile?: unknown;
+}
+
+export function AdminKnowledgeBaseClient({ organizations }: { organizations: AdminKnowledgeBaseOrganization[] }) {
   const [selectedOrgId, setSelectedOrgId] = useState<string>('');
   const [search, setSearch] = useState('');
   
@@ -38,7 +49,7 @@ export function AdminKnowledgeBaseClient({ organizations }: { organizations: any
       } else {
         alert('Failed to add Knowledge Base');
       }
-    } catch (e) {
+    } catch {
       alert('Error occurred');
     } finally {
       setLoading(false);
@@ -94,6 +105,13 @@ export function AdminKnowledgeBaseClient({ organizations }: { organizations: any
         <div className="md:col-span-3">
           {selectedOrg ? (
             <div className="space-y-6">
+              <VoiceCharacterSettings
+                key={selectedOrg.id}
+                organizationId={selectedOrg.id}
+                initialProfile={selectedOrg.voiceProfile}
+                readOnly={false}
+              />
+
               {/* Top Overview Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="bg-white p-5 rounded-lg shadow-sm border border-gray-200">
@@ -112,7 +130,7 @@ export function AdminKnowledgeBaseClient({ organizations }: { organizations: any
                   </div>
                   {selectedOrg.sips && selectedOrg.sips.length > 0 ? (
                     <div className="mt-3 space-y-2">
-                      {selectedOrg.sips.map((sip: any) => (
+                      {selectedOrg.sips.map((sip) => (
                         <div key={sip.id} className="flex justify-between items-center text-sm border-b pb-1 last:border-0">
                           <span className="font-medium">{sip.phoneNumber}</span>
                           <span className="text-gray-500">{sip.provider?.name || 'Unknown'}</span>
@@ -147,7 +165,7 @@ export function AdminKnowledgeBaseClient({ organizations }: { organizations: any
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {selectedOrg.knowledgeBases.map((kb: any) => {
+                      {selectedOrg.knowledgeBases.map((kb) => {
                         // Guess icon based on name
                         let Icon = FileText;
                         let iconColor = "text-blue-500";

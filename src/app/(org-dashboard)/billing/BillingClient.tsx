@@ -1,174 +1,904 @@
 'use client';
 
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { CreditCard, Wallet, ArrowUpRight, ArrowDownRight, Clock, History, AlertCircle, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Check,
+  CheckCircle2,
+  CreditCard,
+  Globe2,
+  History,
+  Lock,
+  QrCode,
+  Sparkles,
+  Unlock,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { Button } from '@/components/Button';
+import type { NexusModuleDef, NexusModuleSlug } from '@/lib/billing/entitlements';
 
-export default function BillingClient({ balance, activeAssignment, recentTransactions }: any) {
+interface BillingBalance {
+  remainingMinutes?: number;
+}
+
+interface PackageInfo {
+  id: string;
+  name: string;
+  minutes: number;
+  ratePerMinute: number;
+  calculatedPrice: number;
+}
+
+interface PackageAssignmentInfo {
+  id: string;
+  purchasedMinutes: number;
+  usedMinutes: number;
+  remainingMinutes: number;
+  packagePrice: number;
+  status: string;
+  package?: PackageInfo | null;
+}
+
+interface BillingTxInfo {
+  id: string;
+  type: string;
+  minutes: number;
+  balanceAfter: number;
+  description: string | null;
+  createdAt: string | Date;
+}
+
+interface PlanRequestState {
+  planName: string;
+  suite?: string;
+  billingCycle?: string;
+  country?: string;
+  currency?: string;
+  priceLabel?: string;
+  status?: string;
+  selectedModules?: NexusModuleSlug[];
+}
+
+interface GatewayStatus {
+  paypal: {
+    enabled: boolean;
+    mode: 'sandbox' | 'live';
+    paypalEmailOrLink: string;
+    clientId: string;
+    hasApiCredentials: boolean;
+  };
+  fonepay: {
+    enabled: boolean;
+    mode: 'sandbox' | 'live';
+    merchantCode: string;
+    merchantName: string;
+    bankDetails: string;
+    autoVerifySandbox: boolean;
+  };
+}
+
+export default function BillingClient({
+  balance,
+  activeAssignment,
+  recentTransactions,
+}: {
+  balance: BillingBalance | null;
+  activeAssignment: PackageAssignmentInfo | null;
+  recentTransactions: BillingTxInfo[];
+}) {
   const [showTopUp, setShowTopUp] = useState(false);
   const [topUpAmount, setTopUpAmount] = useState('5000');
+  const [recharging, setRecharging] = useState(false);
 
-  const progressPercent = activeAssignment && activeAssignment.purchasedMinutes > 0
-    ? (activeAssignment.usedMinutes / activeAssignment.purchasedMinutes) * 100
-    : 0;
+  const [currency, setCurrency] = useState<'NPR' | 'USD'>('NPR');
+  const [planRequest, setPlanRequest] = useState<PlanRequestState | null>(null);
+  const [availablePackages, setAvailablePackages] = useState<PackageInfo[]>([]);
+  const [modulesCatalog, setModulesCatalog] = useState<NexusModuleDef[]>([]);
+  const [entitlements, setEntitlements] = useState<{
+    strictLock: boolean;
+    unlockedModules: NexusModuleSlug[];
+  }>({ strictLock: false, unlockedModules: [] });
+  const [gateways, setGateways] = useState<GatewayStatus | null>(null);
+  const [commerceMinutes, setCommerceMinutes] = useState<number>(0);
+
+  const [selectedModules, setSelectedModules] = useState<NexusModuleSlug[]>(['ai_pbx']);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Gateway Modals
+  const [fonepayModal, setFonepayModal] = useState<{
+    prn: string;
+    totalNpr: number;
+    merchantCode: string;
+    merchantName: string;
+    bankDetails: string;
+    autoVerifySandbox: boolean;
+    qrDataString: string;
+  } | null>(null);
+  const [fonepayRef, setFonepayRef] = useState('');
+
+  const [paypalDirectModal, setPaypalDirectModal] = useState<{
+    paypalEmailOrLink: string;
+    totalUsd: number;
+  } | null>(null);
+  const [paypalRef, setPaypalRef] = useState('');
+
+  const refreshState = async () => {
+    const [planRes, gwRes] = await Promise.all([
+      fetch('/api/org/billing/plan-request').then((r) => r.json()),
+      fetch('/api/org/payments/checkout').then((r) => r.json()),
+    ]);
+    if (planRes.planRequest) setPlanRequest(planRes.planRequest);
+    if (planRes.packages) setAvailablePackages(planRes.packages);
+    if (planRes.modulesCatalog) setModulesCatalog(planRes.modulesCatalog);
+    if (planRes.entitlements) setEntitlements(planRes.entitlements);
+    if (planRes.org?.commerceMinutes !== undefined) setCommerceMinutes(planRes.org.commerceMinutes);
+    if (gwRes.paypal) setGateways(gwRes);
+  };
+
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams(window.location.search);
+    const unlockParam = params.get('unlock') as NexusModuleSlug | null;
+
+    const loadAll = () => {
+      Promise.all([
+        fetch('/api/org/billing/plan-request').then((r) => r.json()),
+        fetch('/api/org/payments/checkout').then((r) => r.json()),
+      ])
+        .then(([planRes, gwRes]) => {
+          if (!active) return;
+          if (planRes.planRequest) setPlanRequest(planRes.planRequest);
+          if (planRes.packages) setAvailablePackages(planRes.packages);
+          if (planRes.modulesCatalog) setModulesCatalog(planRes.modulesCatalog);
+          if (planRes.entitlements) setEntitlements(planRes.entitlements);
+          if (planRes.org?.commerceMinutes !== undefined) setCommerceMinutes(planRes.org.commerceMinutes);
+          if (gwRes.paypal) setGateways(gwRes);
+          if (unlockParam) setSelectedModules([unlockParam]);
+        })
+        .catch(() => {});
+    };
+
+    const ppStatus = params.get('paypalStatus');
+    const token = params.get('token');
+    if (ppStatus === 'success' && token) {
+      const modsParam = (params.get('modules') || 'ai_pbx').split(',') as NexusModuleSlug[];
+      const planParam = params.get('plan') || 'PayPal Service Unlock';
+      const usdParam = Number(params.get('usd') || 25);
+      const minsParam = Number(params.get('mins') || 500);
+      fetch('/api/org/payments/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'PAYPAL_CAPTURE_ORDER',
+          orderId: token,
+          modules: modsParam,
+          planName: planParam,
+          amountUsd: usdParam,
+          creditsMinutes: minsParam,
+        }),
+      })
+        .then((r) => r.json())
+        .then((res) => {
+          if (!active) return;
+          if (res.autoUnlocked) {
+            setToast('PayPal payment captured! Purchased service(s) unlocked automatically.');
+          } else {
+            setToast(res.error || 'PayPal verification check completed.');
+          }
+          loadAll();
+        })
+        .catch(() => {});
+    } else {
+      loadAll();
+    }
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const remainingMinutes = balance?.remainingMinutes ?? activeAssignment?.remainingMinutes ?? 0;
+  const progressPercent =
+    activeAssignment && activeAssignment.purchasedMinutes > 0
+      ? Math.round((activeAssignment.usedMinutes / activeAssignment.purchasedMinutes) * 100)
+      : 0;
+
+  const toggleModuleSelect = (slug: NexusModuleSlug) => {
+    setSelectedModules((prev) =>
+      prev.includes(slug) ? (prev.length > 1 ? prev.filter((s) => s !== slug) : prev) : [...prev, slug]
+    );
+  };
+
+  const selectedUsd = selectedModules.reduce(
+    (sum, slug) => sum + (modulesCatalog.find((m) => m.slug === slug)?.usdMonthly || 25),
+    0
+  );
+  const selectedNpr = selectedModules.reduce(
+    (sum, slug) => sum + (modulesCatalog.find((m) => m.slug === slug)?.nprMonthly || 3500),
+    0
+  );
+  const selectedCredits = selectedModules.length * 500;
+  const selectedNames = selectedModules
+    .map((slug) => modulesCatalog.find((m) => m.slug === slug)?.label || slug)
+    .join(' + ');
+
+  const handlePayWithPayPal = async () => {
+    setBusyAction('paypal');
+    setToast(null);
+    try {
+      const res = await fetch('/api/org/payments/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'PAYPAL_CREATE_ORDER',
+          modules: selectedModules,
+          planName: selectedNames,
+          amountUsd: selectedUsd,
+          creditsMinutes: selectedCredits,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setToast(data.error || 'PayPal gateway not available yet.');
+        return;
+      }
+      if (data.mode === 'API_ORDER' && data.approvalUrl) {
+        window.location.href = data.approvalUrl;
+        return;
+      }
+      setPaypalDirectModal({
+        paypalEmailOrLink: data.paypalEmailOrLink || 'Contact Admin for PayPal',
+        totalUsd: data.totalUsd || selectedUsd,
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSubmitPayPalManualRef = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paypalRef.trim()) return;
+    setBusyAction('paypal-ref');
+    const res = await fetch('/api/org/payments/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'PAYPAL_MANUAL_REF',
+        modules: selectedModules,
+        planName: selectedNames,
+        amountUsd: selectedUsd,
+        creditsMinutes: selectedCredits,
+        transactionRef: paypalRef.trim(),
+      }),
+    });
+    const out = await res.json();
+    setBusyAction(null);
+    setPaypalDirectModal(null);
+    setPaypalRef('');
+    if (out.success) {
+      setToast('PayPal transaction reference submitted to Super Admin for verification & unlock.');
+      refreshState();
+    } else {
+      setToast(out.error || 'Could not submit PayPal reference.');
+    }
+  };
+
+  const handleInitiateFonepay = async () => {
+    setBusyAction('fonepay');
+    setToast(null);
+    try {
+      const res = await fetch('/api/org/payments/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'FONEPAY_INITIATE',
+          modules: selectedModules,
+          planName: selectedNames,
+          amountNpr: selectedNpr,
+          creditsMinutes: selectedCredits,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setToast(data.error || 'Fonepay gateway not enabled yet.');
+        return;
+      }
+      setFonepayModal(data);
+      setFonepayRef(data.autoVerifySandbox ? data.prn : '');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleVerifyFonepay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fonepayModal) return;
+    setBusyAction('fonepay-verify');
+    const res = await fetch('/api/org/payments/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'FONEPAY_VERIFY',
+        modules: selectedModules,
+        planName: selectedNames,
+        amountNpr: fonepayModal.totalNpr,
+        creditsMinutes: selectedCredits,
+        prn: fonepayModal.prn,
+        transactionRef: fonepayRef.trim() || fonepayModal.prn,
+      }),
+    });
+    const out = await res.json();
+    setBusyAction(null);
+    setFonepayModal(null);
+    setFonepayRef('');
+    if (out.autoUnlocked) {
+      setToast(`Fonepay verified! Unlocked: ${selectedNames} (+${selectedCredits} Voice Mins) automatically.`);
+      refreshState();
+    } else if (out.pendingApproval) {
+      setToast('Fonepay payment reference submitted! Super Admin will verify and unlock your selected services.');
+      refreshState();
+    } else {
+      setToast(out.error || 'Fonepay verification failed.');
+    }
+  };
+
+  const handleRequestManualUnlock = async () => {
+    setBusyAction('manual-req');
+    const res = await fetch('/api/org/billing/plan-request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        planName: selectedNames,
+        suite: 'Custom Service Selection',
+        billingCycle: 'monthly',
+        country: currency === 'NPR' ? 'NP' : 'US',
+        currency,
+        priceLabel: currency === 'NPR' ? `रू ${selectedNpr.toLocaleString()}/mo` : `$${selectedUsd}/mo`,
+        selectedModules,
+      }),
+    });
+    const out = await res.json();
+    setBusyAction(null);
+    if (out.success) {
+      setPlanRequest(out.planRequest);
+      setToast(`Request sent to Super Admin for: ${selectedNames}.`);
+    }
+  };
+
+  const handleTopUpCredits = async () => {
+    setRecharging(true);
+    try {
+      const res = await fetch('/api/org/payments/recharge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: Number(topUpAmount) || 5000 }),
+      });
+      const out = await res.json();
+      if (out.success) {
+        setCommerceMinutes(out.newBalance);
+        setToast(`Added messaging credits. Updated Text/WhatsApp balance: ${out.newBalance.toLocaleString()}.`);
+      }
+    } finally {
+      setRecharging(false);
+      setShowTopUp(false);
+    }
+  };
 
   return (
-    <div className="h-full flex flex-col gap-6 overflow-y-auto pb-10 text-gray-700 dark:text-slate-300">
-      
+    <div className="space-y-6 pb-8 text-[#1e1b4b] dark:text-slate-200">
       {/* Header */}
-      <div className="flex justify-between items-end bg-white dark:bg-slate-900/50 border border-gray-200 dark:border-white/10 rounded-2xl p-6 relative overflow-hidden shadow-sm">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-50 dark:bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10">
-          <h1 className="text-3xl font-black text-gray-900 dark:text-white mb-2 flex items-center gap-2">
-            <Wallet className="w-8 h-8 text-indigo-600 dark:text-indigo-400" /> Billing & Usage
+      <div className="crystal-glass-box rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-700/12 border border-purple-500/25 text-xs font-extrabold uppercase tracking-wider text-purple-900 dark:text-purple-200 mb-2">
+            <Wallet className="w-3.5 h-3.5" />
+            Subscription, Fonepay &amp; PayPal Checkout
+          </span>
+          <h1 className="text-2xl sm:text-3xl font-black text-[#1e1b4b] dark:text-white">
+            Billing, Gateways &amp; Service Unlocks
           </h1>
-          <p className="text-gray-500 dark:text-slate-400">Manage your organization's credits, packages, and transaction history.</p>
+          <p className="text-xs sm:text-sm font-medium text-purple-950/70 dark:text-purple-200/75 mt-1">
+            Pay with <strong>Fonepay (Nepal NPR)</strong> or <strong>PayPal (Outside Nepal USD)</strong> to unlock the exact services your team needs.
+          </p>
         </div>
-        <Button onClick={() => setShowTopUp(true)} className="bg-indigo-600 hover:bg-indigo-700 dark:hover:bg-indigo-500 text-white font-bold rounded-xl py-3 px-6 flex items-center gap-2 relative z-10 shadow-sm">
-          <CreditCard className="w-5 h-5" /> Buy Credit
-        </Button>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <Link
+            href="/pricing"
+            className="px-4 py-2.5 rounded-2xl crystal-glass-box text-xs font-black text-purple-900 dark:text-white"
+          >
+            Compare Full Pricing ↗
+          </Link>
+          <Button
+            onClick={() => setShowTopUp(true)}
+            className="bg-gradient-to-r from-purple-700 to-violet-700 text-white font-black rounded-2xl py-2.5 px-5 flex items-center gap-2 shadow-lg"
+          >
+            <CreditCard className="w-4 h-4" /> Top Up Credits
+          </Button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Wallet Balance */}
-        <div className="bg-gradient-to-br from-gray-50 to-gray-100 dark:from-slate-900 dark:to-slate-950 border border-gray-200 dark:border-white/10 rounded-2xl p-6 relative overflow-hidden group shadow-sm">
-          <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-100 dark:bg-emerald-500/10 rounded-full blur-3xl group-hover:bg-emerald-200 dark:group-hover:bg-emerald-500/20 transition-all pointer-events-none" />
-          <h3 className="text-sm font-bold text-gray-500 dark:text-slate-500 uppercase tracking-wider mb-2">Available Balance</h3>
-          <div className="text-4xl font-black text-gray-900 dark:text-white mb-4">Rs. {balance?.currentBalance?.toLocaleString() || '0.00'}</div>
-          
-          <div className="text-sm text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-            <AlertCircle className="w-4 h-4" /> Account is active
+      {toast && (
+        <div className="crystal-glass-box rounded-2xl px-4 py-3 text-xs font-extrabold text-purple-900 flex items-center gap-2 border border-purple-500/30">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      {/* Balance + Active Plan Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="crystal-glass-box rounded-3xl p-6 space-y-3">
+          <div className="text-xs font-extrabold uppercase tracking-wider text-purple-950/65">
+            Available Voice Balance
+          </div>
+          <div className="text-4xl font-black text-[#1e1b4b]">
+            {remainingMinutes.toLocaleString()} <span className="text-lg font-bold text-purple-700">min</span>
+          </div>
+          <div className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4" /> Messaging Credits: {commerceMinutes.toLocaleString()}
           </div>
         </div>
 
-        {/* Current Package */}
-        <div className="lg:col-span-2 bg-white dark:bg-slate-900/50 border border-gray-200 dark:border-white/10 rounded-2xl p-6 relative overflow-hidden group shadow-sm">
-          <div className="absolute top-0 left-0 w-32 h-32 bg-indigo-50 dark:bg-indigo-500/10 rounded-full blur-3xl group-hover:bg-indigo-100 dark:group-hover:bg-indigo-500/20 transition-all pointer-events-none" />
-          <div className="flex justify-between items-start mb-6 relative z-10">
+        <div className="lg:col-span-2 crystal-glass-box rounded-3xl p-6 space-y-4">
+          <div className="flex flex-wrap justify-between items-start gap-3">
             <div>
-              <h3 className="text-sm font-bold text-gray-500 dark:text-slate-500 uppercase tracking-wider mb-1">Active Voice Package</h3>
-              <div className="text-2xl font-black text-gray-900 dark:text-white">{activeAssignment?.package?.name || 'Pay-As-You-Go Plan'}</div>
+              <div className="text-xs font-extrabold uppercase tracking-wider text-purple-950/65">
+                Active Entitlement &amp; Package Status
+              </div>
+              <div className="text-2xl font-black text-[#1e1b4b] mt-0.5">
+                {activeAssignment?.package?.name || 'Provisioned Workspace'}
+              </div>
+              {planRequest && (
+                <div className="mt-1.5 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-700/12 border border-purple-500/30 text-[11px] font-black text-purple-900">
+                  Latest Request: {planRequest.planName} • {planRequest.status || 'PENDING'}
+                </div>
+              )}
             </div>
-            <div className="text-right">
-              <div className="text-2xl font-black text-indigo-600 dark:text-indigo-400">{activeAssignment?.remainingMinutes?.toLocaleString() || '0'} min</div>
-              <div className="text-sm text-gray-500 dark:text-slate-400">Remaining</div>
-            </div>
+            <span
+              className={`px-3 py-1 rounded-full text-xs font-black ${
+                entitlements.strictLock
+                  ? 'bg-purple-100 text-purple-900 border border-purple-300'
+                  : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+              }`}
+            >
+              {entitlements.strictLock
+                ? `${entitlements.unlockedModules.length} Unlocked Service(s)`
+                : 'Full Workspace Open'}
+            </span>
           </div>
 
-          <div className="relative z-10">
-            <div className="flex justify-between text-xs font-bold text-gray-500 dark:text-slate-400 mb-2">
+          <div>
+            <div className="flex justify-between text-xs font-bold text-purple-950/70 mb-1.5">
               <span>{activeAssignment?.usedMinutes?.toLocaleString() || '0'} min used</span>
-              <span>{activeAssignment?.purchasedMinutes?.toLocaleString() || '0'} total min</span>
+              <span>{activeAssignment?.purchasedMinutes?.toLocaleString() || remainingMinutes.toLocaleString()} total min</span>
             </div>
-            <div className="h-3 w-full bg-gray-100 dark:bg-slate-950 rounded-full overflow-hidden border border-gray-200 dark:border-white/5">
-              <div 
-                className="h-full bg-indigo-600 dark:bg-indigo-500 rounded-full shadow-sm dark:shadow-[0_0_10px_rgba(99,102,241,0.5)] transition-all duration-1000" 
+            <div className="h-2.5 w-full bg-purple-950/10 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-purple-700 to-violet-500 rounded-full"
                 style={{ width: `${Math.min(progressPercent, 100)}%` }}
-              ></div>
+              />
             </div>
           </div>
         </div>
       </div>
 
-      <div className="bg-white dark:bg-slate-900/50 border border-gray-200 dark:border-white/10 rounded-2xl flex flex-col flex-1 overflow-hidden shadow-sm">
-        <div className="p-6 border-b border-gray-200 dark:border-white/10 flex justify-between items-center bg-gray-50 dark:bg-slate-900/80">
-          <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
-            <History className="w-5 h-5 text-indigo-600 dark:text-indigo-400" /> Recent Transactions
+      {/* Modular Service Picker + Fonepay (Nepal) & PayPal (International) Checkout */}
+      <div className="crystal-glass-box rounded-3xl p-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-purple-900/10 pb-4">
+          <div>
+            <h2 className="text-lg font-black text-[#1e1b4b] flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-purple-700" />
+              Select Services / Packages to Unlock
+            </h2>
+            <p className="text-xs font-medium text-purple-950/70 mt-0.5">
+              Only purchased or Super-Admin enabled services open inside your workspace.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs font-black">
+            <button
+              type="button"
+              onClick={() => setCurrency('NPR')}
+              className={`px-3 py-1.5 rounded-xl border ${
+                currency === 'NPR'
+                  ? 'bg-purple-700 text-white border-purple-700'
+                  : 'bg-white text-purple-900 border-purple-200'
+              }`}
+            >
+              🇳🇵 Nepal (Fonepay रू NPR)
+            </button>
+            <button
+              type="button"
+              onClick={() => setCurrency('USD')}
+              className={`px-3 py-1.5 rounded-xl border ${
+                currency === 'USD'
+                  ? 'bg-purple-700 text-white border-purple-700'
+                  : 'bg-white text-purple-900 border-purple-200'
+              }`}
+            >
+              🌍 Outside Nepal (PayPal $ USD)
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {modulesCatalog.map((mod) => {
+            const isSelected = selectedModules.includes(mod.slug);
+            const alreadyOpen =
+              !entitlements.strictLock || entitlements.unlockedModules.includes(mod.slug);
+            return (
+              <button
+                key={mod.slug}
+                type="button"
+                onClick={() => toggleModuleSelect(mod.slug)}
+                className={`text-left rounded-2xl p-4 border transition-all flex flex-col justify-between gap-3 ${
+                  isSelected
+                    ? 'bg-white/95 border-2 border-purple-600 shadow-md'
+                    : 'bg-white/75 border-white/95 hover:border-purple-300'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-xs font-black text-[#1e1b4b]">{mod.label}</span>
+                  <span
+                    className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${
+                      isSelected
+                        ? 'bg-purple-700 border-purple-700 text-white'
+                        : 'bg-white border-purple-300 text-transparent'
+                    }`}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-purple-900/10">
+                  <span className="text-sm font-black text-purple-900">
+                    {currency === 'NPR'
+                      ? `रू ${mod.nprMonthly.toLocaleString()}`
+                      : `$${mod.usdMonthly}`}
+                    <span className="text-[10px] font-semibold">/mo</span>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-black inline-flex items-center gap-1 ${
+                      alreadyOpen
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {alreadyOpen ? <Unlock className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                    {alreadyOpen ? 'Open' : 'Locked'}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Checkout Action Bar */}
+        <div className="rounded-2xl bg-white/85 border border-purple-200 p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-purple-900/10 pb-3.5">
+            <div>
+              <div className="text-[11px] font-black uppercase tracking-wider text-purple-800">
+                Selected Package Summary
+              </div>
+              <div className="text-sm font-bold text-[#1e1b4b] mt-0.5">
+                {selectedModules.length} Service{selectedModules.length > 1 ? 's' : ''} + {selectedCredits.toLocaleString()} Voice Minutes Included
+              </div>
+            </div>
+            <div className="sm:text-right">
+              <div className="text-2xl font-black text-[#1e1b4b]">
+                {currency === 'NPR'
+                  ? `रू ${selectedNpr.toLocaleString()} NPR`
+                  : `$${selectedUsd.toLocaleString()} USD`}
+              </div>
+              <div className="text-[11px] font-bold text-purple-800">Instant Activation Total</div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={handleInitiateFonepay}
+              className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-rose-600 to-red-600 hover:opacity-95 text-white text-xs font-black inline-flex items-center gap-2 shadow-md disabled:opacity-60"
+            >
+              <QrCode className="w-4 h-4 shrink-0" />
+              <span>
+                {busyAction === 'fonepay'
+                  ? 'Generating QR...'
+                  : gateways?.fonepay.enabled
+                    ? 'Pay via Fonepay (Nepal रू)'
+                    : 'Fonepay Setup Pending'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={handlePayWithPayPal}
+              className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[#0070ba] to-[#003087] hover:opacity-95 text-white text-xs font-black inline-flex items-center gap-2 shadow-md disabled:opacity-60"
+            >
+              <Globe2 className="w-4 h-4 shrink-0" />
+              <span>
+                {busyAction === 'paypal'
+                  ? 'Connecting PayPal...'
+                  : gateways?.paypal.enabled
+                    ? 'Pay via PayPal (Global USD)'
+                    : 'PayPal Setup Pending'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={handleRequestManualUnlock}
+              className="px-4 py-2.5 rounded-2xl bg-white border border-purple-300 text-purple-900 hover:bg-purple-50 text-xs font-black"
+            >
+              {busyAction === 'manual-req' ? 'Sending...' : 'Request Admin Manual Unlock'}
+            </button>
+          </div>
+        </div>
+
+        {availablePackages.length > 0 && (
+          <div className="text-xs text-purple-950/75 font-semibold">
+            Provisioned Admin Packages available:{' '}
+            {availablePackages.map((p) => `${p.name} (Rs. ${p.calculatedPrice.toLocaleString()})`).join(' • ')}
+          </div>
+        )}
+      </div>
+
+      {/* Recent Transactions Ledger */}
+      <div className="crystal-glass-box rounded-3xl overflow-hidden">
+        <div className="p-5 border-b border-purple-900/10 flex justify-between items-center bg-white/45">
+          <h3 className="text-base font-black text-[#1e1b4b] flex items-center gap-2">
+            <History className="w-4 h-4 text-purple-700" /> Recent Voice Minute &amp; Payment Ledger
           </h3>
         </div>
-        
-        <div className="overflow-y-auto">
-           <table className="w-full text-left text-sm text-gray-700 dark:text-slate-300">
-              <thead className="text-[10px] uppercase bg-gray-100 dark:bg-slate-950/50 text-gray-500 dark:text-slate-500 border-b border-gray-200 dark:border-white/10">
-                <tr>
-                  <th className="px-6 py-4 font-bold">Date & Time</th>
-                  <th className="px-6 py-4 font-bold">Description</th>
-                  <th className="px-6 py-4 font-bold">Type</th>
-                  <th className="px-6 py-4 font-bold text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 dark:divide-white/5">
-                {recentTransactions && recentTransactions.length > 0 ? recentTransactions.map((tx: any) => (
-                  <tr key={tx.id} className="hover:bg-gray-50 dark:hover:bg-slate-800/30 transition-colors">
-                    <td className="px-6 py-4 text-gray-500 dark:text-slate-400">{new Date(tx.createdAt).toLocaleString()}</td>
-                    <td className="px-6 py-4 font-medium text-gray-900 dark:text-white">{tx.description}</td>
-                    <td className="px-6 py-4">
-                      <span className={`flex items-center gap-1 text-[10px] font-bold uppercase rounded-full px-2 py-0.5 w-fit border ${
-                        tx.type === 'DEDUCTION' ? 'bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400 border-red-200 dark:border-transparent' : 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-transparent'
-                      }`}>
-                        {tx.type === 'DEDUCTION' ? <ArrowDownRight className="w-3 h-3" /> : <ArrowUpRight className="w-3 h-3" />}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="text-[10px] uppercase bg-white/60 text-purple-950/65 border-b border-purple-900/10">
+              <tr>
+                <th className="px-6 py-3.5 font-extrabold">Date &amp; Time</th>
+                <th className="px-6 py-3.5 font-extrabold">Description</th>
+                <th className="px-6 py-3.5 font-extrabold">Type</th>
+                <th className="px-6 py-3.5 font-extrabold text-right">Minutes</th>
+                <th className="px-6 py-3.5 font-extrabold text-right">Balance After</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-purple-900/10">
+              {recentTransactions && recentTransactions.length > 0 ? (
+                recentTransactions.map((tx) => (
+                  <tr key={tx.id} className="hover:bg-white/40 transition-colors">
+                    <td className="px-6 py-3.5 text-xs text-purple-950/70">
+                      {new Date(tx.createdAt).toLocaleString()}
+                    </td>
+                    <td className="px-6 py-3.5 text-xs font-bold text-[#1e1b4b]">
+                      {tx.description || 'Voice Usage Update'}
+                    </td>
+                    <td className="px-6 py-3.5">
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-black uppercase rounded-full px-2.5 py-0.5 ${
+                          tx.type === 'DEDUCTION'
+                            ? 'bg-rose-500/15 text-rose-700'
+                            : 'bg-emerald-500/15 text-emerald-700'
+                        }`}
+                      >
+                        {tx.type === 'DEDUCTION' ? (
+                          <ArrowDownRight className="w-3 h-3" />
+                        ) : (
+                          <ArrowUpRight className="w-3 h-3" />
+                        )}
                         {tx.type}
                       </span>
                     </td>
-                    <td className={`px-6 py-4 text-right font-bold ${tx.type === 'DEDUCTION' ? 'text-gray-700 dark:text-slate-300' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                      {tx.type === 'DEDUCTION' ? '-' : '+'} Rs. {tx.amount.toFixed(2)}
+                    <td
+                      className={`px-6 py-3.5 text-right text-xs font-black ${
+                        tx.type === 'DEDUCTION' ? 'text-rose-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {tx.type === 'DEDUCTION' ? '-' : '+'}
+                      {Math.abs(tx.minutes)} min
+                    </td>
+                    <td className="px-6 py-3.5 text-right text-xs font-bold text-purple-900">
+                      {tx.balanceAfter.toLocaleString()} min
                     </td>
                   </tr>
-                )) : (
-                  <tr>
-                    <td colSpan={4} className="px-6 py-8 text-center text-gray-500 dark:text-slate-500 font-medium">No transactions found.</td>
-                  </tr>
-                )}
-              </tbody>
-           </table>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={5} className="px-6 py-8 text-center text-xs font-semibold text-purple-950/60">
+                    No minute transactions logged yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
-      {/* Top Up Modal */}
-      <AnimatePresence>
-        {showTopUp && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/50 dark:bg-slate-950/80 backdrop-blur-sm">
-             <motion.div initial={{opacity:0, scale:0.95}} animate={{opacity:1, scale:1}} exit={{opacity:0, scale:0.95}} className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-white/10 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
-                <div className="p-6 border-b border-gray-200 dark:border-white/10 flex justify-between items-center bg-gray-50 dark:bg-slate-800/50">
-                  <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                    <Sparkles className="w-5 h-5 text-indigo-600 dark:text-indigo-400"/> Recharge Wallet
-                  </h3>
-                  <button onClick={() => setShowTopUp(false)} className="text-gray-400 hover:text-gray-600 dark:text-slate-500 dark:hover:text-white">
-                    <X className="w-5 h-5" />
-                  </button>
+      {/* Fonepay Nepal QR Modal */}
+      {fonepayModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140e36]/60 backdrop-blur-sm">
+          <form
+            onSubmit={handleVerifyFonepay}
+            className="crystal-glass-box rounded-3xl w-full max-w-md overflow-hidden shadow-2xl border border-white bg-white"
+          >
+            <div className="p-5 border-b border-purple-900/10 flex justify-between items-center bg-rose-50">
+              <h3 className="text-base font-black text-rose-900 flex items-center gap-2">
+                <QrCode className="w-5 h-5 text-rose-600" /> Fonepay Payment (Nepal NPR)
+              </h3>
+              <button type="button" onClick={() => setFonepayModal(null)}>
+                <X className="w-5 h-5 text-rose-900" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-xs">
+              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-1.5 text-center">
+                <div className="font-black text-sm text-[#1e1b4b]">{fonepayModal.merchantName}</div>
+                <div className="text-2xl font-black text-rose-700">
+                  रू {fonepayModal.totalNpr.toLocaleString()} NPR
                 </div>
-                <div className="p-6 space-y-6">
-                  <div>
-                    <label className="block text-xs font-bold text-gray-500 dark:text-slate-400 mb-2">Select Amount</label>
-                    <div className="grid grid-cols-3 gap-3">
-                      {['1000', '5000', '10000'].map(amt => (
-                        <button 
-                          key={amt}
-                          onClick={() => setTopUpAmount(amt)}
-                          className={`py-3 rounded-xl font-bold text-sm transition-all border ${topUpAmount === amt ? 'bg-indigo-50 dark:bg-indigo-500/20 border-indigo-500 text-indigo-700 dark:text-indigo-300' : 'bg-gray-50 dark:bg-slate-950 border-gray-200 dark:border-white/5 text-gray-500 dark:text-slate-400 hover:border-gray-300 dark:hover:border-white/20'}`}
-                        >
-                          Rs. {amt}
-                        </button>
-                      ))}
-                    </div>
+                <div className="text-[11px] font-bold text-slate-600">
+                  PRN: {fonepayModal.prn} • PID: {fonepayModal.merchantCode || 'NEXUS'}
+                </div>
+                {fonepayModal.bankDetails && (
+                  <div className="pt-2 border-t border-slate-200 text-[11px] font-semibold text-slate-700">
+                    {fonepayModal.bankDetails}
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-500 dark:text-slate-400 mb-2">Custom Amount</label>
-                    <div className="relative">
-                      <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-gray-400 dark:text-slate-500">Rs.</span>
-                      <input 
-                        type="number" 
-                        value={topUpAmount}
-                        onChange={(e) => setTopUpAmount(e.target.value)}
-                        className="w-full bg-gray-50 dark:bg-slate-950 border border-gray-200 dark:border-white/10 rounded-xl pl-12 pr-4 py-3 text-gray-900 dark:text-white font-bold focus:outline-none focus:border-indigo-500" 
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div className="p-6 border-t border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-slate-900 flex gap-3">
-                  <Button onClick={() => setShowTopUp(false)} className="flex-1 bg-white dark:bg-transparent border border-gray-200 dark:border-transparent hover:bg-gray-100 dark:hover:bg-slate-800 text-gray-700 dark:text-slate-400 font-bold shadow-sm dark:shadow-none">Cancel</Button>
-                  <Button onClick={() => {
-                    alert('Integration with eSewa / Khalti / Stripe goes here.');
-                    setShowTopUp(false);
-                  }} className="flex-1 bg-indigo-600 hover:bg-indigo-700 dark:hover:bg-indigo-500 text-white font-bold shadow-sm dark:shadow-[0_0_15px_rgba(79,70,229,0.3)]">Proceed to Pay</Button>
-                </div>
-             </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
+                )}
+              </div>
 
+              <div>
+                <label className="block font-black text-[#1e1b4b] mb-1">
+                  Fonepay Trace / Transaction Reference ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={fonepayRef}
+                  onChange={(e) => setFonepayRef(e.target.value)}
+                  placeholder="Enter Fonepay Ref / Trace ID after scan"
+                  className="w-full rounded-xl border border-purple-300 px-3.5 py-2.5 font-semibold outline-none focus:border-purple-700"
+                />
+                <p className="text-[11px] text-purple-950/65 mt-1">
+                  {fonepayModal.autoVerifySandbox
+                    ? 'Sandbox Auto-Unlock is ON: submitting unlocks selected services automatically.'
+                    : 'Submitted reference goes to Super Admin for verification & service unlock.'}
+                </p>
+              </div>
+            </div>
+            <div className="p-5 border-t bg-slate-50 flex gap-3">
+              <Button
+                type="button"
+                onClick={() => setFonepayModal(null)}
+                className="flex-1 bg-white border border-slate-300 text-slate-700 font-bold"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={busyAction === 'fonepay-verify'}
+                className="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-black"
+              >
+                {busyAction === 'fonepay-verify' ? 'Verifying...' : 'Confirm Fonepay Payment'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* PayPal Direct Account Reference Modal */}
+      {paypalDirectModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140e36]/60 backdrop-blur-sm">
+          <form
+            onSubmit={handleSubmitPayPalManualRef}
+            className="crystal-glass-box rounded-3xl w-full max-w-md overflow-hidden shadow-2xl border border-white bg-white"
+          >
+            <div className="p-5 border-b flex justify-between items-center bg-sky-50">
+              <h3 className="text-base font-black text-sky-900 flex items-center gap-2">
+                <Globe2 className="w-5 h-5 text-sky-700" /> PayPal International Payment
+              </h3>
+              <button type="button" onClick={() => setPaypalDirectModal(null)}>
+                <X className="w-5 h-5 text-sky-900" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-xs">
+              <div className="rounded-2xl bg-slate-50 border p-4 space-y-1 text-center">
+                <div className="font-bold text-slate-600">Send PayPal Payment To:</div>
+                <div className="text-sm font-black text-[#0070ba] break-all">
+                  {paypalDirectModal.paypalEmailOrLink}
+                </div>
+                <div className="text-2xl font-black text-[#1e1b4b] pt-1">
+                  ${paypalDirectModal.totalUsd.toFixed(2)} USD
+                </div>
+              </div>
+              <div>
+                <label className="block font-black text-[#1e1b4b] mb-1">PayPal Transaction ID</label>
+                <input
+                  type="text"
+                  required
+                  value={paypalRef}
+                  onChange={(e) => setPaypalRef(e.target.value)}
+                  placeholder="Enter your PayPal Transaction ID"
+                  className="w-full rounded-xl border border-purple-300 px-3.5 py-2.5 font-semibold outline-none"
+                />
+              </div>
+            </div>
+            <div className="p-5 border-t bg-slate-50 flex gap-3">
+              <Button
+                type="button"
+                onClick={() => setPaypalDirectModal(null)}
+                className="flex-1 bg-white border border-slate-300 text-slate-700 font-bold"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={busyAction === 'paypal-ref'}
+                className="flex-1 bg-[#0070ba] text-white font-black"
+              >
+                {busyAction === 'paypal-ref' ? 'Submitting...' : 'Submit Transaction ID'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Quick Top Up Modal */}
+      {showTopUp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140e36]/55 backdrop-blur-sm">
+          <div className="crystal-glass-box rounded-3xl w-full max-w-md overflow-hidden shadow-2xl border border-white bg-white">
+            <div className="p-5 border-b border-purple-900/10 flex justify-between items-center bg-white/60">
+              <h3 className="text-base font-black text-[#1e1b4b] flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-purple-700" /> Top Up Messaging Credits
+              </h3>
+              <button type="button" onClick={() => setShowTopUp(false)}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-5">
+              <div className="grid grid-cols-3 gap-3">
+                {['2500', '5000', '10000'].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setTopUpAmount(amt)}
+                    className={`py-2.5 rounded-xl font-black text-xs border ${
+                      topUpAmount === amt
+                        ? 'bg-purple-700 border-purple-700 text-white'
+                        : 'bg-white border-purple-200 text-[#1e1b4b]'
+                    }`}
+                  >
+                    रू {Number(amt).toLocaleString()}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                value={topUpAmount}
+                onChange={(e) => setTopUpAmount(e.target.value)}
+                className="w-full bg-white border border-purple-300 rounded-xl px-4 py-2.5 text-sm font-bold text-[#1e1b4b]"
+              />
+            </div>
+            <div className="p-5 border-t border-purple-900/10 bg-white/60 flex gap-3">
+              <Button
+                onClick={() => setShowTopUp(false)}
+                className="flex-1 bg-white border border-purple-300 text-purple-900 font-bold"
+              >
+                Cancel
+              </Button>
+              <Button
+                disabled={recharging}
+                onClick={handleTopUpCredits}
+                className="flex-1 bg-gradient-to-r from-purple-700 to-violet-700 text-white font-black"
+              >
+                {recharging ? 'Processing...' : 'Confirm Credit Add'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

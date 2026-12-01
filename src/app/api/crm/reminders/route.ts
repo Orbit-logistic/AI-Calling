@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/authorization';
-
-const prisma = new PrismaClient();
 
 export async function GET(req: Request) {
   try {
@@ -17,14 +15,18 @@ export async function GET(req: Request) {
     const reminders = await prisma.crmReminder.findMany({
       where: {
         organizationId: user.organizationId,
-        type: type
+        type,
       },
-      orderBy: { dueDate: 'asc' }
+      include: {
+        contact: { select: { id: true, name: true, phone: true } },
+      },
+      orderBy: { dueDate: 'asc' },
     });
 
     return NextResponse.json({ reminders });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to load reminders';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
@@ -35,7 +37,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { type, title, description, dueDate, status } = await req.json();
+    const { type, title, description, dueDate, status, contactId } = await req.json();
 
     if (!title || !dueDate || !type) {
       return NextResponse.json({ error: 'Title, type, and dueDate are required' }, { status: 400 });
@@ -45,16 +47,18 @@ export async function POST(req: Request) {
       data: {
         organizationId: user.organizationId,
         type,
-        title,
-        description,
+        title: String(title).trim(),
+        description: description ? String(description).trim() : null,
         dueDate: new Date(dueDate),
-        status: status || 'PENDING'
-      }
+        status: status || 'PENDING',
+        contactId: contactId || null,
+      },
     });
 
     return NextResponse.json({ reminder });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to create reminder';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
 
@@ -74,15 +78,34 @@ export async function PATCH(req: Request) {
     const reminder = await prisma.crmReminder.updateMany({
       where: {
         id,
-        organizationId: user.organizationId
+        organizationId: user.organizationId,
       },
-      data: {
-        status
-      }
+      data: { status },
     });
 
     return NextResponse.json({ success: true, count: reminder.count });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to update reminder';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: Request) {
+  try {
+    const user = await getCurrentUser();
+    if (!user || !user.organizationId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    const { searchParams } = new URL(req.url);
+    const id = searchParams.get('id');
+    if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 });
+
+    await prisma.crmReminder.deleteMany({
+      where: { id, organizationId: user.organizationId },
+    });
+    return NextResponse.json({ success: true });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to delete reminder';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

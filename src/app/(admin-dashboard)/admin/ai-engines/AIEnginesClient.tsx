@@ -2,80 +2,227 @@
 
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Building2, Cpu, Network, Plus, 
-  TerminalSquare, Activity, Key, Globe,
-  Server, Phone, Link2, X
+import {
+  Cpu, Plus, TerminalSquare, Server, Link2, X, CheckCircle2, Trash2, Pencil
 } from 'lucide-react';
 import { Button } from '@/components/Button';
 import { useRouter } from 'next/navigation';
 import TestVoiceAgentModal from './components/TestVoiceAgentModal';
+import { AI_ENGINE_PRESETS, getPresetByKey, resolveSelectValueForAssignedNode } from '@/lib/ai/presets';
 
-export function AIEnginesClient({ initialGlobalNodes, organizations }: { initialGlobalNodes: any[], organizations: any[] }) {
+interface GlobalNode {
+  id: string;
+  category: string;
+  providerName: string;
+  baseUrl: string;
+  modelId: string;
+}
+
+interface Organization {
+  id: string;
+  name: string;
+}
+
+export function AIEnginesClient({
+  initialGlobalNodes,
+  organizations,
+}: {
+  initialGlobalNodes: GlobalNode[];
+  organizations: Organization[];
+}) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<'global-catalog' | 'org-mapping'>('global-catalog');
-  
+
   const [showNodeModal, setShowNodeModal] = useState(false);
   const [showTestModal, setShowTestModal] = useState(false);
   const [savingNode, setSavingNode] = useState(false);
-  
-  // Create Node Form
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+
   const [nodeForm, setNodeForm] = useState({
-    name: '', type: 'LLM', endpoint: '', authKey: '', modelId: ''
+    name: '',
+    type: 'LLM',
+    endpoint: '',
+    authKey: '',
+    modelId: '',
   });
 
   const [selectedOrgId, setSelectedOrgId] = useState<string>('');
   const [orgPipeline, setOrgPipeline] = useState({ llm: '', stt: '', tts: '' });
+  const [boundNodes, setBoundNodes] = useState<
+    Array<{ id: string; nodeType: string; nodeName: string; baseUrl: string; modelId?: string | null }>
+  >([]);
+  const [isEditingPipeline, setIsEditingPipeline] = useState(false);
   const [savingPipeline, setSavingPipeline] = useState(false);
+  const [loadingOrgPipeline, setLoadingOrgPipeline] = useState(false);
 
-  const llmNodes = initialGlobalNodes.filter(n => n.category === 'LLM');
-  const sttNodes = initialGlobalNodes.filter(n => n.category === 'STT');
-  const ttsNodes = initialGlobalNodes.filter(n => n.category === 'TTS');
+  const llmNodes = initialGlobalNodes.filter((n) => n.category === 'LLM');
+  const sttNodes = initialGlobalNodes.filter((n) => n.category === 'STT');
+  const ttsNodes = initialGlobalNodes.filter((n) => n.category === 'TTS');
 
-  const handleCreateNode = async (e: React.FormEvent) => {
+  const unusedPresets = (category: 'LLM' | 'STT' | 'TTS', saved: GlobalNode[]) =>
+    AI_ENGINE_PRESETS.filter(
+      (p) =>
+        p.category === category &&
+        !saved.some((n) => n.providerName === p.name || n.baseUrl === p.endpoint)
+    );
+
+  const handleSelectTargetOrg = async (orgId: string) => {
+    setSelectedOrgId(orgId);
+    setIsEditingPipeline(false);
+    setBoundNodes([]);
+    if (!orgId) {
+      setOrgPipeline({ llm: '', stt: '', tts: '' });
+      return;
+    }
+    setLoadingOrgPipeline(true);
+    try {
+      const res = await fetch(`/api/admin/organizations/${orgId}/ai-nodes`);
+      if (res.ok) {
+        const assigned = (await res.json()) as Array<{
+          id: string;
+          nodeType: string;
+          nodeName: string;
+          baseUrl: string;
+          modelId?: string | null;
+        }>;
+        setBoundNodes(assigned);
+        setIsEditingPipeline(assigned.length === 0);
+        setOrgPipeline({
+          llm: resolveSelectValueForAssignedNode(
+            assigned.find((a) => a.nodeType === 'LLM'),
+            initialGlobalNodes
+          ),
+          stt: resolveSelectValueForAssignedNode(
+            assigned.find((a) => a.nodeType === 'STT'),
+            initialGlobalNodes
+          ),
+          tts: resolveSelectValueForAssignedNode(
+            assigned.find((a) => a.nodeType === 'TTS'),
+            initialGlobalNodes
+          ),
+        });
+      }
+    } catch {
+      setBoundNodes([]);
+      setIsEditingPipeline(true);
+      setOrgPipeline({ llm: '', stt: '', tts: '' });
+    } finally {
+      setLoadingOrgPipeline(false);
+    }
+  };
+
+  const handleSaveNode = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingNode(true);
     try {
-      const res = await fetch('/api/admin/ai-engines', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          providerName: nodeForm.name,
-          category: nodeForm.type,
-          providerType: 'CUSTOM_OPENSOURCE',
-          baseUrl: nodeForm.endpoint,
-          apiKey: nodeForm.authKey,
-          modelId: nodeForm.modelId || 'default',
-          authType: nodeForm.authKey ? 'BEARER_TOKEN' : 'NONE',
-          status: 'ACTIVE'
-        })
-      });
+      const payload: Record<string, string> = {
+        providerName: nodeForm.name.trim(),
+        category: nodeForm.type,
+        baseUrl: nodeForm.endpoint.trim(),
+        modelId: nodeForm.modelId.trim() || 'default',
+      };
+      if (nodeForm.authKey.trim()) {
+        payload.apiKey = nodeForm.authKey.trim();
+        payload.authType = 'BEARER_TOKEN';
+      }
+
+      const res = await fetch(
+        editingNodeId ? `/api/admin/ai-engines/${editingNodeId}` : '/api/admin/ai-engines',
+        {
+          method: editingNodeId ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            editingNodeId
+              ? payload
+              : {
+                  ...payload,
+                  providerType: 'CUSTOM_OPENSOURCE',
+                  authType: nodeForm.authKey.trim() ? 'BEARER_TOKEN' : 'NONE',
+                  status: 'ACTIVE',
+                }
+          ),
+        }
+      );
       if (res.ok) {
         setShowNodeModal(false);
+        setEditingNodeId(null);
         setNodeForm({ name: '', type: 'LLM', endpoint: '', authKey: '', modelId: '' });
         router.refresh();
       } else {
-        alert("Failed to save node");
+        const errBody = await res.json().catch(() => null);
+        alert(errBody?.error ? `Failed to save node: ${errBody.error}` : 'Failed to save node');
       }
-    } catch (e) {
-      alert("Error saving");
+    } catch {
+      alert('Error saving');
     } finally {
       setSavingNode(false);
     }
   };
 
+  const handleEditNode = (node: GlobalNode) => {
+    setEditingNodeId(node.id);
+    setNodeForm({
+      name: node.providerName,
+      type: node.category,
+      endpoint: node.baseUrl,
+      authKey: '',
+      modelId: node.modelId,
+    });
+    setShowNodeModal(true);
+  };
+
+  const handleDeleteNode = async (node: GlobalNode) => {
+    if (
+      !confirm(
+        `Delete "${node.providerName}"? Any organization AI pipeline or SIP trunk using this source will be unassigned.`
+      )
+    ) {
+      return;
+    }
+
+    try {
+      const response = await fetch(`/api/admin/ai-engines/${node.id}`, { method: 'DELETE' });
+      const result = (await response.json()) as { error?: string; removedAssignments?: number };
+      if (!response.ok) {
+        alert(result.error || 'Failed to delete AI engine source.');
+        return;
+      }
+      alert(
+        result.removedAssignments
+          ? `AI engine deleted and ${result.removedAssignments} assignment(s) removed.`
+          : 'AI engine deleted.'
+      );
+      router.refresh();
+    } catch {
+      alert('Failed to delete AI engine source.');
+    }
+  };
+
   const handleSavePipeline = async () => {
     if (!selectedOrgId) return alert('Select org first');
-    
-    // Find the actual nodes
-    const llm = initialGlobalNodes.find(n => n.id === orgPipeline.llm);
-    const stt = initialGlobalNodes.find(n => n.id === orgPipeline.stt);
-    const tts = initialGlobalNodes.find(n => n.id === orgPipeline.tts);
 
-    const nodesToBind = [];
-    if (llm) nodesToBind.push({ nodeType: 'LLM', nodeName: llm.providerName, baseUrl: llm.baseUrl, modelId: llm.modelId });
-    if (stt) nodesToBind.push({ nodeType: 'STT', nodeName: stt.providerName, baseUrl: stt.baseUrl, modelId: stt.modelId });
-    if (tts) nodesToBind.push({ nodeType: 'TTS', nodeName: tts.providerName, baseUrl: tts.baseUrl, modelId: tts.modelId });
+    const toBinding = (val: string, category: 'LLM' | 'STT' | 'TTS') => {
+      if (!val) return null;
+      if (val.startsWith('preset:')) {
+        return { nodeType: category, presetKey: val.replace('preset:', '') };
+      }
+      const node = initialGlobalNodes.find((n) => n.id === val);
+      return node
+        ? {
+            nodeType: category,
+            globalNodeId: node.id,
+            nodeName: node.providerName,
+            baseUrl: node.baseUrl,
+            modelId: node.modelId,
+          }
+        : null;
+    };
+
+    const nodesToBind = [
+      toBinding(orgPipeline.llm, 'LLM'),
+      toBinding(orgPipeline.stt, 'STT'),
+      toBinding(orgPipeline.tts, 'TTS'),
+    ].filter(Boolean);
 
     if (nodesToBind.length === 0) return alert('Select at least one engine');
 
@@ -84,13 +231,43 @@ export function AIEnginesClient({ initialGlobalNodes, organizations }: { initial
       const res = await fetch(`/api/admin/organizations/${selectedOrgId}/ai-nodes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(nodesToBind)
+        body: JSON.stringify(nodesToBind),
       });
       if (res.ok) {
-        alert("Pipeline assigned successfully!");
+        const data = await res.json();
+        if (Array.isArray(data.nodes)) {
+          setBoundNodes(data.nodes);
+        }
+        setIsEditingPipeline(false);
+        router.refresh();
+      } else {
+        alert('Failed to bind pipeline.');
       }
-    } catch (e) {
-      alert("Failed to bind pipeline.");
+    } catch {
+      alert('Failed to bind pipeline.');
+    } finally {
+      setSavingPipeline(false);
+    }
+  };
+
+  const handleUnbindPipeline = async () => {
+    if (!selectedOrgId) return;
+    if (!confirm('Are you sure you want to unbind and delete this organization’s active AI pipeline?')) return;
+    setSavingPipeline(true);
+    try {
+      const res = await fetch(`/api/admin/organizations/${selectedOrgId}/ai-nodes`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        setBoundNodes([]);
+        setOrgPipeline({ llm: '', stt: '', tts: '' });
+        setIsEditingPipeline(true);
+        router.refresh();
+      } else {
+        alert('Failed to unbind pipeline.');
+      }
+    } catch {
+      alert('Failed to unbind pipeline.');
     } finally {
       setSavingPipeline(false);
     }
@@ -98,16 +275,24 @@ export function AIEnginesClient({ initialGlobalNodes, organizations }: { initial
 
   return (
     <div className="h-full flex flex-col">
-      <div className="flex gap-4 border-b border-slate-200 dark:border-slate-200 dark:border-white/10 pb-4 mb-6">
-        <button 
+      <div className="flex gap-4 border-b border-slate-200 dark:border-white/10 pb-4 mb-6">
+        <button
           onClick={() => setActiveTab('global-catalog')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold text-sm transition-colors ${activeTab === 'global-catalog' ? 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400' : 'text-slate-500 hover:text-slate-700 dark:text-slate-700 dark:text-slate-300'}`}
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold text-sm transition-colors ${
+            activeTab === 'global-catalog'
+              ? 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400'
+              : 'text-slate-500 hover:text-slate-700 dark:text-slate-300'
+          }`}
         >
           <Server className="w-4 h-4" /> Global Node Catalog
         </button>
-        <button 
+        <button
           onClick={() => setActiveTab('org-mapping')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold text-sm transition-colors ${activeTab === 'org-mapping' ? 'bg-emerald-500/20 text-emerald-400' : 'text-slate-500 hover:text-slate-700 dark:text-slate-700 dark:text-slate-300'}`}
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold text-sm transition-colors ${
+            activeTab === 'org-mapping'
+              ? 'bg-emerald-500/20 text-emerald-500 dark:text-emerald-400'
+              : 'text-slate-500 hover:text-slate-700 dark:text-slate-300'
+          }`}
         >
           <Link2 className="w-4 h-4" /> Client Assignments
         </button>
@@ -115,38 +300,83 @@ export function AIEnginesClient({ initialGlobalNodes, organizations }: { initial
 
       <AnimatePresence mode="wait">
         {activeTab === 'global-catalog' && (
-          <motion.div key="catalog" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="space-y-6">
+          <motion.div
+            key="catalog"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="space-y-6"
+          >
             <div className="flex justify-between items-center">
               <div>
-                <h2 className="text-lg font-bold text-slate-900 dark:text-slate-900 dark:text-white">Master AI Catalog</h2>
-                <p className="text-sm text-slate-500 dark:text-slate-500 dark:text-slate-400">Configure LLM, STT, and TTS engines once, then reuse them across clients.</p>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">Master AI Catalog</h2>
+                <p className="text-sm text-slate-500 dark:text-slate-400">
+                  Configure LLM, STT, and TTS engines once, then reuse them across clients.
+                </p>
               </div>
               <div className="flex items-center gap-3">
-                <Button onClick={() => setShowTestModal(true)} className="bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 font-bold rounded-xl py-2 px-4 flex items-center gap-2 transition-all">
+                <Button
+                  onClick={() => setShowTestModal(true)}
+                  className="bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-bold rounded-xl py-2 px-4 flex items-center gap-2 transition-all"
+                >
                   <span className="text-lg leading-none">🧪</span> Test Voice Pipeline
                 </Button>
-                <Button onClick={() => setShowNodeModal(true)} className="bg-indigo-600 hover:bg-indigo-500 text-slate-900 dark:text-slate-900 dark:text-white font-bold rounded-xl py-2 px-4 flex items-center gap-2">
+                <Button
+                  onClick={() => {
+                    setEditingNodeId(null);
+                    setNodeForm({ name: '', type: 'LLM', endpoint: '', authKey: '', modelId: '' });
+                    setShowNodeModal(true);
+                  }}
+                  className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl py-2 px-4 flex items-center gap-2"
+                >
                   <Plus className="w-4 h-4" /> Create Global Node
                 </Button>
               </div>
             </div>
 
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-              {initialGlobalNodes.map(node => (
-                <div key={node.id} className="bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-200 dark:border-white/10 rounded-xl p-5 hover:border-indigo-500/30 transition-all group">
+              {initialGlobalNodes.map((node) => (
+                <div
+                  key={node.id}
+                  className="bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-white/10 rounded-xl p-5 hover:border-indigo-500/30 transition-all group"
+                >
                   <div className="flex justify-between items-start mb-4">
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 bg-indigo-100 dark:bg-indigo-500/20 rounded-lg flex items-center justify-center">
                         <TerminalSquare className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
                       </div>
                       <div>
-                        <div className="font-bold text-slate-900 dark:text-slate-900 dark:text-white">{node.providerName}</div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-500 dark:text-slate-400 font-mono uppercase bg-gray-50 dark:bg-gray-50 dark:bg-slate-950 px-2 py-0.5 rounded mt-1 inline-block">{node.category} ENGINE</div>
+                        <div className="font-bold text-slate-900 dark:text-white">{node.providerName}</div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono uppercase bg-gray-100 dark:bg-slate-950 px-2 py-0.5 rounded mt-1 inline-block">
+                          {node.category} ENGINE
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleEditNode(node)}
+                          aria-label={`Edit ${node.providerName}`}
+                          title="Edit source"
+                          className="rounded-lg p-2 text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-500/10"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteNode(node)}
+                          aria-label={`Delete ${node.providerName}`}
+                          title="Delete source"
+                          className="rounded-lg p-2 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
                       </div>
                     </div>
                   </div>
-                  <div className="space-y-2 text-sm text-slate-500 dark:text-slate-500 dark:text-slate-400 font-mono">
-                    <div className="flex gap-2 truncate"><span className="text-slate-500">URL:</span> {node.baseUrl}</div>
+                  <div className="space-y-2 text-sm text-slate-500 dark:text-slate-400 font-mono">
+                    <div className="flex gap-2 truncate">
+                      <span className="text-slate-500">URL:</span> {node.baseUrl}
+                    </div>
                   </div>
                 </div>
               ))}
@@ -156,51 +386,199 @@ export function AIEnginesClient({ initialGlobalNodes, organizations }: { initial
         )}
 
         {activeTab === 'org-mapping' && (
-          <motion.div key="mapping" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="space-y-6">
-            
-            <div className="bg-white dark:bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-200 dark:border-white/10 rounded-xl p-6">
-              <label className="block text-xs font-bold text-slate-500 tracking-wider uppercase mb-2">Select Target Client</label>
-              <select 
+          <motion.div
+            key="mapping"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="space-y-6"
+          >
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-xl p-6">
+              <div className="flex items-center justify-between max-w-md mb-2">
+                <label className="block text-xs font-bold text-slate-500 tracking-wider uppercase">
+                  Select Target Client
+                </label>
+                {selectedOrgId && !loadingOrgPipeline && boundNodes.length > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Bound &amp; Active
+                  </span>
+                )}
+              </div>
+              <select
                 value={selectedOrgId}
-                onChange={(e) => setSelectedOrgId(e.target.value)}
-                className="w-full max-w-md bg-gray-900/50 dark:bg-gray-900/50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-900 dark:text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/50 font-bold"
+                onChange={(e) => handleSelectTargetOrg(e.target.value)}
+                className="w-full max-w-md bg-gray-50 dark:bg-slate-950/80 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/50 font-bold"
               >
                 <option value="">-- Choose Organization --</option>
-                {organizations.map(org => <option key={org.id} value={org.id}>{org.name}</option>)}
+                {organizations.map((org) => (
+                  <option key={org.id} value={org.id}>
+                    {org.name}
+                  </option>
+                ))}
               </select>
             </div>
 
             {selectedOrgId && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-200 dark:border-white/10 rounded-xl p-6">
-                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-900 dark:text-white mb-4 flex items-center gap-2"><Cpu className="w-5 h-5 text-indigo-600 dark:text-indigo-400"/> Assign AI Pipeline</h3>
-                  <div className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-500 dark:text-slate-500 dark:text-slate-400 mb-1">Assigned LLM Engine</label>
-                      <select value={orgPipeline.llm} onChange={e => setOrgPipeline({...orgPipeline, llm: e.target.value})} className="w-full bg-gray-50 dark:bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-200 dark:border-white/10 rounded-lg px-4 py-2 text-slate-900 dark:text-slate-900 dark:text-white">
-                        <option value="">-- Select LLM --</option>
-                        {llmNodes.map(n => <option key={n.id} value={n.id}>{n.providerName}</option>)}
-                      </select>
+              <div className="max-w-md">
+                {!loadingOrgPipeline && boundNodes.length > 0 && !isEditingPipeline ? (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      setOrgPipeline({
+                        llm: resolveSelectValueForAssignedNode(
+                          boundNodes.find((a) => a.nodeType === 'LLM'),
+                          initialGlobalNodes
+                        ),
+                        stt: resolveSelectValueForAssignedNode(
+                          boundNodes.find((a) => a.nodeType === 'STT'),
+                          initialGlobalNodes
+                        ),
+                        tts: resolveSelectValueForAssignedNode(
+                          boundNodes.find((a) => a.nodeType === 'TTS'),
+                          initialGlobalNodes
+                        ),
+                      });
+                      setIsEditingPipeline(true);
+                    }}
+                    className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 px-4 rounded-lg shadow-sm"
+                  >
+                    Bind AI Pipeline to Organization
+                  </Button>
+                ) : (
+                  <div className="bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-white/10 rounded-xl p-6">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <Cpu className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                        Assign AI Pipeline
+                      </h3>
+                      <div className="flex items-center gap-3">
+                        {loadingOrgPipeline && (
+                          <span className="text-xs text-indigo-400">Loading assigned nodes...</span>
+                        )}
+                        {boundNodes.length > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={handleUnbindPipeline}
+                              disabled={savingPipeline}
+                              className="text-xs font-semibold text-red-500 hover:text-red-400 flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Unbind
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setIsEditingPipeline(false)}
+                              className="text-xs font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-500 dark:text-slate-500 dark:text-slate-400 mb-1">Assigned STT Engine</label>
-                      <select value={orgPipeline.stt} onChange={e => setOrgPipeline({...orgPipeline, stt: e.target.value})} className="w-full bg-gray-50 dark:bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-200 dark:border-white/10 rounded-lg px-4 py-2 text-slate-900 dark:text-slate-900 dark:text-white">
-                        <option value="">-- Select STT --</option>
-                        {sttNodes.map(n => <option key={n.id} value={n.id}>{n.providerName}</option>)}
-                      </select>
+                    <div className="space-y-4">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+                          Assigned LLM Engine
+                        </label>
+                        <select
+                          value={orgPipeline.llm}
+                          onChange={(e) => setOrgPipeline({ ...orgPipeline, llm: e.target.value })}
+                          className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-2 text-slate-900 dark:text-white"
+                        >
+                          <option value="">-- Select LLM --</option>
+                          {llmNodes.length > 0 && (
+                            <optgroup label="Saved Global Nodes">
+                              {llmNodes.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.providerName}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {unusedPresets('LLM', llmNodes).length > 0 && (
+                            <optgroup label="Available Presets (Auto-Create)">
+                              {unusedPresets('LLM', llmNodes).map((p) => (
+                                <option key={p.key} value={`preset:${p.key}`}>
+                                  {p.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+                          Assigned STT Engine
+                        </label>
+                        <select
+                          value={orgPipeline.stt}
+                          onChange={(e) => setOrgPipeline({ ...orgPipeline, stt: e.target.value })}
+                          className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-2 text-slate-900 dark:text-white"
+                        >
+                          <option value="">-- Select STT --</option>
+                          {sttNodes.length > 0 && (
+                            <optgroup label="Saved Global Nodes">
+                              {sttNodes.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.providerName}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {unusedPresets('STT', sttNodes).length > 0 && (
+                            <optgroup label="Available Presets (Auto-Create)">
+                              {unusedPresets('STT', sttNodes).map((p) => (
+                                <option key={p.key} value={`preset:${p.key}`}>
+                                  {p.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
+                          Assigned TTS Engine
+                        </label>
+                        <select
+                          value={orgPipeline.tts}
+                          onChange={(e) => setOrgPipeline({ ...orgPipeline, tts: e.target.value })}
+                          className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-2 text-slate-900 dark:text-white"
+                        >
+                          <option value="">-- Select TTS --</option>
+                          {ttsNodes.length > 0 && (
+                            <optgroup label="Saved Global Nodes">
+                              {ttsNodes.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.providerName}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {unusedPresets('TTS', ttsNodes).length > 0 && (
+                            <optgroup label="Available Presets (Auto-Create)">
+                              {unusedPresets('TTS', ttsNodes).map((p) => (
+                                <option key={p.key} value={`preset:${p.key}`}>
+                                  {p.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                        </select>
+                      </div>
+                      <Button
+                        onClick={handleSavePipeline}
+                        disabled={savingPipeline}
+                        className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2 rounded-lg mt-4"
+                      >
+                        {savingPipeline ? 'Binding...' : 'Bind AI Pipeline to Organization'}
+                      </Button>
                     </div>
-                    <div>
-                      <label className="block text-xs font-bold text-slate-500 dark:text-slate-500 dark:text-slate-400 mb-1">Assigned TTS Engine</label>
-                      <select value={orgPipeline.tts} onChange={e => setOrgPipeline({...orgPipeline, tts: e.target.value})} className="w-full bg-gray-50 dark:bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-200 dark:border-white/10 rounded-lg px-4 py-2 text-slate-900 dark:text-slate-900 dark:text-white">
-                        <option value="">-- Select TTS --</option>
-                        {ttsNodes.map(n => <option key={n.id} value={n.id}>{n.providerName}</option>)}
-                      </select>
-                    </div>
-                    <Button onClick={handleSavePipeline} disabled={savingPipeline} className="w-full bg-indigo-600 hover:bg-indigo-500 text-slate-900 dark:text-slate-900 dark:text-white font-bold py-2 rounded-lg mt-4">
-                      {savingPipeline ? 'Binding...' : 'Bind AI Pipeline to Organization'}
-                    </Button>
                   </div>
-                </div>
+                )}
               </div>
             )}
           </motion.div>
@@ -208,76 +586,162 @@ export function AIEnginesClient({ initialGlobalNodes, organizations }: { initial
       </AnimatePresence>
 
       {showNodeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/50 dark:bg-gray-900/50 dark:bg-slate-950/80 backdrop-blur-sm">
-           <form onSubmit={handleCreateNode} autoComplete="off" className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-white/10 w-full max-w-lg shadow-2xl flex flex-col max-h-[90vh]">
-              <div className="flex justify-between items-center p-6 border-b border-slate-200 dark:border-white/10 shrink-0">
-                <h3 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <TerminalSquare className="w-5 h-5 text-indigo-600 dark:text-indigo-400" /> Create Global AI Node
-                </h3>
-                <button type="button" onClick={()=>setShowNodeModal(false)} className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"><X className="w-5 h-5"/></button>
-              </div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/50 dark:bg-slate-950/80 backdrop-blur-sm">
+          <form
+            onSubmit={handleSaveNode}
+            autoComplete="off"
+            className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-white/10 w-full max-w-lg shadow-2xl flex flex-col max-h-[90vh]"
+          >
+            <div className="flex justify-between items-center p-6 border-b border-slate-200 dark:border-white/10 shrink-0">
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <TerminalSquare className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                {editingNodeId ? 'Edit Global AI Node' : 'Create Global AI Node'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowNodeModal(false)}
+                className="text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-              <div className="p-6 space-y-4 overflow-y-auto">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">Preset Provider</label>
-                    <select onChange={(e) => {
-                      const val = e.target.value;
-                      if(val === 'groq_llm') setNodeForm({...nodeForm, type: 'LLM', endpoint: 'https://api.groq.com/openai/v1/chat/completions', modelId: 'openai/gpt-oss-20b', name: 'Groq LLM'});
-                      if(val === 'groq_stt') setNodeForm({...nodeForm, type: 'STT', endpoint: 'https://api.groq.com/openai/v1/audio/transcriptions', modelId: 'whisper-large-v3', name: 'Groq STT'});
-                      if(val === 'elevenlabs_tts') setNodeForm({...nodeForm, type: 'TTS', endpoint: 'https://api.elevenlabs.io/v1/text-to-speech/', modelId: 'eleven_multilingual_v2', name: 'ElevenLabs TTS'});
-                      if(val === 'google_tts') setNodeForm({...nodeForm, type: 'TTS', endpoint: 'https://texttospeech.googleapis.com/v1/text:synthesize', modelId: 'ne-NP-Neural2-A', name: 'Google Cloud TTS'});
-                      if(val === 'gemini_llm') setNodeForm({...nodeForm, type: 'LLM', endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent', modelId: 'gemini-2.0-flash', name: 'Google Gemini (LLM)'});
-                      if(val === 'google_stt') setNodeForm({...nodeForm, type: 'STT', endpoint: 'https://speech.googleapis.com/v1/speech:recognize', modelId: 'default', name: 'Google Cloud Speech-to-Text (STT)'});
-                    }} className="w-full bg-white dark:bg-slate-900 border border-indigo-500/30 text-indigo-600 dark:text-indigo-400 rounded-lg px-4 py-2 text-sm focus:outline-none mb-4">
-                      <option value="">-- Choose a Quick Preset --</option>
-                      <option value="gemini_llm">Google Gemini (LLM)</option>
-                      <option value="google_stt">Google Cloud Speech-to-Text (STT)</option>
-                      <option value="google_tts">Google Cloud Text-to-Speech (TTS)</option>
-                      <option value="groq_llm">Groq LLM (Fast)</option>
-                      <option value="groq_stt">Groq STT (Whisper)</option>
-                      <option value="elevenlabs_tts">ElevenLabs TTS</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">Node Name</label>
-                    <input required autoComplete="off" value={nodeForm.name} onChange={e=>setNodeForm({...nodeForm, name: e.target.value})} type="text" placeholder="e.g. Groq LLM" className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">Engine Type</label>
-                    <select required value={nodeForm.type} onChange={e=>setNodeForm({...nodeForm, type: e.target.value})} className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none">
-                      <option value="LLM">LLM (Language Model)</option>
-                      <option value="STT">STT (Speech to Text)</option>
-                      <option value="TTS">TTS (Text to Speech)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">Base URL / Endpoint</label>
-                    <input required autoComplete="off" value={nodeForm.endpoint} onChange={e=>setNodeForm({...nodeForm, endpoint: e.target.value})} type="url" placeholder="https://api..." className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white font-mono focus:border-indigo-500 focus:outline-none" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">Model ID (Optional)</label>
-                    <input autoComplete="new-password" value={nodeForm.modelId} onChange={e=>setNodeForm({...nodeForm, modelId: e.target.value})} type="text" placeholder="e.g. llama3:8b" className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white font-mono focus:border-indigo-500 focus:outline-none" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">API Key / Auth Token (Optional)</label>
-                    <input autoComplete="new-password" value={nodeForm.authKey} onChange={e=>setNodeForm({...nodeForm, authKey: e.target.value})} type="password" placeholder="sk-..." className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white font-mono focus:border-indigo-500 focus:outline-none" />
-                    <p className="text-[10px] text-slate-500 mt-1">This key will be encrypted in the database.</p>
-                  </div>
+            <div className="p-6 space-y-4 overflow-y-auto">
+              <div>
+                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">
+                  Preset Provider
+                </label>
+                <select
+                  onChange={(e) => {
+                    const preset = getPresetByKey(e.target.value);
+                    if (preset) {
+                      setNodeForm({
+                        ...nodeForm,
+                        type: preset.category,
+                        endpoint: preset.endpoint,
+                        modelId: preset.modelId,
+                        name: preset.name,
+                      });
+                    }
+                  }}
+                  className="w-full bg-white dark:bg-slate-900 border border-indigo-500/30 text-indigo-600 dark:text-indigo-400 rounded-lg px-4 py-2 text-sm focus:outline-none mb-4"
+                >
+                  <option value="">-- Choose a Quick Preset --</option>
+                  {AI_ENGINE_PRESETS.map((p) => (
+                    <option key={p.key} value={p.key}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
               </div>
-              
-              <div className="flex gap-3 p-6 border-t border-slate-200 dark:border-white/10 shrink-0">
-                <Button type="button" onClick={()=>setShowNodeModal(false)} className="flex-1 bg-transparent border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white">Cancel</Button>
-                <Button type="submit" disabled={savingNode} className="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold">{savingNode ? 'Saving...' : 'Save AI Node'}</Button>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">
+                  Node Name
+                </label>
+                <input
+                  required
+                  autoComplete="off"
+                  value={nodeForm.name}
+                  onChange={(e) => setNodeForm({ ...nodeForm, name: e.target.value })}
+                  type="text"
+                  placeholder="e.g. Groq LLM"
+                  className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                />
               </div>
-           </form>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">
+                  Engine Type
+                </label>
+                <select
+                  required
+                  value={nodeForm.type}
+                  onChange={(e) => setNodeForm({ ...nodeForm, type: e.target.value })}
+                  className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="LLM">LLM (Language Model)</option>
+                  <option value="STT">STT (Speech to Text)</option>
+                  <option value="TTS">TTS (Text to Speech)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">
+                  Base URL / Endpoint
+                </label>
+                <input
+                  required
+                  autoComplete="off"
+                  value={nodeForm.endpoint}
+                  onChange={(e) => setNodeForm({ ...nodeForm, endpoint: e.target.value })}
+                  type="url"
+                  placeholder="https://api..."
+                  className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white font-mono focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">
+                  Model ID (Optional)
+                </label>
+                <input
+                  autoComplete="new-password"
+                  value={nodeForm.modelId}
+                  onChange={(e) => setNodeForm({ ...nodeForm, modelId: e.target.value })}
+                  type="text"
+                  placeholder="e.g. llama3:8b"
+                  className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white font-mono focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">
+                  API Key / Auth Token
+                  {nodeForm.type === 'TTS' &&
+                  nodeForm.name.toLowerCase().includes('elevenlabs') &&
+                  !editingNodeId
+                    ? ' (Required)'
+                    : ' (Optional)'}
+                </label>
+                <input
+                  autoComplete="new-password"
+                  value={nodeForm.authKey}
+                  onChange={(e) => setNodeForm({ ...nodeForm, authKey: e.target.value })}
+                  type="password"
+                  required={
+                    !editingNodeId &&
+                    nodeForm.type === 'TTS' &&
+                    nodeForm.name.toLowerCase().includes('elevenlabs')
+                  }
+                  placeholder={
+                    editingNodeId
+                      ? 'Leave blank to keep saved key'
+                      : nodeForm.name.toLowerCase().includes('elevenlabs')
+                        ? 'ElevenLabs API key'
+                        : 'API key'
+                  }
+                  className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white font-mono focus:border-indigo-500 focus:outline-none"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  This key will be encrypted in the database. For ElevenLabs, create a TTS node with the ElevenLabs preset and paste your API key here.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-3 p-6 border-t border-slate-200 dark:border-white/10 shrink-0">
+              <Button
+                type="button"
+                onClick={() => setShowNodeModal(false)}
+                className="flex-1 bg-transparent border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={savingNode} className="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold">
+                {savingNode ? 'Saving...' : editingNodeId ? 'Save Changes' : 'Save AI Node'}
+              </Button>
+            </div>
+          </form>
         </div>
       )}
 
       {showTestModal && (
-        <TestVoiceAgentModal 
-           onClose={() => setShowTestModal(false)} 
-           organizations={organizations}
-        />
+        <TestVoiceAgentModal onClose={() => setShowTestModal(false)} organizations={organizations} />
       )}
     </div>
   );

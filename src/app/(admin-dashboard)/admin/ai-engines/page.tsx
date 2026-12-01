@@ -1,9 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { requireSuperAdmin } from '@/lib/authorization';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/db';
 import { AIEnginesClient } from './AIEnginesClient';
-
-const prisma = new PrismaClient();
 
 export default async function AiTelephonyEnginePage() {
   await requireSuperAdmin();
@@ -13,7 +11,14 @@ export default async function AiTelephonyEnginePage() {
   });
 
   const globalNodes = await prisma.aIEngineConfig.findMany({
-    orderBy: { createdAt: 'desc' }
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      category: true,
+      providerName: true,
+      baseUrl: true,
+      modelId: true,
+    }
   });
 
   return (

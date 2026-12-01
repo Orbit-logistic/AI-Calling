@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Download, Search, FileSpreadsheet, RefreshCcw, ExternalLink } from 'lucide-react';
+import ClientModuleGate from '@/components/layout/ClientModuleGate';
 
 const ORDERS = [
   { id: 'ORD-001', customer: 'Sneh Raj', mobile: '9841234567', items: '1x Black Jacket (L)', amount: 4500, status: 'Payment Verified', address: 'Baneshwor, Ktm' },
@@ -19,7 +20,8 @@ export default function OrdersPage() {
   };
 
   return (
-    <div className="h-full text-slate-900 dark:text-slate-200">
+    <ClientModuleGate moduleSlug="omnichannel" moduleTitle="Automated Social Orders">
+      <div className="h-full text-slate-900 dark:text-slate-200">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-8 gap-4">
         <div>
           <h1 className="text-3xl font-black text-gray-900 dark:text-white mb-2">Automated Orders</h1>
@@ -103,5 +105,6 @@ export default function OrdersPage() {
         </div>
       </div>
     </div>
+    </ClientModuleGate>
   );
 }

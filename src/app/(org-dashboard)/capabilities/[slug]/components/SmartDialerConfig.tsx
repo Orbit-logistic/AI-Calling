@@ -1,396 +1,817 @@
 'use client';
 
-import React, { useState } from 'react';
-import { PhoneForwarded, Settings2, BarChart2, Users, Sliders, Play, Pause, Save, HardDrive, ListX, UploadCloud, RefreshCw, Plus, Check } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  BarChart2,
+  BookOpen,
+  Check,
+  HardDrive,
+  ListX,
+  Pause,
+  PhoneForwarded,
+  Play,
+  Plus,
+  RefreshCw,
+  Save,
+  Settings2,
+  Sliders,
+  Trash2,
+  UploadCloud,
+  Users,
+} from 'lucide-react';
+
+interface RetryRule {
+  id: number;
+  status: string;
+  interval: string;
+  retries: number;
+  active: boolean;
+}
 
 export default function SmartDialerConfig() {
-  const [activeSection, setActiveSection] = useState('retry');
-  const [isPaused, setIsPaused] = useState(false);
-  const [pacingMode, setPacingMode] = useState('predictive');
-  const [amdSensitivity, setAmdSensitivity] = useState(1500);
+  const [activeSection, setActiveSection] = useState<'engine' | 'amd' | 'retry' | 'dnc'>('engine');
+  const [showManual, setShowManual] = useState(false);
 
-  // New states for interactive features
-  const [dncSynced, setDncSynced] = useState(true);
-  
-  const [retryRules, setRetryRules] = useState([
+  const [isPaused, setIsPaused] = useState(false);
+  const [pacingMode, setPacingMode] = useState<'predictive' | 'power' | 'progressive' | 'preview'>('predictive');
+  const [maxConcurrency, setMaxConcurrency] = useState(10);
+  const [dialLevel, setDialLevel] = useState(2.0);
+
+  const [amdEnabled, setAmdEnabled] = useState(true);
+  const [amdSensitivityMs, setAmdSensitivityMs] = useState(1500);
+  const [amdAction, setAmdAction] = useState<'HANGUP' | 'VOICEMAIL_DROP'>('HANGUP');
+
+  const [retryRules, setRetryRules] = useState<RetryRule[]>([
     { id: 1, status: 'Busy', interval: '15 Minutes', retries: 3, active: true },
     { id: 2, status: 'No Answer', interval: '2 Hours', retries: 2, active: true },
-    { id: 3, status: 'Voicemail', interval: 'None (Do Not Retry)', retries: 0, active: false }
+    { id: 3, status: 'Voicemail', interval: 'None (Do Not Retry)', retries: 0, active: false },
   ]);
 
-  const handleAddRule = () => {
-    const newRule = {
-      id: Date.now(),
-      status: 'Custom Outcome',
-      interval: '30 Minutes',
-      retries: 1,
-      active: true
+  const [dncNumbers, setDncNumbers] = useState<string[]>([]);
+  const [nationalDncSync, setNationalDncSync] = useState(true);
+  const [lastDncSyncAt, setLastDncSyncAt] = useState<string | null>(null);
+  const [manualNumber, setManualNumber] = useState('');
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Live metrics from SIP & DB
+  const [liveChannels, setLiveChannels] = useState(0);
+  const [channelCapacity, setChannelCapacity] = useState(0);
+  const [availableAgents, setAvailableAgents] = useState(0);
+
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const applyPayload = useCallback(
+    (data: {
+      dialerConfig?: {
+        isPaused?: boolean;
+        pacingMode?: 'predictive' | 'power' | 'progressive' | 'preview';
+        maxConcurrency?: number;
+        dialLevel?: number;
+        amdEnabled?: boolean;
+        amdSensitivityMs?: number;
+        amdAction?: 'HANGUP' | 'VOICEMAIL_DROP';
+        nationalDncSync?: boolean;
+        retryRules?: RetryRule[];
+        dncNumbers?: string[];
+        lastDncSyncAt?: string;
+      };
+      extensions?: Array<{ status?: string }>;
+      sipStatus?: { liveSipCallsCount?: number; channelCapacity?: number };
+    }) => {
+      const cfg = data.dialerConfig;
+      if (cfg) {
+        setIsPaused(Boolean(cfg.isPaused));
+        if (cfg.pacingMode) setPacingMode(cfg.pacingMode);
+        if (typeof cfg.maxConcurrency === 'number') setMaxConcurrency(cfg.maxConcurrency);
+        if (typeof cfg.dialLevel === 'number') setDialLevel(cfg.dialLevel);
+        setAmdEnabled(cfg.amdEnabled ?? true);
+        if (typeof cfg.amdSensitivityMs === 'number') setAmdSensitivityMs(cfg.amdSensitivityMs);
+        if (cfg.amdAction) setAmdAction(cfg.amdAction);
+        setNationalDncSync(cfg.nationalDncSync ?? true);
+        if (Array.isArray(cfg.retryRules)) setRetryRules(cfg.retryRules);
+        if (Array.isArray(cfg.dncNumbers)) setDncNumbers(cfg.dncNumbers);
+        setLastDncSyncAt(cfg.lastDncSyncAt || null);
+      }
+      setLiveChannels(data.sipStatus?.liveSipCallsCount || 0);
+      setChannelCapacity(data.sipStatus?.channelCapacity || 0);
+      setAvailableAgents(
+        (data.extensions || []).filter((e) => e.status === 'ONLINE').length
+      );
+    },
+    []
+  );
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/org/campaigns-hub', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data) applyPayload(data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
     };
-    setRetryRules([...retryRules, newRule]);
+  }, [applyPayload]);
+
+  const handleSaveConfig = async (overridePaused?: boolean) => {
+    setSaving(true);
+    setFeedback(null);
+    const nextPaused = typeof overridePaused === 'boolean' ? overridePaused : isPaused;
+    try {
+      const res = await fetch('/api/org/campaigns-hub', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'SAVE_DIALER_CONFIG',
+          isPaused: nextPaused,
+          pacingMode,
+          maxConcurrency,
+          dialLevel,
+          amdEnabled,
+          amdSensitivityMs,
+          amdAction,
+          nationalDncSync,
+          retryRules,
+        }),
+      });
+      const out = (await res.json()) as { success?: boolean; dialerConfig?: typeof out; error?: string };
+      if (!res.ok || !out.success) {
+        setFeedback(out.error || 'Failed to save Smart Dialer configuration.');
+        return;
+      }
+      if (typeof overridePaused === 'boolean') setIsPaused(nextPaused);
+      setFeedback('Smart Dialer Engine, AMD, Retry Policies & DNC settings saved to database.');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleBrowseFiles = () => {
-    alert("File picker would open here. (Simulated CSV Upload)");
+  const handleAddRule = () => {
+    setRetryRules((prev) => [
+      ...prev,
+      {
+        id: Date.now(),
+        status: 'Custom Outcome',
+        interval: '30 Minutes',
+        retries: 1,
+        active: true,
+      },
+    ]);
   };
 
-  const handleAddNumber = () => {
-    const number = prompt("Enter a phone number to add to the DNC list:");
-    if (number) {
-      alert(`Number ${number} has been added to the DNC list.`);
+  const handleAddManualDnc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualNumber.trim()) return;
+    setSaving(true);
+    try {
+      const res = await fetch('/api/org/campaigns-hub', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ADD_DNC', number: manualNumber.trim() }),
+      });
+      const out = (await res.json()) as { success?: boolean; dialerConfig?: { dncNumbers?: string[]; lastDncSyncAt?: string }; error?: string };
+      if (res.ok && out.success) {
+        setManualNumber('');
+        if (out.dialerConfig?.dncNumbers) setDncNumbers(out.dialerConfig.dncNumbers);
+        if (out.dialerConfig?.lastDncSyncAt) setLastDncSyncAt(out.dialerConfig.lastDncSyncAt);
+        setFeedback('Phone number added to company Do-Not-Call (DNC) blacklist.');
+      } else {
+        setFeedback(out.error || 'Invalid phone number.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDncCsvUpload = async (file: File | null) => {
+    if (!file) return;
+    const text = await file.text();
+    const nums = text
+      .split(/[\r\n,;]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.replace(/\D/g, '').length >= 7);
+    if (nums.length === 0) {
+      setFeedback('No valid phone numbers found in uploaded file.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch('/api/org/campaigns-hub', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'BULK_DNC', numbers: nums }),
+      });
+      const out = (await res.json()) as {
+        success?: boolean;
+        added?: number;
+        dialerConfig?: { dncNumbers?: string[]; lastDncSyncAt?: string };
+      };
+      if (res.ok && out.success) {
+        if (out.dialerConfig?.dncNumbers) setDncNumbers(out.dialerConfig.dncNumbers);
+        if (out.dialerConfig?.lastDncSyncAt) setLastDncSyncAt(out.dialerConfig.lastDncSyncAt);
+        setFeedback(`Imported ${out.added || nums.length} numbers into company DNC List.`);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveDnc = async (number: string) => {
+    const res = await fetch('/api/org/campaigns-hub', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'REMOVE_DNC', number }),
+    });
+    const out = (await res.json()) as { success?: boolean; dialerConfig?: { dncNumbers?: string[] } };
+    if (res.ok && out.success && out.dialerConfig?.dncNumbers) {
+      setDncNumbers(out.dialerConfig.dncNumbers);
+      setFeedback(`Removed ${number} from DNC list.`);
     }
   };
 
   return (
-    <div className="bg-white dark:bg-slate-900/50 rounded-2xl border border-gray-200 dark:border-white/10 overflow-hidden text-sm flex flex-col md:flex-row h-[800px] shadow-sm">
-      
-      {/* Sidebar */}
-      <div className="w-full md:w-64 bg-slate-900 text-white shrink-0 p-6 flex flex-col">
-        <h2 className="text-xl font-bold flex items-center gap-2 mb-8 text-white"><PhoneForwarded className="h-6 w-6 text-indigo-400"/> Smart Dialer</h2>
-        
-        <div className="space-y-2 flex-1">
-          <button 
-            onClick={() => setActiveSection('engine')}
-            className={`w-full text-left px-4 py-3 font-medium rounded-xl border transition-colors ${activeSection === 'engine' ? 'bg-indigo-600/20 text-indigo-400 border-indigo-500/20' : 'border-transparent text-gray-400 hover:bg-slate-800'}`}
-          >
-            Dialer Engine
-          </button>
-          <button 
-            onClick={() => setActiveSection('amd')}
-            className={`w-full text-left px-4 py-3 font-medium rounded-xl border transition-colors ${activeSection === 'amd' ? 'bg-indigo-600/20 text-indigo-400 border-indigo-500/20' : 'border-transparent text-gray-400 hover:bg-slate-800'}`}
-          >
-            AMD Settings
-          </button>
-          <button 
-            onClick={() => setActiveSection('retry')}
-            className={`w-full text-left px-4 py-3 font-medium rounded-xl border transition-colors ${activeSection === 'retry' ? 'bg-indigo-600/20 text-indigo-400 border-indigo-500/20' : 'border-transparent text-gray-400 hover:bg-slate-800'}`}
-          >
-            Retry Policies
-          </button>
-          <button 
-            onClick={() => setActiveSection('dnc')}
-            className={`w-full text-left px-4 py-3 font-medium rounded-xl border transition-colors ${activeSection === 'dnc' ? 'bg-indigo-600/20 text-indigo-400 border-indigo-500/20' : 'border-transparent text-gray-400 hover:bg-slate-800'}`}
-          >
-            DNC Lists
-          </button>
+    <div className="p-4 lg:p-6 space-y-6 text-[#1e1b4b]">
+      {/* Curved Glossy Crystal Header */}
+      <div className="crystal-glass-box rounded-3xl p-5 sm:p-6 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-black text-[#1e1b4b] tracking-tight">
+            {activeSection === 'engine' && 'Dialer Engine & Pacing Control'}
+            {activeSection === 'amd' && 'Answering Machine Detection (AMD)'}
+            {activeSection === 'retry' && 'Call Retry Policies'}
+            {activeSection === 'dnc' && 'Do Not Call (DNC) Registry'}
+          </h1>
+          <p className="text-xs sm:text-sm font-medium text-purple-950/75 mt-1">
+            {activeSection === 'engine' &&
+              'Configure concurrency limits, dialing mode, and trunk safety guardrails across all outbound campaigns.'}
+            {activeSection === 'amd' &&
+              'Detect automated voicemails early and decide whether to hang up or play an automated message.'}
+            {activeSection === 'retry' &&
+              'Set automatic retry intervals and max attempt limits when calls are busy or unanswered.'}
+            {activeSection === 'dnc' &&
+              'Block opted-out or restricted phone numbers across Voice Broadcasting and AI Cold Calling.'}
+          </p>
         </div>
 
-        <div className="p-4 bg-slate-800 rounded-xl mt-auto border border-white/5">
-          <div className="text-xs text-gray-400 mb-1">Engine Status</div>
-          <div className={`flex items-center gap-2 font-bold ${isPaused ? 'text-orange-400' : 'text-emerald-400'}`}>
-            <span className={`w-2 h-2 rounded-full ${isPaused ? 'bg-orange-400' : 'bg-emerald-400 animate-pulse'}`}></span>
-            {isPaused ? 'PAUSED' : 'ACTIVE & DIALING'}
-          </div>
+        <div className="flex flex-wrap gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowManual((v) => !v)}
+            className="px-4 py-2.5 rounded-2xl bg-white/85 border border-purple-200 hover:bg-purple-50 text-xs font-black text-purple-900 inline-flex items-center gap-1.5"
+          >
+            <BookOpen className="h-4 w-4" />
+            <span>{showManual ? 'Hide User Manual' : 'User Manual'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSaveConfig(!isPaused)}
+            className={`px-4 py-2.5 text-xs font-black rounded-2xl inline-flex items-center gap-1.5 transition-colors ${
+              isPaused
+                ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                : 'bg-rose-100 text-rose-800 hover:bg-rose-200'
+            }`}
+          >
+            {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+            {isPaused ? 'Resume Dialer' : 'Pause Dialer'}
+          </button>
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSaveConfig()}
+            className="px-5 py-2.5 bg-gradient-to-r from-purple-700 to-violet-700 hover:opacity-95 text-white text-xs font-black rounded-2xl inline-flex items-center gap-2 shadow-lg"
+          >
+            <Save className="h-4 w-4" />
+            {saving ? 'Saving...' : 'Save Config'}
+          </button>
         </div>
       </div>
 
-      {/* Main Content Area */}
-      <div className="flex-1 overflow-y-auto bg-gray-50 dark:bg-slate-900/30 flex flex-col relative">
-        
-        {/* Header - Added flex-wrap and min-w-0 to fix text overlapping */}
-        <div className="p-6 md:p-8 border-b border-gray-200 dark:border-white/10 bg-white dark:bg-slate-900/50 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 sticky top-0 z-10">
-          <div className="min-w-0">
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-white truncate">
-              {activeSection === 'engine' && 'Predictive Engine Settings'}
-              {activeSection === 'amd' && 'Answering Machine Detection (AMD)'}
-              {activeSection === 'retry' && 'Call Retry Policies'}
-              {activeSection === 'dnc' && 'Do Not Call (DNC) Management'}
-            </h1>
-            <p className="text-gray-500 dark:text-slate-400 mt-1">
-              {activeSection === 'engine' && 'Manage concurrency, pacing algorithms, and dialing modes.'}
-              {activeSection === 'amd' && 'Configure sensitivity thresholds and automated voicemail drops.'}
-              {activeSection === 'retry' && 'Define rules for redialing busy or failed numbers.'}
-              {activeSection === 'dnc' && 'Manage compliance lists and sync with National DNC APIs.'}
+      {showManual && (
+        <div className="crystal-glass-box rounded-3xl border border-purple-300 p-5 grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
+          <div className="space-y-1">
+            <div className="font-black text-[#1e1b4b]">Dialer Engine</div>
+            <p className="text-purple-950/75 font-medium leading-relaxed">
+              Controls Max Concurrent Channels and Pacing Mode. When paused, all outbound campaigns and broadcasts immediately hold new dials.
             </p>
           </div>
-          <div className="flex gap-3 shrink-0">
-            <button 
-              onClick={() => setIsPaused(!isPaused)}
-              className={`px-4 py-2 font-bold rounded-xl flex items-center gap-2 transition-colors ${isPaused ? 'bg-orange-100 dark:bg-orange-500/10 text-orange-700 dark:text-orange-400 hover:bg-orange-200 dark:hover:bg-orange-500/20' : 'bg-red-100 dark:bg-red-500/10 text-red-700 dark:text-red-400 hover:bg-red-200 dark:hover:bg-red-500/20'}`}
+          <div className="space-y-1">
+            <div className="font-black text-[#1e1b4b]">AMD Settings</div>
+            <p className="text-purple-950/75 font-medium leading-relaxed">
+              Analyzes initial greeting audio (ms) to distinguish a live human from voicemail carriers, then either drops the call or plays a drop message.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <div className="font-black text-[#1e1b4b]">Retry Policies</div>
+            <p className="text-purple-950/75 font-medium leading-relaxed">
+              Defines wait intervals and retry caps for Busy, No Answer, or Voicemail outcomes so valid leads are re-queued safely.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <div className="font-black text-[#1e1b4b]">DNC Lists</div>
+            <p className="text-purple-950/75 font-medium leading-relaxed">
+              Every phone number added via manual input or CSV upload is automatically marked DNC and skipped across all Campaigns and Voice Broadcasts.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {feedback && (
+        <div className="crystal-glass-box rounded-2xl border border-emerald-300 px-4 py-3 text-xs font-extrabold text-emerald-800 flex items-center gap-2">
+          <Check className="w-4 h-4 shrink-0" />
+          <span>{feedback}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Navigation Panel — Luminous Translucent Crystal Nav */}
+        <div className="lg:col-span-3 crystal-glass-box rounded-3xl p-5 flex flex-col gap-5">
+          <h2 className="text-base font-black flex items-center gap-2 text-[#1e1b4b]">
+            <PhoneForwarded className="h-5 w-5 text-purple-700" />
+            <span>Smart Dialer</span>
+          </h2>
+
+          <div className="space-y-2">
+            {[
+              { id: 'engine' as const, label: 'Dialer Engine' },
+              { id: 'amd' as const, label: 'AMD Settings' },
+              { id: 'retry' as const, label: 'Retry Policies' },
+              { id: 'dnc' as const, label: `DNC Lists (${dncNumbers.length})` },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveSection(item.id)}
+                className={`w-full text-left px-4 py-3 font-black rounded-2xl border transition-all text-xs ${
+                  activeSection === item.id
+                    ? 'bg-gradient-to-r from-purple-700 to-violet-700 text-white border-purple-600 shadow-md'
+                    : 'bg-white/70 border-purple-200/70 text-[#1e1b4b] hover:bg-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="p-4 bg-white/80 rounded-2xl border border-purple-200/80">
+            <div className="text-[10px] font-black uppercase tracking-wider text-purple-950/60 mb-1">
+              Engine Status
+            </div>
+            <div
+              className={`flex items-center gap-2 text-xs font-black ${
+                isPaused ? 'text-amber-700' : 'text-emerald-700'
+              }`}
             >
-              {isPaused ? <Play className="h-4 w-4"/> : <Pause className="h-4 w-4"/>} 
-              {isPaused ? 'Resume Dialer' : 'Pause Dialer'}
-            </button>
-            <button className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl flex items-center gap-2 transition-colors shadow-sm">
-              <Save className="h-4 w-4"/> Save Config
-            </button>
+              <span
+                className={`w-2.5 h-2.5 rounded-full ${
+                  isPaused ? 'bg-amber-500' : 'bg-emerald-500 animate-pulse'
+                }`}
+              />
+              {isPaused ? 'PAUSED BY ADMIN' : 'ACTIVE & READY'}
+            </div>
           </div>
         </div>
 
-        {/* Content Body */}
-        <div className="p-6 md:p-8 space-y-8 flex-1">
-          
-          {/* SECTION: ENGINE */}
+        {/* Right Workspace Cards */}
+        <div className="lg:col-span-9 space-y-6">
+          {/* DIALER ENGINE */}
           {activeSection === 'engine' && (
             <>
-              {/* Stats */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="bg-white dark:bg-slate-900/50 p-6 rounded-xl border border-gray-200 dark:border-white/10 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="text-sm font-bold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Live Channels</div>
-                    <BarChart2 className="h-5 w-5 text-indigo-500" />
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="crystal-glass-box p-5 rounded-3xl">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-black text-purple-950/65 uppercase">
+                      Live Active SIP Calls
+                    </span>
+                    <BarChart2 className="h-4 w-4 text-purple-700" />
                   </div>
-                  <div className="text-4xl font-black text-gray-900 dark:text-white">142</div>
-                  <div className="text-sm font-medium text-emerald-600 dark:text-emerald-400 mt-2">Optimal pacing</div>
-                </div>
-                
-                <div className="bg-white dark:bg-slate-900/50 p-6 rounded-xl border border-gray-200 dark:border-white/10 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="text-sm font-bold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Drop Rate</div>
-                    <Sliders className="h-5 w-5 text-orange-500" />
+                  <div className="text-3xl font-black text-[#1e1b4b]">{liveChannels}</div>
+                  <div className="text-xs font-bold text-purple-800 mt-1">
+                    Trunk Capacity: {channelCapacity} channels
                   </div>
-                  <div className="text-4xl font-black text-gray-900 dark:text-white">1.2%</div>
-                  <div className="text-sm font-medium text-gray-500 dark:text-slate-400 mt-2">Target: &lt; 3.0%</div>
                 </div>
 
-                <div className="bg-white dark:bg-slate-900/50 p-6 rounded-xl border border-gray-200 dark:border-white/10 shadow-sm">
-                  <div className="flex items-center justify-between mb-4">
-                    <div className="text-sm font-bold text-gray-500 dark:text-slate-400 uppercase tracking-wider">Available Agents</div>
-                    <Users className="h-5 w-5 text-emerald-500" />
+                <div className="crystal-glass-box p-5 rounded-3xl">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-black text-purple-950/65 uppercase">
+                      Max Concurrency Cap
+                    </span>
+                    <Sliders className="h-4 w-4 text-violet-700" />
                   </div>
-                  <div className="text-4xl font-black text-gray-900 dark:text-white">45</div>
-                  <div className="text-sm font-medium text-gray-500 dark:text-slate-400 mt-2">Ready for transfer</div>
+                  <div className="text-3xl font-black text-[#1e1b4b]">{maxConcurrency}</div>
+                  <div className="text-xs font-bold text-purple-800 mt-1">
+                    Mode: {pacingMode.toUpperCase()}
+                  </div>
+                </div>
+
+                <div className="crystal-glass-box p-5 rounded-3xl">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-black text-purple-950/65 uppercase">
+                      Online Office Desks
+                    </span>
+                    <Users className="h-4 w-4 text-emerald-600" />
+                  </div>
+                  <div className="text-3xl font-black text-[#1e1b4b]">{availableAgents}</div>
+                  <div className="text-xs font-bold text-emerald-700 mt-1">
+                    Ready for live transfer
+                  </div>
                 </div>
               </div>
 
-              {/* Mode Selector */}
-              <div className="bg-white dark:bg-slate-900/50 rounded-xl border border-gray-200 dark:border-white/10 shadow-sm p-6">
-                 <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-6">Pacing Mode</h3>
-                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    {['Predictive', 'Power', 'Progressive', 'Preview'].map((mode) => (
-                      <div 
-                        key={mode} 
-                        onClick={() => setPacingMode(mode.toLowerCase())}
-                        className={`p-4 rounded-xl border-2 cursor-pointer transition-all ${pacingMode === mode.toLowerCase() ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-500/10' : 'border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-slate-950/50 hover:border-indigo-300 dark:hover:border-indigo-500/50'}`}
-                      >
-                         <div className="font-bold text-gray-900 dark:text-white mb-1">{mode}</div>
-                         <div className="text-xs text-gray-500 dark:text-slate-400">
-                           {mode === 'Predictive' && 'Uses AI to predict agent availability and drop rate limits.'}
-                           {mode === 'Power' && 'Dials a fixed number of lines per available agent.'}
-                           {mode === 'Progressive' && 'Dials exactly one line per available agent.'}
-                           {mode === 'Preview' && 'Agent reviews contact before initiating dial.'}
-                         </div>
-                      </div>
-                    ))}
-                 </div>
+              <div className="crystal-glass-box rounded-3xl p-6">
+                <h3 className="text-base font-black text-[#1e1b4b] mb-4">Pacing Mode</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  {[
+                    {
+                      id: 'predictive' as const,
+                      label: 'Predictive',
+                      desc: 'Scales outbound rate automatically based on available desks and trunk slots.',
+                    },
+                    {
+                      id: 'power' as const,
+                      label: 'Power',
+                      desc: 'Dials a fixed multiple of lines per available staff extension.',
+                    },
+                    {
+                      id: 'progressive' as const,
+                      label: 'Progressive',
+                      desc: 'Places strictly one call per available extension with near-zero drop risk.',
+                    },
+                    {
+                      id: 'preview' as const,
+                      label: 'Preview',
+                      desc: 'Requires team review of each CRM lead before dialing initiates.',
+                    },
+                  ].map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setPacingMode(mode.id)}
+                      className={`text-left p-4 rounded-2xl border-2 transition-all ${
+                        pacingMode === mode.id
+                          ? 'border-purple-600 bg-purple-50/85 shadow-sm'
+                          : 'border-white/90 bg-white/75 hover:border-purple-300'
+                      }`}
+                    >
+                      <div className="font-black text-sm text-[#1e1b4b] mb-1">{mode.label}</div>
+                      <div className="text-xs font-medium text-purple-950/70">{mode.desc}</div>
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {/* Algorithms */}
-              <div className="bg-white dark:bg-slate-900/50 rounded-xl border border-gray-200 dark:border-white/10 shadow-sm p-6">
-                <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-6">Dialing Algorithm Config</h3>
-                
-                <div className="space-y-8 max-w-2xl">
+              <div className="crystal-glass-box rounded-3xl p-6 space-y-6">
+                <h3 className="text-base font-black text-[#1e1b4b]">Dialing Algorithm Limits</h3>
+                <div className="space-y-5 max-w-2xl">
                   <div>
-                    <label className="flex justify-between text-sm font-bold text-gray-700 dark:text-slate-300 mb-4">
-                      <span>Max Concurrency (Channels)</span>
-                      <span className="text-indigo-600 dark:text-indigo-400 font-black">200</span>
-                    </label>
-                    <input type="range" min="10" max="500" defaultValue="200" className="w-full accent-indigo-600 h-2 bg-gray-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer" />
-                    <p className="text-xs font-medium text-gray-500 dark:text-slate-400 mt-2">Maximum number of simultaneous outbound calls across the SIP trunk.</p>
+                    <div className="flex justify-between text-xs font-black text-[#1e1b4b] mb-2">
+                      <span>Max Concurrent Calls Allowed</span>
+                      <span className="text-purple-700">{maxConcurrency} channels</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={100}
+                      value={maxConcurrency}
+                      onChange={(e) => setMaxConcurrency(Number(e.target.value))}
+                      className="w-full accent-purple-700"
+                    />
                   </div>
 
                   <div>
-                    <label className="flex justify-between text-sm font-bold text-gray-700 dark:text-slate-300 mb-4">
-                      <span>Dial Level (Calls per Agent)</span>
-                      <span className="text-indigo-600 dark:text-indigo-400 font-black">3.5</span>
-                    </label>
-                    <input type="range" min="1" max="10" step="0.5" defaultValue="3.5" className="w-full accent-indigo-600 h-2 bg-gray-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer" />
-                    <p className="text-xs font-medium text-gray-500 dark:text-slate-400 mt-2">How many numbers to dial concurrently per available agent.</p>
+                    <div className="flex justify-between text-xs font-black text-[#1e1b4b] mb-2">
+                      <span>Dial Level (Calls per Desk)</span>
+                      <span className="text-purple-700">{dialLevel.toFixed(1)}x</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={5}
+                      step={0.5}
+                      value={dialLevel}
+                      onChange={(e) => setDialLevel(Number(e.target.value))}
+                      className="w-full accent-purple-700"
+                    />
                   </div>
                 </div>
               </div>
             </>
           )}
 
-          {/* SECTION: AMD */}
+          {/* AMD SETTINGS */}
           {activeSection === 'amd' && (
             <div className="space-y-6">
-               <div className="bg-white dark:bg-slate-900/50 rounded-xl border border-gray-200 dark:border-white/10 shadow-sm p-6">
-                  <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-6 flex items-center gap-2">
-                    <Settings2 className="w-5 h-5 text-indigo-500" /> Detection Engine
-                  </h3>
-                  
-                  <div className="flex items-center justify-between p-4 bg-gray-50 dark:bg-slate-950/50 border border-gray-200 dark:border-white/10 rounded-xl mb-6">
-                     <div>
-                       <div className="font-bold text-gray-900 dark:text-white">Enable AMD</div>
-                       <div className="text-xs text-gray-500 dark:text-slate-400">Analyze the first few seconds of audio to detect voicemails.</div>
-                     </div>
-                     <div className="w-12 h-6 bg-indigo-600 rounded-full relative cursor-pointer shadow-inner">
-                        <div className="absolute right-1 top-1 w-4 h-4 bg-white rounded-full shadow-sm" />
-                     </div>
-                  </div>
+              <div className="crystal-glass-box rounded-3xl p-6 space-y-5">
+                <h3 className="text-base font-black text-[#1e1b4b] flex items-center gap-2">
+                  <Settings2 className="w-5 h-5 text-purple-700" /> Answering Machine Detection
+                </h3>
 
-                  <div className="space-y-4 max-w-2xl">
-                    <div>
-                      <label className="flex justify-between text-sm font-bold text-gray-700 dark:text-slate-300 mb-4">
-                        <span>Audio Detection Threshold (Sensitivity)</span>
-                        <span className="text-indigo-600 dark:text-indigo-400 font-black">{amdSensitivity} ms</span>
-                      </label>
-                      <input 
-                        type="range" min="500" max="3000" step="100" 
-                        value={amdSensitivity} 
-                        onChange={(e) => setAmdSensitivity(parseInt(e.target.value))}
-                        className="w-full accent-indigo-600 h-2 bg-gray-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer" 
-                      />
-                      <div className="flex justify-between text-xs font-medium text-gray-500 dark:text-slate-400 mt-2">
-                         <span>Faster (More false positives)</span>
-                         <span>Accurate (Longer delay)</span>
-                      </div>
+                <div className="flex items-center justify-between p-4 bg-white/80 border border-purple-200 rounded-2xl">
+                  <div>
+                    <div className="font-black text-sm text-[#1e1b4b]">Enable AMD Screening</div>
+                    <div className="text-xs font-medium text-purple-950/70">
+                      Analyze greeting cadence in the first 1–3 seconds to detect carrier voicemail.
                     </div>
                   </div>
-               </div>
-
-               <div className="bg-white dark:bg-slate-900/50 rounded-xl border border-gray-200 dark:border-white/10 shadow-sm p-6">
-                  <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-6 flex items-center gap-2">
-                    <HardDrive className="w-5 h-5 text-indigo-500" /> Machine Detected Action
-                  </h3>
-                  
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                     <label className="flex items-start gap-3 p-4 border-2 border-indigo-600 bg-indigo-50 dark:bg-indigo-500/10 rounded-xl cursor-pointer">
-                        <input type="radio" name="amdAction" defaultChecked className="mt-1" />
-                        <div>
-                          <div className="font-bold text-gray-900 dark:text-white">Drop Call (Hangup)</div>
-                          <div className="text-xs text-gray-500 dark:text-slate-400 mt-1">Immediately hang up to save agent time and port usage.</div>
-                        </div>
-                     </label>
-                     <label className="flex items-start gap-3 p-4 border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-slate-950/50 rounded-xl cursor-pointer hover:bg-gray-100 dark:hover:bg-slate-800 transition-colors">
-                        <input type="radio" name="amdAction" className="mt-1" />
-                        <div>
-                          <div className="font-bold text-gray-900 dark:text-white">Play Pre-recorded Message</div>
-                          <div className="text-xs text-gray-500 dark:text-slate-400 mt-1">Wait for beep and play a custom voicemail drop audio file.</div>
-                        </div>
-                     </label>
-                  </div>
-               </div>
-            </div>
-          )}
-
-          {/* SECTION: RETRY POLICIES */}
-          {activeSection === 'retry' && (
-            <div className="bg-white dark:bg-slate-900/50 rounded-xl border border-gray-200 dark:border-white/10 shadow-sm overflow-hidden flex flex-col">
-               <div className="p-6 border-b border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-slate-950/50 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shrink-0">
-                  <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                    <RefreshCw className="w-5 h-5 text-indigo-500" /> Retry Matrix
-                  </h3>
-                  <button 
-                    onClick={handleAddRule}
-                    className="text-sm font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-1 hover:underline shrink-0"
+                  <button
+                    type="button"
+                    onClick={() => setAmdEnabled((v) => !v)}
+                    className={`w-12 h-6 rounded-full relative transition-colors ${
+                      amdEnabled ? 'bg-purple-700' : 'bg-slate-300'
+                    }`}
                   >
-                    <Plus className="w-4 h-4" /> Add Custom Rule
+                    <span
+                      className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${
+                        amdEnabled ? 'right-1' : 'left-1'
+                      }`}
+                    />
                   </button>
-               </div>
-               
-               {/* Added overflow-x-auto to prevent table squishing */}
-               <div className="w-full overflow-x-auto">
-                 <table className="w-full text-left text-sm whitespace-nowrap">
-                    <thead className="bg-white dark:bg-slate-900 border-b border-gray-200 dark:border-white/10 text-gray-500 dark:text-slate-400 uppercase font-bold text-xs">
-                      <tr>
-                        <th className="px-6 py-4">Call Status / Outcome</th>
-                        <th className="px-6 py-4">Time Interval</th>
-                        <th className="px-6 py-4">Max Retries</th>
-                        <th className="px-6 py-4">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100 dark:divide-white/5 text-gray-900 dark:text-white">
-                      {retryRules.map((rule) => (
-                        <tr key={rule.id} className="hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors">
-                          <td className="px-6 py-4 font-bold">{rule.status}</td>
-                          <td className="px-6 py-4">
-                             <select 
-                               className={`bg-gray-50 dark:bg-slate-950 border border-gray-200 dark:border-white/10 rounded-lg px-3 py-1.5 outline-none font-medium ${!rule.active && 'text-gray-400'}`}
-                               defaultValue={rule.interval}
-                               disabled={!rule.active}
-                             >
-                               <option>{rule.interval}</option>
-                               {rule.active && (
-                                 <>
-                                   <option>15 Minutes</option>
-                                   <option>30 Minutes</option>
-                                   <option>1 Hour</option>
-                                   <option>2 Hours</option>
-                                   <option>4 Hours</option>
-                                   <option>Next Day</option>
-                                 </>
-                               )}
-                             </select>
-                          </td>
-                          <td className="px-6 py-4">
-                             <input 
-                               type="number" 
-                               defaultValue={rule.retries} 
-                               disabled={!rule.active}
-                               className={`w-16 bg-gray-50 dark:bg-slate-950 border border-gray-200 dark:border-white/10 rounded-lg px-3 py-1.5 outline-none font-medium ${!rule.active && 'text-gray-400 bg-gray-100 dark:bg-slate-900'}`} 
-                             />
-                          </td>
-                          <td className="px-6 py-4">
-                             {rule.active ? (
-                               <span className="px-2 py-1 rounded bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-bold uppercase tracking-wider">Active</span>
-                             ) : (
-                               <span className="px-2 py-1 rounded bg-gray-200 dark:bg-slate-800 text-gray-600 dark:text-slate-400 text-xs font-bold uppercase tracking-wider">Disabled</span>
-                             )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                 </table>
-               </div>
+                </div>
+
+                <div className="max-w-2xl">
+                  <div className="flex justify-between text-xs font-black text-[#1e1b4b] mb-2">
+                    <span>Detection Window (Sensitivity)</span>
+                    <span className="text-purple-700">{amdSensitivityMs} ms</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={500}
+                    max={3000}
+                    step={100}
+                    value={amdSensitivityMs}
+                    onChange={(e) => setAmdSensitivityMs(Number(e.target.value))}
+                    className="w-full accent-purple-700"
+                  />
+                </div>
+              </div>
+
+              <div className="crystal-glass-box rounded-3xl p-6 space-y-4">
+                <h3 className="text-base font-black text-[#1e1b4b] flex items-center gap-2">
+                  <HardDrive className="w-5 h-5 text-purple-700" /> Action When Machine Detected
+                </h3>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setAmdAction('HANGUP')}
+                    className={`text-left p-4 rounded-2xl border-2 transition-all ${
+                      amdAction === 'HANGUP'
+                        ? 'border-purple-600 bg-purple-50/85'
+                        : 'border-white/90 bg-white/75'
+                    }`}
+                  >
+                    <div className="font-black text-sm text-[#1e1b4b]">Drop Call Immediately</div>
+                    <div className="text-xs font-medium text-purple-950/70 mt-1">
+                      Disconnect voicemail lines immediately to conserve voice minutes and trunk ports.
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAmdAction('VOICEMAIL_DROP')}
+                    className={`text-left p-4 rounded-2xl border-2 transition-all ${
+                      amdAction === 'VOICEMAIL_DROP'
+                        ? 'border-purple-600 bg-purple-50/85'
+                        : 'border-white/90 bg-white/75'
+                    }`}
+                  >
+                    <div className="font-black text-sm text-[#1e1b4b]">Leave Voicemail Message</div>
+                    <div className="text-xs font-medium text-purple-950/70 mt-1">
+                      Deliver your broadcast script automatically into the recipient&apos;s voicemail box.
+                    </div>
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 
-          {/* SECTION: DNC LISTS */}
+          {/* RETRY POLICIES */}
+          {activeSection === 'retry' && (
+            <div className="crystal-glass-box rounded-3xl overflow-hidden">
+              <div className="p-5 border-b border-purple-900/10 bg-white/55 flex flex-wrap justify-between items-center gap-3">
+                <h3 className="text-base font-black text-[#1e1b4b] flex items-center gap-2">
+                  <RefreshCw className="w-5 h-5 text-purple-700" /> Retry Matrix
+                </h3>
+                <button
+                  type="button"
+                  onClick={handleAddRule}
+                  className="text-xs font-black text-purple-800 bg-white border border-purple-300 px-3 py-1.5 rounded-xl flex items-center gap-1 hover:bg-purple-50"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Custom Rule
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs whitespace-nowrap">
+                  <thead className="bg-purple-50/50 border-b border-purple-900/10 text-purple-950/65 uppercase font-black">
+                    <tr>
+                      <th className="px-5 py-3.5">Call Outcome</th>
+                      <th className="px-5 py-3.5">Retry Interval</th>
+                      <th className="px-5 py-3.5">Max Retries</th>
+                      <th className="px-5 py-3.5">State</th>
+                      <th className="px-5 py-3.5 text-right">Remove</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-purple-900/10">
+                    {retryRules.map((rule) => (
+                      <tr key={rule.id}>
+                        <td className="px-5 py-3.5">
+                          <input
+                            type="text"
+                            value={rule.status}
+                            onChange={(e) =>
+                              setRetryRules((prev) =>
+                                prev.map((r) =>
+                                  r.id === rule.id ? { ...r, status: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="bg-white/90 border border-purple-200 rounded-lg px-2.5 py-1 font-bold text-[#1e1b4b]"
+                          />
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <select
+                            value={rule.interval}
+                            onChange={(e) =>
+                              setRetryRules((prev) =>
+                                prev.map((r) =>
+                                  r.id === rule.id ? { ...r, interval: e.target.value } : r
+                                )
+                              )
+                            }
+                            className="bg-white/90 border border-purple-200 rounded-lg px-2.5 py-1 font-bold text-[#1e1b4b]"
+                          >
+                            <option>15 Minutes</option>
+                            <option>30 Minutes</option>
+                            <option>1 Hour</option>
+                            <option>2 Hours</option>
+                            <option>4 Hours</option>
+                            <option>Next Day</option>
+                            <option>None (Do Not Retry)</option>
+                          </select>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <input
+                            type="number"
+                            min={0}
+                            max={10}
+                            value={rule.retries}
+                            onChange={(e) =>
+                              setRetryRules((prev) =>
+                                prev.map((r) =>
+                                  r.id === rule.id ? { ...r, retries: Number(e.target.value) } : r
+                                )
+                              )
+                            }
+                            className="w-16 bg-white/90 border border-purple-200 rounded-lg px-2.5 py-1 font-bold text-[#1e1b4b]"
+                          />
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRetryRules((prev) =>
+                                prev.map((r) =>
+                                  r.id === rule.id ? { ...r, active: !r.active } : r
+                                )
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
+                              rule.active
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-200 text-slate-600'
+                            }`}
+                          >
+                            {rule.active ? 'Active' : 'Disabled'}
+                          </button>
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRetryRules((prev) => prev.filter((r) => r.id !== rule.id))
+                            }
+                            className="p-1.5 text-rose-700 hover:bg-rose-50 rounded-lg"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* DNC LISTS */}
           {activeSection === 'dnc' && (
             <div className="space-y-6">
-               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="bg-white dark:bg-slate-900/50 rounded-xl border border-gray-200 dark:border-white/10 shadow-sm p-6 flex flex-col items-center justify-center text-center h-48 border-dashed">
-                     <UploadCloud className="w-8 h-8 text-gray-400 dark:text-slate-500 mb-3" />
-                     <div className="font-bold text-gray-900 dark:text-white mb-1">Upload CSV</div>
-                     <div className="text-xs text-gray-500 dark:text-slate-400 mb-4">Import custom Do-Not-Call numbers</div>
-                     <button 
-                       onClick={handleBrowseFiles}
-                       className="px-4 py-2 bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 font-bold rounded-lg transition-colors text-gray-900 dark:text-white"
-                     >
-                       Browse Files
-                     </button>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="crystal-glass-box rounded-3xl border-2 border-dashed border-purple-300 p-6 flex flex-col items-center justify-center text-center">
+                  <input
+                    ref={csvInputRef}
+                    type="file"
+                    accept=".csv,.txt"
+                    onChange={(e) => void handleDncCsvUpload(e.target.files?.[0] || null)}
+                    className="hidden"
+                  />
+                  <UploadCloud className="w-8 h-8 text-purple-700 mb-2" />
+                  <div className="font-black text-sm text-[#1e1b4b] mb-1">Upload DNC CSV / TXT</div>
+                  <div className="text-xs font-medium text-purple-950/65 mb-4">
+                    Bulk-import numbers to exclude from all outbound dialing
                   </div>
-                  <div className="bg-white dark:bg-slate-900/50 rounded-xl border border-gray-200 dark:border-white/10 shadow-sm p-6 flex flex-col items-center justify-center text-center h-48 border-dashed">
-                     <ListX className="w-8 h-8 text-gray-400 dark:text-slate-500 mb-3" />
-                     <div className="font-bold text-gray-900 dark:text-white mb-1">Manual Entry</div>
-                     <div className="text-xs text-gray-500 dark:text-slate-400 mb-4">Add numbers one by one</div>
-                     <button 
-                       onClick={handleAddNumber}
-                       className="px-4 py-2 bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 font-bold rounded-lg transition-colors text-gray-900 dark:text-white"
-                     >
-                       Add Number
-                     </button>
-                  </div>
-               </div>
+                  <button
+                    type="button"
+                    onClick={() => csvInputRef.current?.click()}
+                    className="px-4 py-2 bg-gradient-to-r from-purple-700 to-violet-700 text-white text-xs font-black rounded-xl hover:opacity-95 shadow-sm"
+                  >
+                    Browse &amp; Import CSV
+                  </button>
+                </div>
 
-               <div className="bg-white dark:bg-slate-900/50 rounded-xl border border-gray-200 dark:border-white/10 shadow-sm p-6">
-                  <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-2">National DNC API Sync</h3>
-                  <p className="text-sm text-gray-500 dark:text-slate-400 mb-6">Automatically screen outbound numbers against the Federal Trade Commission (FTC) National Do Not Call Registry.</p>
-                  
-                  <div className="flex items-center justify-between p-4 bg-gray-50 dark:bg-slate-950/50 border border-gray-200 dark:border-white/10 rounded-xl">
-                     <div>
-                       <div className="font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                         US National DNC Registry 
-                         {dncSynced ? (
-                           <span className="px-2 py-0.5 rounded text-[10px] uppercase font-black bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400">Synced</span>
-                         ) : (
-                           <span className="px-2 py-0.5 rounded text-[10px] uppercase font-black bg-orange-100 dark:bg-orange-500/20 text-orange-700 dark:text-orange-400">Disconnected</span>
-                         )}
-                       </div>
-                       <div className="text-xs text-gray-500 dark:text-slate-400 mt-1">Last synced: Today at 2:00 AM</div>
-                     </div>
-                     <div 
-                       onClick={() => setDncSynced(!dncSynced)}
-                       className={`w-12 h-6 rounded-full relative cursor-pointer shadow-inner transition-colors ${dncSynced ? 'bg-indigo-600' : 'bg-gray-300 dark:bg-slate-700'}`}
-                     >
-                        <div className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow-sm transition-all ${dncSynced ? 'right-1' : 'left-1'}`} />
-                     </div>
+                <form
+                  onSubmit={handleAddManualDnc}
+                  className="crystal-glass-box rounded-3xl p-6 flex flex-col justify-center space-y-3"
+                >
+                  <div className="flex items-center gap-2 font-black text-sm text-[#1e1b4b]">
+                    <ListX className="w-5 h-5 text-purple-700" />
+                    <span>Add DNC Number Manually</span>
                   </div>
-               </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={manualNumber}
+                      onChange={(e) => setManualNumber(e.target.value)}
+                      placeholder="e.g., 9801234567"
+                      className="flex-1 rounded-xl bg-white/90 border border-purple-200 px-3 py-2 text-xs font-bold text-[#1e1b4b] outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="px-4 py-2 bg-gradient-to-r from-purple-700 to-violet-700 text-white text-xs font-black rounded-xl shadow-sm"
+                    >
+                      Add
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              <div className="crystal-glass-box rounded-3xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-purple-900/10 pb-3">
+                  <div>
+                    <div className="font-black text-sm text-[#1e1b4b]">
+                      Blocked Do-Not-Call Numbers ({dncNumbers.length})
+                    </div>
+                    <div className="text-[11px] font-medium text-purple-950/65">
+                      {lastDncSyncAt
+                        ? `Last updated: ${new Date(lastDncSyncAt).toLocaleString()}`
+                        : 'Respect DNC enforcement automatically skips blocked numbers on dispatch.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setNationalDncSync((v) => !v)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-black border ${
+                      nationalDncSync
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-slate-100 border-slate-300 text-slate-700'
+                    }`}
+                  >
+                    DNC Protection: {nationalDncSync ? 'ENFORCED' : 'OFF'}
+                  </button>
+                </div>
+
+                {dncNumbers.length === 0 ? (
+                  <div className="text-xs font-semibold text-purple-950/60 py-4 text-center">
+                    No numbers added to your organization&apos;s DNC list yet.
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {dncNumbers.map((num) => (
+                      <span
+                        key={num}
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/85 border border-purple-200 text-xs font-mono font-bold text-[#1e1b4b]"
+                      >
+                        {num}
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveDnc(num)}
+                          className="text-rose-700 hover:text-rose-900"
+                          title="Remove from DNC"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
-
         </div>
       </div>
     </div>

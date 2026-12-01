@@ -1,8 +1,8 @@
+import { cache } from 'react'
 import { createClient } from '@/utils/supabase/server'
-import { Role, PrismaClient } from '@prisma/client'
+import { Role } from '@prisma/client'
 import { NextResponse } from 'next/server'
-
-const prisma = new PrismaClient()
+import { prisma } from '@/lib/db'
 
 export class AuthorizationError extends Error {
   constructor(message: string = "Forbidden") {
@@ -11,38 +11,56 @@ export class AuthorizationError extends Error {
   }
 }
 
-export async function getCurrentUser() {
+export const getCurrentUser = cache(async () => {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return null
+  const {
+    data: { session },
+  } = await supabase.auth.getSession()
+
+  let authUser =
+    session?.user && (session.expires_at ?? 0) * 1000 > Date.now() + 15000
+      ? session.user
+      : null
+
+  if (!authUser) {
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      authUser = user ?? session?.user ?? null
+    } catch {
+      authUser = session?.user ?? null
+    }
+  }
+
+  if (!authUser) return null
 
   // Fetch role and org info from our Prisma DB
   let dbUser = await prisma.user.findUnique({
-    where: { id: user.id }
+    where: { id: authUser.id }
   })
 
   // Local Dev Fallback: If user exists in Supabase but not in local DB with that ID
-  if (!dbUser && user.email) {
+  if (!dbUser && authUser.email) {
     try {
       dbUser = await prisma.user.upsert({
-        where: { email: user.email },
-        update: { id: user.id },
+        where: { email: authUser.email },
+        update: { id: authUser.id },
         create: {
-          id: user.id,
-          email: user.email,
-          name: user.user_metadata?.full_name || 'Admin User',
-          role: Role.SUPER_ADMIN, 
+          id: authUser.id,
+          email: authUser.email,
+          name: authUser.user_metadata?.full_name || 'Admin User',
+          role: Role.VIEWER,
         }
       });
     } catch (e) {
       console.error('Failed to upsert user during auth fallback:', e);
-      // In case of extreme race conditions, try fetching one last time
-      dbUser = await prisma.user.findUnique({ where: { email: user.email } });
+      dbUser = await prisma.user.findUnique({ where: { email: authUser.email } });
     }
   }
 
   return dbUser
-}
+})
 
 export async function getCurrentOrganization() {
   const user = await getCurrentUser()

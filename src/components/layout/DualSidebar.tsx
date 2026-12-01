@@ -1,13 +1,22 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Phone, Users, BarChart3, Settings2, CreditCard, 
-  Cpu, MessageSquare, Network, Box, Database, LogOut,
-  UserCircle, Workflow, Zap, Headphones, Globe
+import {
+  Phone,
+  PhoneOutgoing,
+  Users,
+  BarChart3,
+  CreditCard,
+  MessageSquare,
+  Database,
+  LogOut,
+  UserCircle,
+  Workflow,
+  Zap,
+  Lock,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import { UserProfileModal } from '@/components/profile/UserProfileModal';
@@ -15,66 +24,148 @@ import { UserProfileModal } from '@/components/profile/UserProfileModal';
 const MAIN_MODULES = [
   { id: 'dashboard', icon: BarChart3, label: 'Dashboard', href: '/capabilities/dashboard' },
   { id: 'pipeline', icon: Workflow, label: 'AI Pipeline Builder', href: '/capabilities/pipeline' },
-  { id: 'crm', icon: Users, label: 'Customer CRM', subItems: [
-    { label: 'Activity', href: '/capabilities/customer-crm?view=activity' },
-    { label: 'Reminder', href: '/capabilities/customer-crm?view=reminder' },
-    { label: 'Stay in Touch', href: '/capabilities/customer-crm?view=stay-in-touch' },
-    { label: 'Tickets', href: '/capabilities/customer-crm?view=tickets' },
-    { label: 'Transactions', href: '/capabilities/customer-crm?view=transactions' },
-  ]},
-  { id: 'telephony', icon: Phone, label: 'Telephony', subItems: [
-    { label: 'Extensions', href: '/capabilities/extensions' },
-    { label: 'Visual Voicemail', href: '/capabilities/voicemail' },
-    { label: 'Transfers & Routing', href: '/capabilities/transfers' },
-    { label: '3-Way Calling', href: '/capabilities/three-way-calling' },
-  ]},
-  { id: 'campaigns', icon: Zap, label: 'Campaigns', subItems: [
-    { label: 'Voice Broadcasting', href: '/capabilities/voice-broadcasting' },
-    { label: 'Smart Dialer', href: '/capabilities/smart-dialer' },
-    { label: 'Campaign Manager', href: '/capabilities/campaigns' },
-  ]},
-  { id: 'omnichannel', icon: MessageSquare, label: 'Omnichannel', subItems: [
-    { label: 'Social Commerce', href: '/social-commerce/integrations' },
-    { label: 'Unified Inbox', href: '/social-commerce/inbox' },
-    { label: 'Orders', href: '/social-commerce/orders' },
-  ]},
+  { id: 'cold-calling', icon: PhoneOutgoing, label: 'AI Cold Calling', href: '/capabilities/ai-cold-calling' },
+  {
+    id: 'crm',
+    icon: Users,
+    label: 'Customer CRM',
+    subItems: [
+      { label: 'Activity', href: '/capabilities/customer-crm?view=activity' },
+      { label: 'Reminder', href: '/capabilities/customer-crm?view=reminder' },
+      { label: 'Stay in Touch', href: '/capabilities/customer-crm?view=stay-in-touch' },
+      { label: 'Tickets', href: '/capabilities/customer-crm?view=tickets' },
+      { label: 'Transactions', href: '/capabilities/customer-crm?view=transactions' },
+    ],
+  },
+  {
+    id: 'telephony',
+    icon: Phone,
+    label: 'Telephony',
+    subItems: [
+      { label: 'AI PBX System', href: '/capabilities/ai-pbx' },
+      { label: 'AI Receptionist', href: '/capabilities/ai-receptionist' },
+      { label: 'Extensions', href: '/capabilities/extensions' },
+      { label: 'Visual Voicemail', href: '/capabilities/voicemail' },
+      { label: 'Transfers & Routing', href: '/capabilities/transfers' },
+      { label: '3-Way Calling', href: '/capabilities/three-way-calling' },
+    ],
+  },
+  {
+    id: 'campaigns',
+    icon: Zap,
+    label: 'Campaigns',
+    subItems: [
+      { label: 'Voice Broadcasting', href: '/capabilities/voice-broadcasting' },
+      { label: 'Smart Dialer', href: '/capabilities/smart-dialer' },
+      { label: 'Campaign Manager', href: '/capabilities/campaigns' },
+    ],
+  },
+  {
+    id: 'omnichannel',
+    icon: MessageSquare,
+    label: 'Omnichannel',
+    subItems: [
+      { label: 'Website AI Chatbot', href: '/capabilities/website-chatbot' },
+      { label: 'Social Commerce', href: '/social-commerce/integrations' },
+      { label: 'Unified Inbox', href: '/social-commerce/inbox' },
+      { label: 'Orders', href: '/social-commerce/orders' },
+    ],
+  },
   { id: 'knowledge', icon: Database, label: 'Knowledge Base', href: '/capabilities/knowledge-base' },
   { id: 'billing', icon: CreditCard, label: 'Billing', href: '/billing' },
 ];
 
-export const DualSidebar = ({ role }: { role?: string }) => {
+const MODULE_ENTITLEMENT_BY_ID: Record<string, string[]> = {
+  pipeline: ['call_flow'],
+  'cold-calling': ['ai_cold_calling'],
+  crm: ['customer_crm'],
+  telephony: ['ai_pbx', 'ai_receptionist', 'office_extensions'],
+  campaigns: ['ai_pbx', 'ai_cold_calling'],
+  omnichannel: ['website_chatbot', 'omnichannel'],
+};
+
+const SUB_ENTITLEMENT_BY_PATH: Record<string, string> = {
+  '/capabilities/pipeline': 'call_flow',
+  '/capabilities/ai-cold-calling': 'ai_cold_calling',
+  '/capabilities/customer-crm': 'customer_crm',
+  '/capabilities/ai-pbx': 'ai_pbx',
+  '/capabilities/ai-receptionist': 'ai_receptionist',
+  '/capabilities/extensions': 'office_extensions',
+  '/capabilities/voicemail': 'office_extensions',
+  '/capabilities/transfers': 'ai_receptionist',
+  '/capabilities/three-way-calling': 'office_extensions',
+  '/capabilities/voice-broadcasting': 'ai_pbx',
+  '/capabilities/smart-dialer': 'ai_cold_calling',
+  '/capabilities/campaigns': 'ai_cold_calling',
+  '/capabilities/website-chatbot': 'website_chatbot',
+  '/social-commerce/integrations': 'omnichannel',
+  '/social-commerce/inbox': 'omnichannel',
+  '/social-commerce/orders': 'omnichannel',
+};
+
+function DualSidebarInner({ role }: { role?: string }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
-  
-  // Try to find the active module based on current pathname
-  const initialModule = MAIN_MODULES.find(m => 
-    pathname.startsWith(m.href || 'INVALID') || 
-    m.subItems?.some(sub => pathname.startsWith(sub.href.split('?')[0]))
-  ) || MAIN_MODULES[0];
+  void role;
 
-  const [activeModule, setActiveModule] = useState(initialModule);
+  const searchStr = searchParams.toString();
+  const fullPath = searchStr ? `${pathname}?${searchStr}` : pathname;
+
+  const matchedModule =
+    MAIN_MODULES.find(
+      (m) =>
+        pathname.startsWith(m.href || 'INVALID') ||
+        m.subItems?.some((sub) => pathname.startsWith(sub.href.split('?')[0]))
+    ) || MAIN_MODULES[0];
+
+  const [manualModuleId, setManualModuleId] = useState<string | null>(null);
+  const [prevPathname, setPrevPathname] = useState(fullPath);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
-
   const [isOpenMobile, setIsOpenMobile] = useState(false);
+  const [unlockedModules, setUnlockedModules] = useState<string[] | null>(null);
 
   useEffect(() => {
-    // Keep sidebar synced when route changes
-    const current = MAIN_MODULES.find(m => 
-      pathname.startsWith(m.href || 'INVALID') || 
-      m.subItems?.some(sub => pathname.startsWith(sub.href.split('?')[0]))
-    );
-    if (current) setActiveModule(current);
-    setIsOpenMobile(false); // Close sidebar on mobile route change
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch('/api/org/billing/plan-request', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          entitlements?: { strictLock?: boolean; unlockedModules?: string[] };
+        };
+        if (active && data.entitlements?.strictLock) {
+          setUnlockedModules(data.entitlements.unlockedModules ?? []);
+        } else if (active) {
+          setUnlockedModules(null);
+        }
+      } catch {
+        // Keep unlockedModules null on transient error
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, [pathname]);
+
+  if (prevPathname !== fullPath) {
+    setPrevPathname(fullPath);
+    setManualModuleId(null);
+    setIsOpenMobile(false);
+  }
+
+  const activeModule =
+    (manualModuleId ? MAIN_MODULES.find((m) => m.id === manualModuleId) : null) || matchedModule;
 
   const handleSignOut = async () => {
     const supabase = createClient();
     await supabase.auth.signOut();
-    window.location.href = '/login';
+    router.push('/login');
+    router.refresh();
   };
 
-  const handleModuleClick = (module: any) => {
-    setActiveModule(module);
+  const handleModuleClick = (module: (typeof MAIN_MODULES)[number]) => {
+    setManualModuleId(module.id);
     if (!module.subItems && module.href) {
       router.push(module.href);
       setIsOpenMobile(false);
@@ -83,51 +174,86 @@ export const DualSidebar = ({ role }: { role?: string }) => {
 
   return (
     <>
-      {/* Mobile Header with Hamburger */}
-      <div className="md:hidden fixed top-0 left-0 right-0 h-16 bg-white dark:bg-slate-950 border-b border-gray-200 dark:border-white/10 z-50 flex items-center px-4">
-        <button onClick={() => setIsOpenMobile(!isOpenMobile)} className="text-slate-900 dark:text-white p-2">
+      <div className="md:hidden fixed top-0 left-0 right-0 h-16 glass-sidebar-purple z-50 flex items-center px-4 text-white">
+        <button onClick={() => setIsOpenMobile(!isOpenMobile)} className="text-white p-2" aria-label="Toggle Menu">
           <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
           </svg>
         </button>
-        <span className="font-bold text-xl ml-4 bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent">Nexus</span>
+        <Link
+          href="/capabilities/dashboard"
+          onClick={() => setIsOpenMobile(false)}
+          className="font-bold text-xl ml-4 text-white tracking-tight hover:opacity-90 transition-opacity"
+        >
+          Nexus
+        </Link>
       </div>
 
-      {/* Mobile Overlay */}
       {isOpenMobile && (
-        <div 
-          className="md:hidden fixed inset-0 bg-black/20 dark:bg-black/60 z-40"
+        <div
+          className="md:hidden fixed inset-0 bg-purple-950/40 backdrop-blur-sm z-40"
           onClick={() => setIsOpenMobile(false)}
         />
       )}
 
-      {/* Sidebar Container */}
-      <div className={`fixed md:relative top-0 left-0 h-screen glass-panel text-slate-700 dark:text-slate-300 font-sans shrink-0 z-50 flex transition-transform duration-300 ${isOpenMobile ? 'translate-x-0' : '-translate-x-full md:translate-x-0'} pt-16 md:pt-0`}>
-        
+      <div
+        className={`fixed md:relative top-0 left-0 h-screen glass-sidebar-purple text-white font-sans shrink-0 z-50 flex transition-transform duration-300 ${
+          isOpenMobile ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+        } pt-16 md:pt-0`}
+      >
         {/* Primary Icon Rail */}
-        <div className="w-16 flex flex-col items-center py-4 bg-transparent border-r border-gray-200 dark:border-white/10 z-20">
-          <div className="hidden md:flex w-10 h-10 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl items-center justify-center text-slate-900 dark:text-white font-black text-xl mb-8 shadow-[0_0_15px_rgba(99,102,241,0.5)]">
+        <div className="w-16 flex flex-col items-center py-4 bg-transparent border-r border-white/15 z-20">
+          <Link
+            href="/capabilities/dashboard"
+            prefetch={false}
+            aria-label="Open Main Dashboard"
+            title="Main Dashboard"
+            onClick={() => setManualModuleId('dashboard')}
+            className="hidden md:flex w-10 h-10 bg-white/20 hover:bg-white/30 border border-white/35 backdrop-blur-md rounded-xl items-center justify-center text-white font-black text-lg mb-8 shadow-[0_6px_20px_rgba(255,255,255,0.18)] transition-all hover:scale-105 cursor-pointer"
+          >
             Nx
-          </div>
+          </Link>
 
           <div className="flex-1 w-full flex flex-col items-center gap-2 mt-4 md:mt-0">
-            {MAIN_MODULES.map(module => {
+            {MAIN_MODULES.map((module) => {
               const Icon = module.icon;
               const isActive = activeModule.id === module.id;
+              const reqEntitlements = MODULE_ENTITLEMENT_BY_ID[module.id];
+              const isModuleLocked =
+                unlockedModules !== null &&
+                Array.isArray(reqEntitlements) &&
+                !reqEntitlements.some((slug) => unlockedModules.includes(slug));
+
               return (
                 <button
                   key={module.id}
                   onClick={() => handleModuleClick(module)}
-                  className={`w-10 h-10 flex items-center justify-center rounded-xl transition-all duration-300 relative group ${isActive ? 'bg-indigo-500/20 text-indigo-400' : 'text-slate-500 hover:text-slate-700 dark:text-slate-300 hover:bg-slate-800'}`}
+                  aria-label={module.label}
+                  className={`w-10 h-10 flex items-center justify-center rounded-xl transition-all duration-200 relative group ${
+                    isActive
+                      ? 'bg-white/22 text-white border border-white/35 shadow-[0_4px_14px_rgba(15,10,40,0.28)]'
+                      : 'text-purple-100/75 hover:text-white hover:bg-white/12'
+                  }`}
                 >
                   <Icon className="w-5 h-5" />
+                  {isModuleLocked ? (
+                    <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-amber-300 text-[#1e1b4b] flex items-center justify-center shadow-sm">
+                      <Lock className="w-2.5 h-2.5" />
+                    </span>
+                  ) : module.id === 'cold-calling' ? (
+                    <span className="absolute -top-1 -right-1 px-1 py-0.2 rounded-full bg-amber-300 text-[#1e1b4b] text-[8px] font-black leading-tight shadow-sm">
+                      AI
+                    </span>
+                  ) : null}
                   {isActive && (
-                    <motion.div layoutId="activeRail" className="absolute left-0 w-1 h-6 bg-indigo-500 rounded-r-full" />
+                    <motion.div
+                      layoutId="activeRail"
+                      className="absolute left-0 w-1 h-6 bg-white rounded-r-full shadow-[0_0_8px_rgba(255,255,255,0.85)]"
+                    />
                   )}
-                  
-                  {/* Tooltip */}
-                  <div className="absolute left-14 px-2 py-1 bg-slate-800 text-slate-200 text-xs rounded opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity whitespace-nowrap z-50">
-                    {module.label}
+
+                  <div className="absolute left-14 px-2.5 py-1 bg-[#2e1065]/95 border border-white/20 text-white text-xs font-medium rounded-lg opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity whitespace-nowrap z-50 shadow-lg">
+                    {module.label} {isModuleLocked ? ' (Upgrade)' : ''}
                   </div>
                 </button>
               );
@@ -135,55 +261,75 @@ export const DualSidebar = ({ role }: { role?: string }) => {
           </div>
 
           <div className="w-full flex flex-col items-center gap-2 mt-auto">
-             <button 
-                onClick={() => setIsProfileOpen(true)}
-                className="w-10 h-10 flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-700 dark:text-slate-300 hover:bg-slate-800 transition-colors"
-             >
-                <UserCircle className="w-5 h-5" />
-             </button>
-             <button onClick={handleSignOut} className="w-10 h-10 flex items-center justify-center rounded-xl text-red-500/70 hover:text-red-400 hover:bg-red-950/30 transition-colors">
-                <LogOut className="w-5 h-5" />
-             </button>
+            <button
+              onClick={() => setIsProfileOpen(true)}
+              aria-label="User Profile"
+              className="w-10 h-10 flex items-center justify-center rounded-xl text-purple-100/80 hover:text-white hover:bg-white/15 transition-colors"
+            >
+              <UserCircle className="w-5 h-5" />
+            </button>
+            <button
+              onClick={handleSignOut}
+              aria-label="Sign Out"
+              className="w-10 h-10 flex items-center justify-center rounded-xl text-rose-200 hover:text-white hover:bg-rose-500/30 transition-colors"
+            >
+              <LogOut className="w-5 h-5" />
+            </button>
           </div>
         </div>
 
         {/* Secondary Dynamic Menu */}
         <AnimatePresence mode="wait">
           {activeModule.subItems && activeModule.subItems.length > 0 && (
-            <motion.div 
+            <motion.div
               key={activeModule.id}
               initial={{ width: 0, opacity: 0 }}
-              animate={{ width: 192, opacity: 1 }}
+              animate={{ width: 196, opacity: 1 }}
               exit={{ width: 0, opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="glass-panel flex flex-col z-10 relative overflow-hidden overflow-y-auto border-l border-white/5"
+              className="flex flex-col z-10 relative overflow-hidden overflow-y-auto bg-white/5 border-l border-white/10"
             >
-              {/* Subtle Background Glow */}
-              <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full blur-3xl -z-10 pointer-events-none" />
-    
               <div className="p-6 shrink-0 w-48">
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 tracking-wide uppercase">{activeModule.label}</h2>
+                <h2 className="text-xs font-extrabold text-purple-100/90 tracking-widest uppercase">
+                  {activeModule.label}
+                </h2>
               </div>
-    
-              <div className="flex-1 px-4 space-y-1 w-48">
-                {activeModule.subItems.map((item: any) => {
-                  const isExact = typeof window !== 'undefined' && window.location.search ? pathname + window.location.search === item.href : pathname === item.href;
-                  const isActive = isExact || (pathname === item.href.split('?')[0] && !window.location.search && activeModule.subItems?.[0]?.href === item.href);
+
+              <div className="flex-1 px-4 space-y-1.5 w-48">
+                {activeModule.subItems.map((item: { href: string; label: string }) => {
+                  const [itemPath, itemQuery] = item.href.split('?');
+                  const itemView = itemQuery ? new URLSearchParams(itemQuery).get('view') : null;
+                  const currentView = searchParams.get('view');
+
+                  const isActive = itemView
+                    ? pathname === itemPath &&
+                      (currentView === itemView || (!currentView && activeModule.subItems?.[0]?.href === item.href))
+                    : pathname === itemPath;
+
+                  const subModuleSlug = SUB_ENTITLEMENT_BY_PATH[itemPath];
+                  const isSubLocked =
+                    unlockedModules !== null &&
+                    Boolean(subModuleSlug) &&
+                    !unlockedModules.includes(subModuleSlug);
 
                   return (
-                    <Link 
-                      key={item.href} 
+                    <Link
+                      key={item.href}
                       href={item.href}
+                      prefetch={false}
                       onClick={() => setIsOpenMobile(false)}
-                      className={`block px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
-                        isActive 
-                        ? 'bg-indigo-500/15 text-indigo-400 shadow-[inset_2px_0_0_rgba(99,102,241,1)]' 
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-gray-200/50 dark:hover:bg-white/5'
+                      className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all ${
+                        isActive
+                          ? 'bg-white/20 text-white border border-white/25 shadow-sm'
+                          : 'text-purple-100/75 hover:text-white hover:bg-white/10'
                       }`}
                     >
-                      {item.label}
+                      <span className="truncate">{item.label}</span>
+                      {isSubLocked && (
+                        <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      )}
                     </Link>
-                  )
+                  );
                 })}
               </div>
             </motion.div>
@@ -191,14 +337,17 @@ export const DualSidebar = ({ role }: { role?: string }) => {
         </AnimatePresence>
       </div>
 
-      {/* Profile Modal - MUST BE OUTSIDE THE TRANSFORM CONTAINER */}
       {isProfileOpen && (
-        <UserProfileModal 
-          isOpen={isProfileOpen} 
-          onClose={() => setIsProfileOpen(false)} 
-        />
+        <UserProfileModal isOpen={isProfileOpen} onClose={() => setIsProfileOpen(false)} />
       )}
     </>
   );
-};
+}
 
+export const DualSidebar = ({ role }: { role?: string }) => {
+  return (
+    <Suspense fallback={<div className="w-16 glass-sidebar-purple h-screen shrink-0" />}>
+      <DualSidebarInner role={role} />
+    </Suspense>
+  );
+};

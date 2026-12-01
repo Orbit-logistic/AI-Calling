@@ -75,6 +75,10 @@ model Organization {
   AiNodes                  OrganizationAiNode[]
   SipTrunks                OrganizationSipTrunk[]
   CrmReminder              CrmReminder[]
+  voiceCallFlow            VoiceCallFlow?
+  officeExtensions         OfficeExtension[]
+  coldCallLeads            ColdCallLead[]
+  voiceProfile             VoiceProfile?
 }
 
 model User {
@@ -89,9 +93,37 @@ model User {
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
   CrmNote        CrmNote[]
+  updatedVoiceProfiles VoiceProfile[] @relation("VoiceProfileUpdater")
 
   @@index([organizationId])
   @@index([email])
+}
+
+model VoiceProfile {
+  id                 String       @id @default(cuid())
+  organizationId     String       @unique
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  voiceId            String?
+  voiceName          String?
+  publicOwnerId      String?
+  previewUrl         String?
+  language           String?
+  gender             String?
+  age                String?
+  category           String?
+  voiceCharacter     String       @default("professional")
+  expressiveMode     Boolean      @default(false)
+  stability          Float        @default(0.5)
+  similarityBoost    Float        @default(0.75)
+  styleIntensity     Float        @default(0.2)
+  speed              Float        @default(1.0)
+  selectedAudioTags  String[]     @default([])
+  modelId            String       @default("eleven_multilingual_v2")
+  updatedBy          String?      @db.Uuid
+  updatedByUser      User?        @relation("VoiceProfileUpdater", fields: [updatedBy], references: [id], onDelete: SetNull)
+  updatedAt          DateTime     @default(now()) @updatedAt
+
+  @@index([updatedBy])
 }
 
 model BillingConfig {
@@ -343,18 +375,50 @@ model CallQueue {
 }
 
 model Campaign {
+  id                String         @id @default(cuid())
+  name              String
+  type              String         @default("AI_COLD_CALLING") // AI_COLD_CALLING, VOICE_BROADCAST, SMS
+  status            String         @default("PENDING") // PENDING, RUNNING, PAUSED, COMPLETED, FAILED
+  totalContacts     Int            @default(0)
+  processedCount    Int            @default(0)
+  successCount      Int            @default(0)
+  pitchScript       String?
+  objectionRules    String?
+  language          String         @default("ne-NP")
+  transferExt       String?
+  concurrency       Int            @default(1)
+  workingHoursStart String?        @default("09:30")
+  workingHoursEnd   String?        @default("17:30")
+  isDncRespect      Boolean        @default(true)
+  organizationId    String
+  organization      Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  leads             ColdCallLead[]
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  @@index([organizationId])
+}
+
+model ColdCallLead {
   id             String       @id @default(cuid())
-  name           String
-  type           String       @default("VOICE_BROADCAST") // VOICE_BROADCAST, SMS
-  status         String       @default("PENDING") // PENDING, RUNNING, COMPLETED, FAILED
-  totalContacts  Int          @default(0)
-  processedCount Int          @default(0)
-  successCount   Int          @default(0)
+  campaignId     String
+  campaign       Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String?
+  phoneNumber    String
+  company        String?
+  status         String       @default("PENDING") // PENDING, DIALING, COMPLETED, FAILED, DNC
+  outcome        String       @default("PENDING") // PENDING, HOT_LEAD, CALLBACK, NOT_INTERESTED, NO_ANSWER
+  attempts       Int          @default(0)
+  lastAttemptAt  DateTime?
+  callId         String?
+  aiSummary      String?
+  transcript     String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
+  @@index([campaignId])
   @@index([organizationId])
 }
 
@@ -566,8 +630,10 @@ model CrmContact {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
-  notes   CrmNote[]
-  tickets CrmTicket[]
+  notes        CrmNote[]
+  tickets      CrmTicket[]
+  reminders    CrmReminder[]
+  transactions CrmTransaction[]
 
   @@index([organizationId])
 }
@@ -596,6 +662,7 @@ model CrmTicket {
   contact        CrmContact?  @relation(fields: [contactId], references: [id], onDelete: SetNull)
   title          String
   status         String       @default("OPEN")
+  priority       String       @default("MEDIUM")
   description    String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
@@ -608,13 +675,16 @@ model CrmTransaction {
   id             String       @id @default(cuid())
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contactId      String?
+  contact        CrmContact?  @relation(fields: [contactId], references: [id], onDelete: SetNull)
   amount         Float
-  currency       String       @default("USD")
+  currency       String       @default("NPR")
   status         String       @default("COMPLETED")
   description    String?
   createdAt      DateTime     @default(now())
 
   @@index([organizationId])
+  @@index([contactId])
 }
 
 model OrganizationAiNode {
@@ -638,9 +708,21 @@ model OrganizationSipTrunk {
   organizationId    String
   organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   providerLabel     String
-  host              String
-  port              Int          @default(5060)
-  username          String
+  botProvider       String?
+  aiEngineNodeId    String?
+  sttNodeId         String?
+  ttsNodeId         String?
+  inboundExtension         String?
+  audioCodec               String?      @default("PCMU")
+  maxConcurrentCalls       Int          @default(10)
+  techPrefix               String?      @default("45454")
+  status                   String       @default("ACTIVE")
+  peerMonitoring           Boolean      @default(false)
+  connectionMode           String       @default("SIP_REGISTER_MODE")
+  encryptedCredentialsJson String?
+  host                     String
+  port                     Int          @default(5060)
+  username                 String?
   encryptedPassword String?
   didsJson          Json?
   createdAt         DateTime     @default(now())
@@ -653,6 +735,8 @@ model CrmReminder {
   id             String       @id @default(cuid())
   organizationId String
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contactId      String?
+  contact        CrmContact?  @relation(fields: [contactId], references: [id], onDelete: SetNull)
   type           String
   title          String
   description    String?
@@ -662,6 +746,7 @@ model CrmReminder {
   updatedAt      DateTime     @updatedAt
 
   @@index([organizationId])
+  @@index([contactId])
 }
 
 model OmnichannelConversation {
@@ -693,4 +778,39 @@ model GoogleSheetsConfig {
   updatedAt          DateTime @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model VoiceCallFlow {
+  id             String       @id @default(cuid())
+  organizationId String       @unique
+  name           String       @default("Primary Voice AI Call Flow")
+  nodesJson      Json
+  edgesJson      Json
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model OfficeExtension {
+  id                 String       @id @default(cuid())
+  organizationId     String
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  extensionNumber    String
+  label              String
+  department         String?
+  assignedUserId     String?
+  assignedName       String?
+  status             String       @default("ONLINE") // ONLINE, BUSY, OFFLINE
+  ringStrategy       String       @default("SIP_PHONE") // SIP_PHONE, FORWARD_MOBILE, AI_FALLBACK
+  forwardToNumber    String?
+  allowAiTransfer    Boolean      @default(true)
+  voicemailEnabled   Boolean      @default(false)
+  encryptedSipSecret String?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@unique([organizationId, extensionNumber])
+  @@index([organizationId])
 }

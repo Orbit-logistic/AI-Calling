@@ -1,36 +1,76 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { MessageCircle, Search, MoreVertical, Send, Image as ImageIcon, Bot, User, Camera } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import ClientModuleGate from '@/components/layout/ClientModuleGate';
+import { MessageCircle, Search, Send, Image as ImageIcon, Bot, User } from 'lucide-react';
+
+interface InboxMessage {
+  id: string;
+  senderType: string;
+  content: string;
+  createdAt: string;
+}
+
+interface InboxConversation {
+  id: string;
+  contactId: string;
+  contactName?: string | null;
+  platform: string;
+  aiStatus: string;
+  lastMessageAt: string;
+  messages: InboxMessage[];
+}
 
 export default function UnifiedInboxPage() {
-  const [conversations, setConversations] = useState<any[]>([]);
-  const [activeChat, setActiveChat] = useState<any>(null);
+  const [conversations, setConversations] = useState<InboxConversation[]>([]);
+  const [activeChat, setActiveChat] = useState<InboxConversation | null>(null);
   const [replyText, setReplyText] = useState('');
   const [loading, setLoading] = useState(true);
 
-  const fetchInbox = async () => {
+  const fetchInbox = useCallback(async () => {
     try {
       const res = await fetch('/api/org/omnichannel/inbox');
-      const data = await res.json();
+      const data = (await res.json()) as { conversations?: InboxConversation[] };
       if (data.conversations) {
         setConversations(data.conversations);
-        if (data.conversations.length > 0 && !activeChat) {
-          setActiveChat(data.conversations[0]);
-        }
+        setActiveChat((prev) =>
+          prev || (data.conversations && data.conversations.length > 0 ? data.conversations[0] : null)
+        );
       }
     } catch (e) {
       console.error(e);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchInbox();
+    let active = true;
+    const load = async () => {
+      try {
+        const res = await fetch('/api/org/omnichannel/inbox');
+        const data = (await res.json()) as { conversations?: InboxConversation[] };
+        if (active && data.conversations) {
+          setConversations(data.conversations);
+          setActiveChat((prev) =>
+            prev || (data.conversations && data.conversations.length > 0 ? data.conversations[0] : null)
+          );
+        }
+      } catch (e) {
+        console.error(e);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void load();
     // Poll every 5 seconds for real-time demo
-    const interval = setInterval(fetchInbox, 5000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      void load();
+    }, 5000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, []);
 
   const handleSend = async () => {
@@ -66,6 +106,7 @@ export default function UnifiedInboxPage() {
   };
 
   return (
+    <ClientModuleGate moduleSlug="omnichannel" moduleTitle="Unified Omnichannel Inbox">
     <div className="h-[750px] bg-white dark:bg-slate-900/50 border border-gray-200 dark:border-white/10 rounded-2xl flex overflow-hidden shadow-sm">
       
       {/* Sidebar: Chat List */}
@@ -161,7 +202,7 @@ export default function UnifiedInboxPage() {
           </div>
 
           <div className="flex-1 overflow-y-auto p-6 flex flex-col-reverse gap-4">
-            {activeChat.messages.map((msg: any) => {
+            {activeChat.messages.map((msg: InboxMessage) => {
               const isMe = msg.senderType !== 'CUSTOMER';
               return (
                 <div key={msg.id} className={`flex gap-3 max-w-[70%] ${isMe ? 'ml-auto flex-row-reverse' : ''}`}>
@@ -217,5 +258,6 @@ export default function UnifiedInboxPage() {
         </div>
       )}
     </div>
+    </ClientModuleGate>
   );
 }

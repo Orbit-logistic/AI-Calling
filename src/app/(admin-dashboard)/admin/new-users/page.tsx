@@ -1,47 +1,93 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
-import { Building, Globe, Mail, Phone, User, CheckCircle2, XCircle, Users, Settings, Edit, Trash2 } from 'lucide-react';
+import { Building, Globe, Mail, Phone, CheckCircle2, XCircle, Users, Edit, Trash2 } from 'lucide-react';
 import ApproveUserModal from './ApproveUserModal';
+
+interface PendingUserItem {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  companyName: string;
+  website: string;
+  jobTitle: string;
+  country?: string;
+  pbxProfile: string;
+}
+
+interface ActiveUserItem {
+  id: string;
+  name: string | null;
+  email: string;
+  role: string;
+  organizationId: string | null;
+  organization?: { name: string } | null;
+  createdAt: string;
+}
 
 export default function NewUsersPage() {
   const [activeTab, setActiveTab] = useState<'pending' | 'active'>('pending');
-  const [pendingUsers, setPendingUsers] = useState<any[]>([]);
-  const [activeUsers, setActiveUsers] = useState<any[]>([]);
+  const [pendingUsers, setPendingUsers] = useState<PendingUserItem[]>([]);
+  const [activeUsers, setActiveUsers] = useState<ActiveUserItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Edit Modal State
-  const [editingUser, setEditingUser] = useState<any>(null);
+  const [editingUser, setEditingUser] = useState<ActiveUserItem | null>(null);
   const [editRole, setEditRole] = useState('');
   const [editOrgId, setEditOrgId] = useState('');
 
-  const [approvingUser, setApprovingUser] = useState<any>(null);
+  const [approvingUser, setApprovingUser] = useState<PendingUserItem | null>(null);
 
-  const fetchUsers = async () => {
-    setLoading(true);
-    // Fetch pending
-    const resPending = await fetch('/api/admin/new-users');
+  const loadUsers = useCallback(async () => {
+    const [resPending, resActive] = await Promise.all([
+      fetch('/api/admin/new-users'),
+      fetch('/api/admin/users'),
+    ]);
     if (resPending.ok) {
       const data = await resPending.json();
       setPendingUsers(data.users || []);
     }
-    
-    // Fetch active
-    const resActive = await fetch('/api/admin/users');
     if (resActive.ok) {
       const data = await resActive.json();
       setActiveUsers(data.users || []);
     }
     setLoading(false);
-  };
+  }, []);
+
+  const fetchUsers = useCallback(async () => {
+    setLoading(true);
+    await loadUsers();
+  }, [loadUsers]);
 
   useEffect(() => {
-    fetchUsers();
+    let active = true;
+    Promise.all([fetch('/api/admin/new-users'), fetch('/api/admin/users')])
+      .then(async ([resPending, resActive]) => {
+        if (!active) return;
+        if (resPending.ok) {
+          const data = await resPending.json();
+          if (active) setPendingUsers(data.users || []);
+        }
+        if (resActive.ok) {
+          const data = await resActive.json();
+          if (active) setActiveUsers(data.users || []);
+        }
+        if (active) setLoading(false);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleUpdateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingUser) return;
     const res = await fetch(`/api/admin/users/${editingUser.id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -131,15 +177,18 @@ export default function NewUsersPage() {
                       <p className="text-sm font-medium flex items-center gap-2 dark:text-gray-300"><Phone className="h-4 w-4 text-gray-400" /> {user.phone}</p>
                     </div>
                     <div className="space-y-1">
-                      <p className="text-xs text-gray-500 uppercase font-semibold tracking-wider">Website</p>
-                      <a href={user.website} target="_blank" rel="noreferrer" className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-2">
-                        <Globe className="h-4 w-4" /> {user.website}
-                      </a>
+                      <p className="text-xs text-gray-500 uppercase font-semibold tracking-wider">Website / PAN</p>
+                      <p className="text-sm font-medium text-blue-700 dark:text-blue-400 flex items-center gap-2 break-all">
+                        <Globe className="h-4 w-4 shrink-0" /> {user.website}
+                      </p>
+                      {user.country && (
+                        <p className="text-xs text-gray-500">Address: {user.country}</p>
+                      )}
                     </div>
                     <div className="space-y-1">
-                      <p className="text-xs text-gray-500 uppercase font-semibold tracking-wider">Setup Type</p>
-                      <span className="inline-flex px-2 py-1 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 text-xs font-bold rounded-md">
-                        {user.pbxProfile.replace('_', ' ')}
+                      <p className="text-xs text-gray-500 uppercase font-semibold tracking-wider">Selected Plan &amp; Setup</p>
+                      <span className="inline-flex px-2.5 py-1 bg-purple-100 dark:bg-purple-900/40 border border-purple-200 dark:border-purple-700 text-purple-900 dark:text-purple-200 text-xs font-bold rounded-md">
+                        {user.pbxProfile.replaceAll('_', ' ')}
                       </span>
                     </div>
                   </div>

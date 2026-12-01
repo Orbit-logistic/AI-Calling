@@ -1,40 +1,58 @@
 export const dynamic = 'force-dynamic';
-import { requireOrganizationMember } from "@/lib/authorization";
+import { getCurrentUser } from "@/lib/authorization";
 import { redirect } from "next/navigation";
 import { ReactNode } from "react";
 import { DualSidebar } from "@/components/layout/DualSidebar";
 import { HeaderCreditBar } from "@/components/layout/HeaderCreditBar";
 import { GlobalFloatingDialer } from "@/components/global/GlobalFloatingDialer";
+import { NexusCopyrightFooter } from "@/components/layout/NexusCopyrightFooter";
 
 export default async function OrgDashboardLayout({ children }: { children: ReactNode }) {
-  try {
-    await requireOrganizationMember();
-  } catch (error) {
+  const user = await getCurrentUser();
+  if (!user) {
     redirect("/login");
+  }
+  if (!user.organizationId) {
+    if (user.role === "SUPER_ADMIN") {
+      redirect("/admin/analytics/usage");
+    }
+    redirect("/dashboard-router");
   }
 
   return (
-    <div className="flex h-screen text-slate-900 dark:text-white overflow-hidden relative">
-      {/* Dynamic Mesh Gradient Background */}
-      <div className="fixed inset-0 z-0 bg-[#f8fafc] dark:bg-gradient-to-br dark:from-[#536979] dark:to-[#8C7672] transition-colors duration-500">
-        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-indigo-200/50 dark:bg-white/5 rounded-full blur-[120px] dark:mix-blend-overlay pointer-events-none animate-pulse" style={{ animationDuration: '8s' }} />
-        <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] bg-purple-200/50 dark:bg-black/10 rounded-full blur-[150px] dark:mix-blend-overlay pointer-events-none animate-pulse" style={{ animationDuration: '10s' }} />
-        <div className="absolute top-[20%] right-[10%] w-[30%] h-[30%] bg-blue-200/50 dark:bg-indigo-900/20 rounded-full blur-[100px] dark:mix-blend-overlay pointer-events-none animate-pulse" style={{ animationDuration: '12s' }} />
+    <div className="flex h-screen text-[#1e1b4b] dark:text-white overflow-hidden relative">
+      {/* Ethereal Light Purple & Soft Blue Frosted Backdrop with Subtle Light Leaks */}
+      <div className="fixed inset-0 z-0 org-ethereal-bg transition-colors duration-500">
+        <div
+          className="absolute -top-24 left-[10%] w-[42rem] h-[42rem] bg-purple-400/25 dark:bg-violet-600/25 rounded-full blur-[120px] pointer-events-none"
+        />
+        <div
+          className="absolute top-[15%] -right-24 w-[38rem] h-[38rem] bg-sky-300/35 dark:bg-sky-500/15 rounded-full blur-[130px] pointer-events-none"
+        />
+        <div
+          className="absolute -bottom-32 left-[35%] w-[40rem] h-[36rem] bg-indigo-300/30 dark:bg-indigo-600/20 rounded-full blur-[130px] pointer-events-none"
+        />
+        <div
+          className="absolute bottom-[12%] right-[12%] w-72 h-72 bg-rose-300/20 dark:bg-rose-500/10 rounded-full blur-[100px] pointer-events-none"
+        />
       </div>
 
       <div className="relative z-10 flex w-full h-full">
         <DualSidebar role="ORG_ADMIN" />
-        
+
         <div className="flex-1 flex flex-col relative overflow-hidden">
           <HeaderCreditBar />
-          
+
           {/* Main Content Area */}
-          <main className="flex-1 overflow-y-auto p-4 pt-20 md:p-6 lg:p-8 relative z-10">
-            <div className="max-w-7xl mx-auto">
+          <main className="glass-theme-shell flex-1 overflow-y-auto p-4 pt-20 md:p-6 lg:p-8 relative z-10 flex flex-col justify-between">
+            <div className="max-w-7xl mx-auto w-full flex-1">
               {children}
             </div>
+            <div className="max-w-7xl mx-auto w-full">
+              <NexusCopyrightFooter variant="dashboard" />
+            </div>
           </main>
-          
+
           <GlobalFloatingDialer />
         </div>
       </div>

@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server';
 import { PrismaClient } from '@prisma/client';
 import nodemailer from 'nodemailer';
+import { requireSuperAdmin } from '@/lib/authorization';
+import { applyEntitlementUnlock, NexusModuleSlug, PLAN_TO_MODULES } from '@/lib/billing/entitlements';
 
 const prisma = new PrismaClient();
 
 export async function POST(req: Request) {
   try {
+    await requireSuperAdmin();
     const { id, companyName, isOmnichannelActive, isCommerceActive, initialMinutes } = await req.json();
 
     const pending = await prisma.pendingRegistration.findUnique({ where: { id } });
@@ -33,6 +36,45 @@ export async function POST(req: Request) {
         commerceMinutes: isCommerceActive ? 500 : 0
       }
     });
+
+    // Preserve the visitor's chosen Pricing / Trial plan in WebhookEvent billing request log
+    if (pending.pbxProfile) {
+      const normalizedPlan = pending.pbxProfile.trim().toLowerCase();
+      const matchedKey = Object.keys(PLAN_TO_MODULES).find(
+        (key) => normalizedPlan.includes(key.toLowerCase()),
+      );
+      const baseModules: NexusModuleSlug[] = matchedKey
+        ? PLAN_TO_MODULES[matchedKey]
+        : ['ai_pbx'];
+      const initialModules = isOmnichannelActive
+        ? Array.from(new Set<NexusModuleSlug>([...baseModules, 'omnichannel']))
+        : baseModules;
+
+      await prisma.webhookEvent.create({
+        data: {
+          organizationId: org.id,
+          eventType: 'BILLING_PLAN_REQUEST',
+          status: 'APPROVED',
+          payload: {
+            planName: pending.pbxProfile,
+            suite: 'Onboarding Selection',
+            currency: 'NPR',
+            priceLabel: 'Approved Onboarding',
+            status: 'APPROVED_ONBOARDING',
+            selectedModules: initialModules,
+            requestedByEmail: pending.email,
+            requestedAt: new Date().toISOString(),
+          },
+        },
+      });
+
+      await applyEntitlementUnlock({
+        organizationId: org.id,
+        modules: initialModules,
+        source: 'ADMIN',
+        strictLock: true,
+      });
+    }
 
     // Setup Balance
     if (startingMinutes > 0) {
@@ -83,7 +125,7 @@ export async function POST(req: Request) {
                <p>Thank you,<br/>Nexus Team</p>`
       };
 
-      await transporter.sendMail(mailOptions).catch((err: any) => {
+      await transporter.sendMail(mailOptions).catch((err: unknown) => {
         console.error("Failed to send approval email", err);
       });
     } else {
@@ -91,7 +133,8 @@ export async function POST(req: Request) {
     }
 
     return NextResponse.json({ success: true, orgId: org.id });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Internal server error';
+    return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }
