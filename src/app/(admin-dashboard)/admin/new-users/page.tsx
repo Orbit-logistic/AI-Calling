@@ -30,6 +30,8 @@ export default function NewUsersPage() {
   const [activeUsers, setActiveUsers] = useState<ActiveUserItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [resendingId, setResendingId] = useState<string | null>(null);
+  const [smtpChecking, setSmtpChecking] = useState(false);
+  const [smtpMessage, setSmtpMessage] = useState('');
 
   // Edit Modal State
   const [editingUser, setEditingUser] = useState<ActiveUserItem | null>(null);
@@ -128,6 +130,24 @@ export default function NewUsersPage() {
     }
   };
 
+  const handleTestSmtp = async () => {
+    setSmtpChecking(true);
+    setSmtpMessage('');
+    try {
+      const response = await fetch('/api/admin/test-smtp');
+      const result = await response.json();
+      if (!response.ok || result.success !== true) {
+        const code = typeof result.code === 'string' ? ` (${result.code})` : '';
+        throw new Error(`${result.error || 'Gmail SMTP check failed.'}${code}`);
+      }
+      setSmtpMessage('Gmail SMTP connection verified. This check does not send an email.');
+    } catch (error) {
+      setSmtpMessage(error instanceof Error ? error.message : 'Gmail SMTP check failed.');
+    } finally {
+      setSmtpChecking(false);
+    }
+  };
+
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8 h-full overflow-y-auto">
       <ApproveUserModal 
@@ -146,6 +166,23 @@ export default function NewUsersPage() {
             Users & Approvals
           </h1>
           <p className="text-gray-500 mt-2">Manage pending registrations and active admin users.</p>
+        </div>
+        <div className="flex flex-col items-end gap-2">
+          <Button onClick={handleTestSmtp} disabled={smtpChecking}>
+            {smtpChecking ? 'Checking Gmail SMTP...' : 'Test Gmail SMTP'}
+          </Button>
+          {smtpMessage && (
+            <p
+              aria-live="polite"
+              className={`max-w-sm text-right text-sm ${
+                smtpMessage.startsWith('Gmail SMTP connection verified')
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-red-600 dark:text-red-400'
+              }`}
+            >
+              {smtpMessage}
+            </p>
+          )}
         </div>
       </div>
 

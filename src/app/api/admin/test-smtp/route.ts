@@ -13,8 +13,19 @@ export async function GET() {
       return NextResponse.json({ error: error.message }, { status: 403 });
     }
     console.error('SMTP verification failed:', error);
+    const code =
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      typeof error.code === 'string' &&
+      /^[A-Z0-9_]+$/.test(error.code)
+        ? error.code
+        : undefined;
     return NextResponse.json(
-      { error: 'SMTP verification failed. Check the email configuration.' },
+      {
+        error: 'SMTP verification failed. Check the email configuration and server network access.',
+        ...(code ? { code } : {}),
+      },
       { status: 503 },
     );
   }
