@@ -155,7 +155,7 @@ export default function ApproveUserModal({
               <div className="flex gap-3 pt-4 border-t border-gray-200 dark:border-white/10">
                 <Button onClick={onClose} className="flex-1 bg-transparent hover:bg-gray-100 dark:hover:bg-slate-800 text-gray-600 dark:text-slate-400 font-bold border border-gray-200 dark:border-white/10">Cancel</Button>
                 <Button onClick={handleApprove} disabled={loading} className="flex-[2] bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-[0_0_15px_rgba(16,185,129,0.3)] transition-all">
-                  {loading ? 'Approving & Provisioning...' : 'Approve & Send Email'}
+                  {loading ? 'Approving & Provisioning...' : 'Approve & Send Code'}
                 </Button>
               </div>
             </div>

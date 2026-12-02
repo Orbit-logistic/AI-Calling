@@ -42,7 +42,12 @@ describe('/api/auth/activate/verify', () => {
     expect(await response.json()).toEqual({ success: true });
     expect(prismaMock.pendingRegistration.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ activationCodeVerifiedAt: expect.any(Date) }),
+        data: expect.objectContaining({
+          activationCodeHash: null,
+          activationCodeExpiresAt: null,
+          activationCodeAttempts: 0,
+          activationCodeVerifiedAt: expect.any(Date),
+        }),
       }),
     );
   });

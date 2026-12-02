@@ -57,7 +57,12 @@ export async function POST(req: Request) {
 
     const result = await prisma.pendingRegistration.updateMany({
       where,
-      data: { activationCodeVerifiedAt: now },
+      data: {
+        activationCodeHash: null,
+        activationCodeExpiresAt: null,
+        activationCodeAttempts: 0,
+        activationCodeVerifiedAt: now,
+      },
     });
     if (result.count !== 1) {
       return NextResponse.json(

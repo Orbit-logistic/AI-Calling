@@ -50,7 +50,6 @@ export default function ActivatePage({ params }: { params: Promise<{ id: string 
           pendingId: id,
           userId: authData.user.id,
           email: pending.email,
-          name: `${pending.firstName} ${pending.lastName}`,
         }),
       });
 

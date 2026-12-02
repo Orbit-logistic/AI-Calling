@@ -7,11 +7,28 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    concurrency:
+      group: server-deploy
+      cancel-in-progress: false
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Deploy to server
+      - name: Package checked-out source
+        run: git archive --format=tar.gz --output=deploy-package.tar.gz "$GITHUB_SHA"
+
+      - name: Upload source to server
+        uses: appleboy/scp-action@v1.0.0
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          port: ${{ secrets.SERVER_PORT }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          source: deploy-package.tar.gz
+          target: /tmp
+          overwrite: true
+
+      - name: Build and restart on server
         uses: appleboy/ssh-action@v1.0.0
         with:
           host: ${{ secrets.SERVER_HOST }}
@@ -19,4 +36,14 @@ jobs:
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
-            /home/ubuntu/.deploy/deploy-voice-ai
+            set -eu
+            app_dir=/home/ubuntu/app/voice-ai-saas
+            mkdir -p "$app_dir"
+            tar -xzf /tmp/deploy-package.tar.gz -C "$app_dir"
+            rm -f /tmp/deploy-package.tar.gz
+            cd "$app_dir"
+            export PATH="/home/ubuntu/.local/share/fnm/node-versions/v26.14.0/installation/bin:$PATH"
+            if [ -d .next ]; then sudo chown -R ubuntu:ubuntu .next; fi
+            npx prisma migrate deploy
+            npm run build
+            pm2 restart voice-ai-web

@@ -1,16 +1,16 @@
 import { NextResponse } from 'next/server';
 import { Role } from '@prisma/client';
+import { ACTIVATION_CODE_TTL_MS } from '@/lib/auth/activation-code';
 import { prisma } from '@/lib/db';
 
 export async function POST(req: Request) {
   try {
-    const { pendingId, userId, email, name } = await req.json();
+    const { pendingId, userId, email } = await req.json();
     if (
       typeof pendingId !== 'string' ||
       typeof userId !== 'string' ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId) ||
-      typeof email !== 'string' ||
-      typeof name !== 'string'
+      typeof email !== 'string'
     ) {
       return NextResponse.json({ error: 'Invalid activation request.' }, { status: 400 });
     }
@@ -24,8 +24,7 @@ export async function POST(req: Request) {
       pending.status !== 'APPROVED' ||
       pending.email.toLowerCase() !== email.toLowerCase() ||
       !pending.activationCodeVerifiedAt ||
-      !pending.activationCodeExpiresAt ||
-      pending.activationCodeExpiresAt <= new Date()
+      pending.activationCodeVerifiedAt.getTime() < Date.now() - ACTIVATION_CODE_TTL_MS
     ) {
       return NextResponse.json(
         { error: 'Verify the activation code before setting your password.' },
@@ -62,7 +61,7 @@ export async function POST(req: Request) {
 
     // Auto-confirm the user in Supabase auth table to bypass free-tier email limits
     try {
-      await prisma.$executeRaw`UPDATE auth.users SET email_confirmed_at = NOW() WHERE id = ${userId}::uuid`;
+      await prisma.$executeRaw`UPDATE auth.users SET email_confirmed_at = NOW() WHERE id = CAST(${userId} AS uuid)`;
     } catch (dbErr) {
       console.error("Failed to auto-confirm email:", dbErr);
     }
