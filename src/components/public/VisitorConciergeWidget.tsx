@@ -32,13 +32,13 @@ const QUICK_PROMPTS = [
 ];
 
 export function VisitorConciergeWidget() {
-  const [minimized, setMinimized] = useState(false);
+  const [minimized, setMinimized] = useState(true);
   const [view, setView] = useState<WidgetView>('launcher');
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
       role: 'assistant',
-      text: 'Hello! I am the Nexus AI Concierge. Ask me anything about AI Cold Calling, Customer 360° CRM, Office Extensions, or Omnichannel AI.',
+      text: 'नमस्ते! म Nexus AI सहायक हुँ। Nexus का सेवा र सुविधाबारे सोध्नुहोस्। Hello! I can also help with Nexus products and services.',
       links: [
         { label: 'AI Cold Calling', href: '/products/ai-cold-calling' },
         { label: 'Official Trial', href: '/free-trial' },
@@ -356,7 +356,7 @@ export function VisitorConciergeWidget() {
                     Nexus AI Concierge
                   </div>
                   <div className="text-[10px] font-semibold text-purple-200">
-                    {view === 'voice' ? 'Live Google Cloud Voice' : 'Interactive Product AI'}
+                    {view === 'voice' ? 'Nepali & English Voice' : 'Interactive Product AI'}
                   </div>
                 </div>
               </div>
@@ -402,6 +402,8 @@ export function VisitorConciergeWidget() {
                             <Link
                               key={l.href}
                               href={l.href}
+                              target={l.href.startsWith('http') ? '_blank' : undefined}
+                              rel={l.href.startsWith('http') ? 'noopener noreferrer' : undefined}
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-700/80 hover:bg-purple-600 text-[10px] font-bold text-white"
                             >
                               {l.label} <ArrowUpRight className="w-3 h-3" />
@@ -458,6 +460,8 @@ export function VisitorConciergeWidget() {
                             <Link
                               key={l.href}
                               href={l.href}
+                              target={l.href.startsWith('http') ? '_blank' : undefined}
+                              rel={l.href.startsWith('http') ? 'noopener noreferrer' : undefined}
                               className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-purple-600 text-[10px] font-bold text-white transition-colors"
                             >
                               {l.label} <ArrowUpRight className="w-3 h-3" />

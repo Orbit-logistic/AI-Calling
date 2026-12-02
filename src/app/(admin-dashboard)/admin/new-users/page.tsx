@@ -3,20 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Building, Globe, Mail, Phone, CheckCircle2, XCircle, Users, Edit, Trash2 } from 'lucide-react';
-import ApproveUserModal from './ApproveUserModal';
-
-interface PendingUserItem {
-  id: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  phone: string;
-  companyName: string;
-  website: string;
-  jobTitle: string;
-  country?: string;
-  pbxProfile: string;
-}
+import ApproveUserModal, { type PendingUserItem } from './ApproveUserModal';
 
 interface ActiveUserItem {
   id: string;
@@ -28,11 +15,21 @@ interface ActiveUserItem {
   createdAt: string;
 }
 
+interface ApprovedUserItem {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  companyName: string;
+}
+
 export default function NewUsersPage() {
-  const [activeTab, setActiveTab] = useState<'pending' | 'active'>('pending');
+  const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'active'>('pending');
   const [pendingUsers, setPendingUsers] = useState<PendingUserItem[]>([]);
+  const [approvedUsers, setApprovedUsers] = useState<ApprovedUserItem[]>([]);
   const [activeUsers, setActiveUsers] = useState<ActiveUserItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [resendingId, setResendingId] = useState<string | null>(null);
 
   // Edit Modal State
   const [editingUser, setEditingUser] = useState<ActiveUserItem | null>(null);
@@ -49,6 +46,7 @@ export default function NewUsersPage() {
     if (resPending.ok) {
       const data = await resPending.json();
       setPendingUsers(data.users || []);
+      setApprovedUsers(data.approvedUsers || []);
     }
     if (resActive.ok) {
       const data = await resActive.json();
@@ -69,7 +67,10 @@ export default function NewUsersPage() {
         if (!active) return;
         if (resPending.ok) {
           const data = await resPending.json();
-          if (active) setPendingUsers(data.users || []);
+          if (active) {
+            setPendingUsers(data.users || []);
+            setApprovedUsers(data.approvedUsers || []);
+          }
         }
         if (resActive.ok) {
           const data = await resActive.json();
@@ -109,9 +110,28 @@ export default function NewUsersPage() {
     }
   };
 
+  const handleResendActivationCode = async (id: string) => {
+    setResendingId(id);
+    try {
+      const response = await fetch('/api/admin/new-users/resend-activation-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Could not send activation code.');
+      alert(result.message || 'A new activation code was sent.');
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Could not send activation code.');
+    } finally {
+      setResendingId(null);
+    }
+  };
+
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8 h-full overflow-y-auto">
       <ApproveUserModal 
+        key={approvingUser?.id || 'closed'}
         user={approvingUser} 
         isOpen={!!approvingUser} 
         onClose={() => setApprovingUser(null)}
@@ -135,6 +155,12 @@ export default function NewUsersPage() {
           className={`px-6 py-3 font-medium text-sm border-b-2 transition-colors ${activeTab === 'pending' ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400' : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'}`}
         >
           Pending Registrations ({pendingUsers.length})
+        </button>
+        <button 
+          onClick={() => setActiveTab('approved')}
+          className={`px-6 py-3 font-medium text-sm border-b-2 transition-colors ${activeTab === 'approved' ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400' : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'}`}
+        >
+          Approved - Activation ({approvedUsers.length})
         </button>
         <button 
           onClick={() => setActiveTab('active')}
@@ -202,6 +228,34 @@ export default function NewUsersPage() {
                       <CheckCircle2 className="h-4 w-4 mr-2" /> Approve & Configure
                     </Button>
                   </div>
+              </div>
+            ))}
+          </div>
+        )
+      ) : activeTab === 'approved' ? (
+        approvedUsers.length === 0 ? (
+          <div className="bg-white dark:bg-slate-900 p-12 text-center rounded-xl border border-gray-200 dark:border-white/10 shadow-sm">
+            <CheckCircle2 className="h-12 w-12 text-green-500 mx-auto mb-4" />
+            <h3 className="text-xl font-bold text-gray-800 dark:text-white">No Activations Waiting</h3>
+            <p className="text-gray-500 mt-2">Approved registrations that have not activated will appear here.</p>
+          </div>
+        ) : (
+          <div className="grid gap-4">
+            {approvedUsers.map(user => (
+              <div key={user.id} className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-gray-200 dark:border-white/10 shadow-sm flex flex-col sm:flex-row gap-4 justify-between sm:items-center">
+                <div>
+                  <h3 className="font-bold text-gray-900 dark:text-white">{user.firstName} {user.lastName}</h3>
+                  <p className="text-sm text-gray-500">{user.companyName}</p>
+                  <p className="text-sm text-gray-500 mt-1">{user.email}</p>
+                </div>
+                <Button
+                  onClick={() => handleResendActivationCode(user.id)}
+                  disabled={resendingId === user.id}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-5 py-2 shadow disabled:opacity-60"
+                >
+                  <Mail className="h-4 w-4 mr-2" />
+                  {resendingId === user.id ? 'Sending code...' : 'Resend activation code'}
+                </Button>
               </div>
             ))}
           </div>

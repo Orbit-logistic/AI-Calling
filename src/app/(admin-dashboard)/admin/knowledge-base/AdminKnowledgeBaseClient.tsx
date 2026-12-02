@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Building2, Database, Phone, Link2, FileText, Globe, Upload, FileSpreadsheet, Plus, X, Search } from 'lucide-react';
 import { Button } from '@/components/Button';
 import VoiceCharacterSettings from '@/components/VoiceCharacterSettings';
+import { AdminConciergeSettings } from './AdminConciergeSettings';
 
 interface AdminKnowledgeBaseOrganization {
   id: string;
@@ -58,6 +59,7 @@ export function AdminKnowledgeBaseClient({ organizations }: { organizations: Adm
 
   return (
     <div className="space-y-6">
+      <AdminConciergeSettings />
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">

@@ -9,6 +9,7 @@ import { Lock, CheckCircle } from 'lucide-react';
 export default function ActivatePage({ params }: { params: Promise<{ id: string }> }) {
   const router = useRouter();
   const [password, setPassword] = useState('');
+  const [activationCode, setActivationCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
 
@@ -23,6 +24,16 @@ export default function ActivatePage({ params }: { params: Promise<{ id: string 
       const res = await fetch(`/api/auth/activate/details?id=${id}`);
       if (!res.ok) throw new Error('Invalid or expired activation link.');
       const { pending } = await res.json();
+
+      const verifyResponse = await fetch('/api/auth/activate/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pendingId: id, code: activationCode.trim() }),
+      });
+      if (!verifyResponse.ok) {
+        const verificationError = await verifyResponse.json();
+        throw new Error(verificationError.error || 'Could not verify the activation code.');
+      }
 
       const { data: authData, error: authError } = await supabase.auth.signUp({
         email: pending.email,
@@ -78,10 +89,27 @@ export default function ActivatePage({ params }: { params: Promise<{ id: string 
         <div className="glass-frosted-card rounded-3xl p-8">
           <h2 className="text-2xl font-black text-center text-[#1e1b4b] mb-2">Set Your Password</h2>
           <p className="text-center text-purple-950/65 mb-8 text-sm font-medium">
-            Your Nexus account has been approved! Create a secure password to activate your workspace.
+            Enter the 6-digit code sent to your email, then create a password to activate your workspace.
           </p>
 
           <form onSubmit={handleActivate} className="space-y-5">
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase tracking-wider text-purple-950/75">
+                Email verification code
+              </label>
+              <input
+                type="text"
+                required
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                value={activationCode}
+                onChange={(e) => setActivationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                className="w-full bg-white/80 border border-white/90 text-[#1e1b4b] rounded-xl px-4 py-3 text-center text-xl font-bold tracking-[0.5em] focus:ring-2 focus:ring-purple-500/35 outline-none"
+                placeholder="000000"
+              />
+            </div>
             <div className="space-y-1.5">
               <label className="text-xs font-bold uppercase tracking-wider text-purple-950/75">
                 New Password
@@ -103,7 +131,7 @@ export default function ActivatePage({ params }: { params: Promise<{ id: string 
             </div>
 
             <Button type="submit" disabled={loading} className="w-full h-12 mt-4 font-bold rounded-xl">
-              {loading ? 'Activating...' : 'Activate Account'}
+              {loading ? 'Verifying & Activating...' : 'Verify Code & Activate'}
             </Button>
           </form>
         </div>

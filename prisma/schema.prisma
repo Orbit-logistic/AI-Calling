@@ -484,6 +484,33 @@ model AIEngineConfig {
   updatedAt         DateTime @updatedAt
 }
 
+model ConciergeKnowledgeEntry {
+  id        String   @id @default(cuid())
+  title     String
+  content   String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive, updatedAt])
+}
+
+model ConciergeProviderConfig {
+  id              String   @id @default(cuid())
+  category        String
+  providerName    String
+  baseUrl         String
+  modelId         String
+  encryptedApiKey String
+  voiceId         String?
+  isDefault       Boolean  @default(false)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([category, isActive, isDefault])
+}
+
 model OmnichannelMessage {
   id             String   @id @default(cuid())
   conversationId String
@@ -525,6 +552,10 @@ model PendingRegistration {
   country     String
   pbxProfile  String
   status      String   @default("PENDING")
+  activationCodeHash       String?
+  activationCodeExpiresAt  DateTime?
+  activationCodeAttempts   Int      @default(0)
+  activationCodeVerifiedAt DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }

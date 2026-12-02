@@ -52,6 +52,26 @@ cp .env.example .env.local
 # Edit .env.local with your API keys and configuration
 ```
 
+Set `ENCRYPTION_KEY` to a unique 32-character value in `.env.local` and in each production environment. Generate one with:
+```bash
+node -e "console.log(require('crypto').randomBytes(24).toString('base64'))"
+```
+Keep the value private and stable; changing it makes previously encrypted provider credentials unreadable.
+
+### Emailing activation codes
+
+Approved registrations receive a six-digit activation code, valid for 15 minutes. Configure Gmail SMTP in `.env.local` and in the production environment:
+
+```env
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=nexusaicall@gmail.com
+SMTP_PASS=your_google_app_password
+SMTP_FROM=nexusaicall@gmail.com
+```
+
+Use a Google App Password for `SMTP_PASS`; do not use or commit the Gmail account password. For Gmail SMTP, `SMTP_FROM` must match `SMTP_USER`. The activation-code hash is protected with `NEXTAUTH_SECRET`, which must be at least 32 characters. After deploying schema changes, apply migrations with `npx prisma migrate deploy`.
+
 ### 3. Set Up Database (Optional - Prisma)
 ```bash
 npm install @prisma/client

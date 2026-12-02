@@ -15,6 +15,7 @@ import {
 interface OfficialTrialFormProps {
   mode?: 'FREE_TRIAL' | 'DEMO';
   onClose?: () => void;
+  onOpenSignIn?: () => void;
   embedded?: boolean;
   selectedPlanSummary?: string;
 }
@@ -40,6 +41,7 @@ const TEAM_SIZES = [
 export function OfficialTrialFormContent({
   mode = 'FREE_TRIAL',
   onClose,
+  onOpenSignIn,
   embedded = false,
   selectedPlanSummary,
 }: OfficialTrialFormProps) {
@@ -231,12 +233,22 @@ export function OfficialTrialFormContent({
         </span>
 
         <div className="flex items-center gap-3">
-          <Link
-            href="/login"
-            className="text-xs sm:text-sm font-bold text-purple-800 hover:text-purple-950 hover:underline"
-          >
-            Already registered? Sign In →
-          </Link>
+          {onOpenSignIn ? (
+            <button
+              type="button"
+              onClick={onOpenSignIn}
+              className="text-xs sm:text-sm font-bold text-purple-800 hover:text-purple-950 hover:underline"
+            >
+              Already registered? Sign In →
+            </button>
+          ) : (
+            <Link
+              href="/login"
+              className="text-xs sm:text-sm font-bold text-purple-800 hover:text-purple-950 hover:underline"
+            >
+              Already registered? Sign In →
+            </Link>
+          )}
           {onClose && (
             <button
               type="button"
@@ -554,11 +566,13 @@ export function OfficialTrialDialog({
   open,
   mode,
   onClose,
+  onOpenSignIn,
   selectedPlanSummary,
 }: {
   open: boolean;
   mode: 'FREE_TRIAL' | 'DEMO';
   onClose: () => void;
+  onOpenSignIn?: () => void;
   selectedPlanSummary?: string;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -620,6 +634,14 @@ export function OfficialTrialDialog({
             mode={mode}
             selectedPlanSummary={selectedPlanSummary}
             onClose={() => dialogRef.current?.close()}
+            onOpenSignIn={
+              onOpenSignIn
+                ? () => {
+                    dialogRef.current?.close();
+                    onOpenSignIn();
+                  }
+                : undefined
+            }
           />
         )}
       </div>

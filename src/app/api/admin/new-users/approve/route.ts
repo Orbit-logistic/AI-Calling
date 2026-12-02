@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
-import nodemailer from 'nodemailer';
-import { requireSuperAdmin } from '@/lib/authorization';
+import { AuthorizationError, requireSuperAdmin } from '@/lib/authorization';
+import { createActivationCode } from '@/lib/auth/activation-code';
+import { createActivationUrl, sendActivationCodeEmail } from '@/lib/email';
+import { prisma } from '@/lib/db';
 import { applyEntitlementUnlock, NexusModuleSlug, PLAN_TO_MODULES } from '@/lib/billing/entitlements';
-
-const prisma = new PrismaClient();
 
 export async function POST(req: Request) {
   try {
@@ -13,18 +12,35 @@ export async function POST(req: Request) {
 
     const pending = await prisma.pendingRegistration.findUnique({ where: { id } });
     if (!pending) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    if (pending.status !== 'PENDING') {
+      return NextResponse.json(
+        { error: 'This registration is already approved. Use the approved registrations tab to resend its code.' },
+        { status: 409 },
+      );
+    }
 
     const finalCompanyName = companyName || pending.companyName;
     const startingMinutes = parseInt(initialMinutes) || 0;
+    const activation = createActivationCode(pending.id);
 
     // Mark as approved and update company name in case it was edited
-    await prisma.pendingRegistration.update({
-      where: { id },
+    const approval = await prisma.pendingRegistration.updateMany({
+      where: { id, status: 'PENDING' },
       data: { 
         status: 'APPROVED',
-        companyName: finalCompanyName
+        companyName: finalCompanyName,
+        activationCodeHash: activation.hash,
+        activationCodeExpiresAt: activation.expiresAt,
+        activationCodeAttempts: 0,
+        activationCodeVerifiedAt: null,
       }
     });
+    if (approval.count !== 1) {
+      return NextResponse.json(
+        { error: 'This registration has already been approved. Refresh the list and resend its code if needed.' },
+        { status: 409 },
+      );
+    }
 
     // Create the Organization with settings
     const org = await prisma.organization.create({
@@ -102,38 +118,32 @@ export async function POST(req: Request) {
       }
     }
 
-    // Send Approval Email using NodeMailer (Requires SMTP env vars in Vercel)
-    if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
-      const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT) || 587,
-        secure: process.env.SMTP_PORT === '465', // true for 465, false for other ports
-        auth: {
-          user: process.env.SMTP_USER,
-          pass: process.env.SMTP_PASS,
-        },
-      });
-
-      const mailOptions = {
-        from: `"Nexus Admin" <${process.env.SMTP_USER}>`,
+    let emailSent = false;
+    try {
+      await sendActivationCodeEmail({
         to: pending.email,
-        subject: 'Your Nexus Account has been Approved!',
-        text: `Hello ${pending.firstName},\n\nYour request for the Nexus Enterprise platform has been approved!\n\nYou can now log in to the activate your account here: https://${req.headers.get('host')}/activate/${pending.id}\n\nThank you,\nNexus Team`,
-        html: `<p>Hello <strong>${pending.firstName}</strong>,</p>
-               <p>Your request for the Nexus Enterprise platform has been <strong>approved</strong>!</p>
-               <p>You can now log in to the <a href="https://${req.headers.get('host')}/activate/${pending.id}">activate your account</a>.</p>
-               <p>Thank you,<br/>Nexus Team</p>`
-      };
-
-      await transporter.sendMail(mailOptions).catch((err: unknown) => {
-        console.error("Failed to send approval email", err);
+        firstName: pending.firstName,
+        code: activation.code,
+        activationUrl: createActivationUrl(pending.id),
       });
-    } else {
-      console.warn("SMTP environment variables not configured. Skipping email sending.");
+      emailSent = true;
+    } catch (emailError) {
+      console.error('Failed to send activation code email after approval:', emailError);
     }
 
-    return NextResponse.json({ success: true, orgId: org.id });
+    return NextResponse.json({
+      success: true,
+      orgId: org.id,
+      emailSent,
+      message: emailSent
+        ? 'Registration approved and activation code email accepted by SMTP.'
+        : 'Registration approved, but the activation email could not be sent. Check SMTP settings and resend the code from Approved registrations.',
+    });
   } catch (error: unknown) {
+    if (error instanceof AuthorizationError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 403 });
+    }
+    console.error('Failed to approve registration:', error);
     const message = error instanceof Error ? error.message : 'Internal server error';
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }

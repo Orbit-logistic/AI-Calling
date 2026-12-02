@@ -1,18 +1,36 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient, Role } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { Role } from '@prisma/client';
+import { prisma } from '@/lib/db';
 
 export async function POST(req: Request) {
   try {
     const { pendingId, userId, email, name } = await req.json();
+    if (
+      typeof pendingId !== 'string' ||
+      typeof userId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId) ||
+      typeof email !== 'string' ||
+      typeof name !== 'string'
+    ) {
+      return NextResponse.json({ error: 'Invalid activation request.' }, { status: 400 });
+    }
 
     const pending = await prisma.pendingRegistration.findUnique({
       where: { id: pendingId }
     });
 
-    if (!pending || pending.status !== 'APPROVED') {
-      return NextResponse.json({ error: 'Invalid link' }, { status: 400 });
+    if (
+      !pending ||
+      pending.status !== 'APPROVED' ||
+      pending.email.toLowerCase() !== email.toLowerCase() ||
+      !pending.activationCodeVerifiedAt ||
+      !pending.activationCodeExpiresAt ||
+      pending.activationCodeExpiresAt <= new Date()
+    ) {
+      return NextResponse.json(
+        { error: 'Verify the activation code before setting your password.' },
+        { status: 400 },
+      );
     }
 
     // Find the organization that was created during approval
@@ -25,18 +43,18 @@ export async function POST(req: Request) {
     }
 
     // Create or Update the User in Prisma
-    const user = await prisma.user.upsert({
+    await prisma.user.upsert({
       where: { email },
       update: {
         id: userId, // Ensure Supabase ID is synced
-        name,
+        name: `${pending.firstName} ${pending.lastName}`,
         role: Role.ORGANIZATION_ADMIN,
         organizationId: org.id
       },
       create: {
         id: userId, // From Supabase Auth
-        email,
-        name,
+        email: pending.email,
+        name: `${pending.firstName} ${pending.lastName}`,
         role: Role.ORGANIZATION_ADMIN,
         organizationId: org.id
       }
@@ -44,7 +62,7 @@ export async function POST(req: Request) {
 
     // Auto-confirm the user in Supabase auth table to bypass free-tier email limits
     try {
-      await prisma.$executeRawUnsafe(`UPDATE auth.users SET email_confirmed_at = NOW() WHERE id = '${userId}'`);
+      await prisma.$executeRaw`UPDATE auth.users SET email_confirmed_at = NOW() WHERE id = ${userId}::uuid`;
     } catch (dbErr) {
       console.error("Failed to auto-confirm email:", dbErr);
     }
@@ -52,11 +70,18 @@ export async function POST(req: Request) {
     // Mark pending registration as completed so it can't be used again
     await prisma.pendingRegistration.update({
       where: { id: pendingId },
-      data: { status: 'COMPLETED' }
+      data: {
+        status: 'COMPLETED',
+        activationCodeHash: null,
+        activationCodeExpiresAt: null,
+        activationCodeAttempts: 0,
+        activationCodeVerifiedAt: null,
+      }
     });
 
     return NextResponse.json({ success: true });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Account activation failed.';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

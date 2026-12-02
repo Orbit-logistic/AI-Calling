@@ -1,10 +1,24 @@
 import crypto from 'crypto';
 
-// The encryption key should be exactly 32 bytes for AES-256-GCM.
-// NEVER hardcode this in production, read from process.env.ENCRYPTION_KEY
-const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || '12345678901234567890123456789012'; // Fallback for dev only
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 16;
+const DEVELOPMENT_KEY = '12345678901234567890123456789012';
+
+function getEncryptionKey(): Buffer {
+  const configuredKey = process.env.ENCRYPTION_KEY;
+  if (!configuredKey) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('ENCRYPTION_KEY must be configured in production.');
+    }
+    return Buffer.from(DEVELOPMENT_KEY, 'utf8');
+  }
+
+  const key = Buffer.from(configuredKey, 'utf8');
+  if (key.byteLength !== 32) {
+    throw new Error('ENCRYPTION_KEY must be exactly 32 UTF-8 bytes.');
+  }
+  return key;
+}
 
 /**
  * Encrypts a sensitive string (e.g. SIP password, API Key).
@@ -12,7 +26,7 @@ const IV_LENGTH = 16;
  */
 export function encryptSecret(text: string): string {
   const iv = crypto.randomBytes(IV_LENGTH);
-  const cipher = crypto.createCipheriv(ALGORITHM, Buffer.from(ENCRYPTION_KEY), iv);
+  const cipher = crypto.createCipheriv(ALGORITHM, getEncryptionKey(), iv);
   
   let encrypted = cipher.update(text, 'utf8', 'hex');
   encrypted += cipher.final('hex');
@@ -36,14 +50,14 @@ export function decryptSecret(encryptedPayload: string): string {
     const authTag = Buffer.from(parts[1], 'hex');
     const encryptedText = Buffer.from(parts[2], 'hex');
     
-    const decipher = crypto.createDecipheriv(ALGORITHM, Buffer.from(ENCRYPTION_KEY), iv);
+    const decipher = crypto.createDecipheriv(ALGORITHM, getEncryptionKey(), iv);
     decipher.setAuthTag(authTag);
     
     let decrypted = decipher.update(encryptedText, undefined, 'utf8');
     decrypted += decipher.final('utf8');
     
     return decrypted;
-  } catch (error) {
+  } catch {
     throw new Error('Decryption failed. Invalid key or corrupted payload.');
   }
 }

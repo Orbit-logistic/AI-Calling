@@ -1,9 +1,22 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, X, Building2, User } from 'lucide-react';
 import { Button } from '@/components/Button';
+
+export interface PendingUserItem {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  companyName: string;
+  website: string;
+  jobTitle: string;
+  country?: string;
+  pbxProfile: string;
+}
 
 export default function ApproveUserModal({ 
   user, 
@@ -11,27 +24,18 @@ export default function ApproveUserModal({
   onClose, 
   onApproved 
 }: { 
-  user: any; 
+  user: PendingUserItem | null; 
   isOpen: boolean; 
   onClose: () => void;
   onApproved: () => void;
 }) {
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState({
-    companyName: '',
+    companyName: user?.companyName || '',
     isOmnichannelActive: true,
     isCommerceActive: true,
     initialMinutes: '500',
   });
-
-  useEffect(() => {
-    if (user) {
-      setFormData(prev => ({
-        ...prev,
-        companyName: user.companyName || ''
-      }));
-    }
-  }, [user]);
 
   if (!user) return null;
 
@@ -47,15 +51,14 @@ export default function ApproveUserModal({
         })
       });
 
-      if (!res.ok) {
-        throw new Error("Failed to approve user.");
-      }
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || 'Failed to approve user.');
 
-      alert("User Approved and Organization Provisioned! Activation email sent.");
+      alert(result.message || 'User approved.');
       onApproved();
       onClose();
-    } catch (e: any) {
-      alert(e.message);
+    } catch (error: unknown) {
+      alert(error instanceof Error ? error.message : 'Failed to approve user.');
     } finally {
       setLoading(false);
     }

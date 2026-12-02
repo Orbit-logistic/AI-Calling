@@ -536,6 +536,7 @@ export function VisitorNavbar({
         open={effectiveModalOpen}
         mode={effectiveModalMode}
         onClose={closeTrialDialog}
+        onOpenSignIn={() => setSignInOpen(true)}
       />
 
       {/* Accessible Native <dialog> Modal for Existing-User Sign In */}

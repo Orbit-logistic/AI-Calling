@@ -1,0 +1,32 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ACTIVATION_CODE_TTL_MS,
+  createActivationCode,
+  isActivationCodeValid,
+} from '../src/lib/auth/activation-code';
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe('activation email codes', () => {
+  it('creates a short-lived six-digit code and verifies it only for its registration', () => {
+    vi.stubEnv('NEXTAUTH_SECRET', 'a sufficiently long test secret value');
+    const pendingId = 'registration-1';
+    const activation = createActivationCode(pendingId);
+
+    expect(activation.code).toMatch(/^[0-9]{6}$/);
+    expect(activation.hash).not.toContain(activation.code);
+    expect(activation.expiresAt.getTime()).toBeGreaterThan(Date.now());
+    expect(activation.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + ACTIVATION_CODE_TTL_MS);
+    expect(isActivationCodeValid(pendingId, activation.code, activation.hash)).toBe(true);
+    expect(isActivationCodeValid('different-registration', activation.code, activation.hash)).toBe(false);
+    expect(isActivationCodeValid(pendingId, 'not-a-code', activation.hash)).toBe(false);
+  });
+
+  it('requires a strong server-side secret before generating a code', () => {
+    vi.stubEnv('NEXTAUTH_SECRET', 'short');
+
+    expect(() => createActivationCode('registration-1')).toThrow('NEXTAUTH_SECRET');
+  });
+});
