@@ -46,7 +46,7 @@ jobs:
             export PATH="/home/ubuntu/.local/share/fnm/node-versions/v26.14.0/installation/bin:$PATH"
             if [ -d .next ]; then sudo chown -R ubuntu:ubuntu .next; fi
             node -e 'const fs=require("fs"); for (const line of fs.readFileSync(".env","utf8").split(/\r?\n/)) { const m=line.match(/^((?:DATABASE_URL|DIRECT_URL))=(.*)$/); if (!m) continue; const raw=m[2].replace(/^["\047]|["\047]$/g,""); try { const u=new URL(raw.replace(/^postgresql:/,"http:")); console.log(m[1]+" host="+u.hostname+" port="+(u.port||5432)); } catch { console.log(m[1]+" host=<invalid URL>"); } }'
-            node -e 'const fs=require("fs"); for (const line of fs.readFileSync(".env","utf8").split(/\r?\n/)) { const m=line.match(/^DATABASE_URL=(.*)$/); if (!m) continue; const raw=m[1].replace(/^["\047]|["\047]$/g,""); try { const u=new URL(raw.replace(/^postgresql:/,"http:")); const host=u.hostname; require("child_process").execFile("bash",["-lc",`timeout 5 bash -c "</dev/tcp/${host}/${u.port||5432}" && echo "DATABASE_TCP=reachable" || echo "DATABASE_TCP=unreachable"`],{stdio:"inherit"}); } catch {} }'
+            node -e 'const fs=require("fs"),cp=require("child_process"); for (const line of fs.readFileSync(".env","utf8").split(/\r?\n/)) { const m=line.match(/^DATABASE_URL=(.*)$/); if (!m) continue; const raw=m[1].replace(/^["\047]|["\047]$/g,""); try { const u=new URL(raw.replace(/^postgresql:/,"http:")); cp.spawnSync("bash",[ "-lc", `timeout 5 bash -c "</dev/tcp/${u.hostname}/${u.port||5432}" && echo "DATABASE_TCP=reachable" || echo "DATABASE_TCP=unreachable"`],{stdio:"inherit"}); } catch {} }'
             npx prisma migrate deploy
             npm run build
             pm2 restart voice-ai-web
