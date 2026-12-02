@@ -54,6 +54,11 @@ jobs:
               echo "Migration database endpoint is unreachable; check DIRECT_URL or Supabase session-pooler access."
               exit 1
             fi
+            failed_voice_profile_migration="$(DATABASE_URL="$migration_url" node -e 'const {Client}=require("pg"); const client=new Client({connectionString:process.env.DATABASE_URL}); client.connect().then(()=>client.query(`SELECT EXISTS (SELECT 1 FROM "_prisma_migrations" WHERE migration_name = $1 AND finished_at IS NULL AND rolled_back_at IS NULL) AS failed`,["20261201043000_voice_profile"])).then(({rows})=>process.stdout.write(rows[0].failed?"yes":"no")).catch(error=>{console.error("Could not inspect migration state (code="+String(error.code||"unknown")+")");process.exitCode=1}).finally(()=>client.end())')"
+            if [ "$failed_voice_profile_migration" = "yes" ]; then
+              echo "Resolving the previously failed VoiceProfile migration for an idempotent retry."
+              DATABASE_URL="$migration_url" npx prisma migrate resolve --rolled-back 20261201043000_voice_profile
+            fi
             DATABASE_URL="$migration_url" npx prisma migrate deploy
             npm run build
             pm2 restart voice-ai-web

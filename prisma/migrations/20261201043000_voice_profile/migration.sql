@@ -1,4 +1,4 @@
-CREATE TABLE "VoiceProfile" (
+CREATE TABLE IF NOT EXISTS "VoiceProfile" (
     "id" TEXT NOT NULL,
     "organizationId" TEXT NOT NULL,
     "voiceId" TEXT,
@@ -17,22 +17,39 @@ CREATE TABLE "VoiceProfile" (
     "speed" DOUBLE PRECISION NOT NULL DEFAULT 1.0,
     "selectedAudioTags" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
     "modelId" TEXT NOT NULL DEFAULT 'eleven_multilingual_v2',
-    "updatedBy" UUID,
+    "updatedBy" TEXT,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "VoiceProfile_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX "VoiceProfile_organizationId_key" ON "VoiceProfile"("organizationId");
-CREATE INDEX "VoiceProfile_updatedBy_idx" ON "VoiceProfile"("updatedBy");
-
 ALTER TABLE "VoiceProfile"
-ADD CONSTRAINT "VoiceProfile_organizationId_fkey"
-FOREIGN KEY ("organizationId") REFERENCES "Organization"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER COLUMN "updatedBy" TYPE TEXT USING "updatedBy"::text;
 
-ALTER TABLE "VoiceProfile"
-ADD CONSTRAINT "VoiceProfile_updatedBy_fkey"
-FOREIGN KEY ("updatedBy") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+CREATE UNIQUE INDEX IF NOT EXISTS "VoiceProfile_organizationId_key" ON "VoiceProfile"("organizationId");
+CREATE INDEX IF NOT EXISTS "VoiceProfile_updatedBy_idx" ON "VoiceProfile"("updatedBy");
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'VoiceProfile_organizationId_fkey'
+          AND conrelid = '"VoiceProfile"'::regclass
+    ) THEN
+        ALTER TABLE "VoiceProfile"
+        ADD CONSTRAINT "VoiceProfile_organizationId_fkey"
+        FOREIGN KEY ("organizationId") REFERENCES "Organization"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'VoiceProfile_updatedBy_fkey'
+          AND conrelid = '"VoiceProfile"'::regclass
+    ) THEN
+        ALTER TABLE "VoiceProfile"
+        ADD CONSTRAINT "VoiceProfile_updatedBy_fkey"
+        FOREIGN KEY ("updatedBy") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+    END IF;
+END $$;
 
 DO $$
 BEGIN
@@ -92,7 +109,8 @@ SELECT
 FROM "FeatureConfiguration" AS fc
 CROSS JOIN LATERAL (SELECT fc."configData"->'voiceProfile' AS profile) AS saved
 WHERE fc."featureKey" = 'TRANSFERS'
-  AND jsonb_typeof(fc."configData"->'voiceProfile') = 'object';
+  AND jsonb_typeof(fc."configData"->'voiceProfile') = 'object'
+ON CONFLICT ("organizationId") DO NOTHING;
 $backfill$;
 END IF;
 END $$;

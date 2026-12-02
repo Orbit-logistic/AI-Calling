@@ -1,12 +1,6 @@
 require('dotenv').config();
 const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient({
-  datasources: {
-    db: {
-      url: 'postgresql://postgres.ktnqomkuuisfafoaxwtc:Istuti98510@aws-0-ap-northeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true'
-    }
-  }
-});
+const prisma = new PrismaClient();
 
 async function main() {
   console.log("Running manual schema migrations for CRM...");
@@ -35,7 +29,7 @@ async function main() {
           "organizationId" TEXT NOT NULL,
           "contactId" TEXT,
           "content" TEXT NOT NULL,
-          "authorId" UUID NOT NULL,
+          "authorId" TEXT NOT NULL,
           "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
           "updatedAt" TIMESTAMP(3) NOT NULL,
           CONSTRAINT "CrmNote_pkey" PRIMARY KEY ("id"),
@@ -43,6 +37,11 @@ async function main() {
           CONSTRAINT "CrmNote_contactId_fkey" FOREIGN KEY ("contactId") REFERENCES "CrmContact"("id") ON DELETE SET NULL ON UPDATE CASCADE,
           CONSTRAINT "CrmNote_authorId_fkey" FOREIGN KEY ("authorId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
       );
+    `);
+
+    await prisma.$executeRawUnsafe(`
+      ALTER TABLE "CrmNote"
+      ALTER COLUMN "authorId" TYPE TEXT USING "authorId"::text;
     `);
     
     await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "CrmNote_organizationId_idx" ON "CrmNote"("organizationId");`);
