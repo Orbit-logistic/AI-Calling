@@ -34,7 +34,7 @@ yarn-error.log*
 .env*
 
 # deploy (keep local only - key never tracked)
-.deploy/deploy_key
+.deploy/*
 
 # vercel
 .vercel

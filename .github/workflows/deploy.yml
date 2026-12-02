@@ -1,6 +1,7 @@
 name: Deploy Voice AI SaaS
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main ]
 
