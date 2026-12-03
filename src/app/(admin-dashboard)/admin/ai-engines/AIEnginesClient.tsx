@@ -9,6 +9,15 @@ import { Button } from '@/components/Button';
 import { useRouter } from 'next/navigation';
 import TestVoiceAgentModal from './components/TestVoiceAgentModal';
 import { AI_ENGINE_PRESETS, getPresetByKey, resolveSelectValueForAssignedNode } from '@/lib/ai/presets';
+import {
+  DEFAULT_REALTIME_VOICE,
+  REALTIME_CATEGORY,
+  REALTIME_ENGINE_LABEL,
+  REALTIME_NODE_BASE_URL,
+  REALTIME_VOICES,
+  getEngineCategoryLabel,
+  isRealtimeCategory,
+} from '@/lib/ai/voice-engine';
 
 interface GlobalNode {
   id: string;
@@ -16,6 +25,7 @@ interface GlobalNode {
   providerName: string;
   baseUrl: string;
   modelId: string;
+  voiceId?: string | null;
 }
 
 interface Organization {
@@ -44,7 +54,11 @@ export function AIEnginesClient({
     endpoint: '',
     authKey: '',
     modelId: '',
+    voiceId: '',
   });
+  const [testingNodeId, setTestingNodeId] = useState<string | null>(null);
+  const [nodeTestResults, setNodeTestResults] = useState<Record<string, { ok: boolean; message: string }>>({});
+  const isRealtime = isRealtimeCategory(nodeForm.type);
 
   const [selectedOrgId, setSelectedOrgId] = useState<string>('');
   const [orgPipeline, setOrgPipeline] = useState({ llm: '', stt: '', tts: '' });
@@ -118,9 +132,10 @@ export function AIEnginesClient({
       const payload: Record<string, string> = {
         providerName: nodeForm.name.trim(),
         category: nodeForm.type,
-        baseUrl: nodeForm.endpoint.trim(),
+        baseUrl: isRealtime ? REALTIME_NODE_BASE_URL : nodeForm.endpoint.trim(),
         modelId: nodeForm.modelId.trim() || 'default',
       };
+      if (isRealtime) payload.voiceId = nodeForm.voiceId || DEFAULT_REALTIME_VOICE;
       if (nodeForm.authKey.trim()) {
         payload.apiKey = nodeForm.authKey.trim();
         payload.authType = 'BEARER_TOKEN';
@@ -146,7 +161,7 @@ export function AIEnginesClient({
       if (res.ok) {
         setShowNodeModal(false);
         setEditingNodeId(null);
-        setNodeForm({ name: '', type: 'LLM', endpoint: '', authKey: '', modelId: '' });
+        setNodeForm({ name: '', type: 'LLM', endpoint: '', authKey: '', modelId: '', voiceId: '' });
         router.refresh();
       } else {
         const errBody = await res.json().catch(() => null);
@@ -159,6 +174,25 @@ export function AIEnginesClient({
     }
   };
 
+  const handleTestRealtimeNode = async (node: GlobalNode) => {
+    setTestingNodeId(node.id);
+    try {
+      const res = await fetch(`/api/admin/ai-engines/${node.id}/test-realtime`, { method: 'POST' });
+      const body = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+      setNodeTestResults((prev) => ({
+        ...prev,
+        [node.id]: {
+          ok: Boolean(res.ok && body?.ok),
+          message: body?.message || (res.ok ? 'Test finished.' : 'Test failed. Check that you are signed in as Super Admin.'),
+        },
+      }));
+    } catch {
+      setNodeTestResults((prev) => ({ ...prev, [node.id]: { ok: false, message: 'Network error while testing.' } }));
+    } finally {
+      setTestingNodeId(null);
+    }
+  };
+
   const handleEditNode = (node: GlobalNode) => {
     setEditingNodeId(node.id);
     setNodeForm({
@@ -167,6 +201,7 @@ export function AIEnginesClient({
       endpoint: node.baseUrl,
       authKey: '',
       modelId: node.modelId,
+      voiceId: node.voiceId || '',
     });
     setShowNodeModal(true);
   };
@@ -311,7 +346,7 @@ export function AIEnginesClient({
               <div>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white">Master AI Catalog</h2>
                 <p className="text-sm text-slate-500 dark:text-slate-400">
-                  Configure LLM, STT, and TTS engines once, then reuse them across clients.
+                  Configure LLM, STT, TTS and Nexus engine nodes once, then reuse them across clients.
                 </p>
               </div>
               <div className="flex items-center gap-3">
@@ -324,7 +359,7 @@ export function AIEnginesClient({
                 <Button
                   onClick={() => {
                     setEditingNodeId(null);
-                    setNodeForm({ name: '', type: 'LLM', endpoint: '', authKey: '', modelId: '' });
+                    setNodeForm({ name: '', type: 'LLM', endpoint: '', authKey: '', modelId: '', voiceId: '' });
                     setShowNodeModal(true);
                   }}
                   className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl py-2 px-4 flex items-center gap-2"
@@ -348,7 +383,7 @@ export function AIEnginesClient({
                       <div>
                         <div className="font-bold text-slate-900 dark:text-white">{node.providerName}</div>
                         <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono uppercase bg-gray-100 dark:bg-slate-950 px-2 py-0.5 rounded mt-1 inline-block">
-                          {node.category} ENGINE
+                          {getEngineCategoryLabel(node.category)}
                         </div>
                       </div>
                       <div className="flex items-center gap-1">
@@ -374,9 +409,33 @@ export function AIEnginesClient({
                     </div>
                   </div>
                   <div className="space-y-2 text-sm text-slate-500 dark:text-slate-400 font-mono">
-                    <div className="flex gap-2 truncate">
-                      <span className="text-slate-500">URL:</span> {node.baseUrl}
-                    </div>
+                    {isRealtimeCategory(node.category) ? (
+                      <>
+                        <div className="flex gap-2 truncate">
+                          <span className="text-slate-500">Voice:</span> {node.voiceId || DEFAULT_REALTIME_VOICE}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleTestRealtimeNode(node)}
+                          disabled={testingNodeId === node.id}
+                          className="mt-1 rounded-lg border border-emerald-500/30 bg-emerald-600/10 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-600/20 disabled:opacity-60 dark:text-emerald-400 font-sans"
+                        >
+                          {testingNodeId === node.id ? 'Testing…' : 'Test engine'}
+                        </button>
+                        {nodeTestResults[node.id] && (
+                          <p
+                            role="status"
+                            className={`text-xs font-sans ${nodeTestResults[node.id].ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}
+                          >
+                            {nodeTestResults[node.id].message}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <div className="flex gap-2 truncate">
+                        <span className="text-slate-500">URL:</span> {node.baseUrl}
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
@@ -621,6 +680,7 @@ export function AIEnginesClient({
                         endpoint: preset.endpoint,
                         modelId: preset.modelId,
                         name: preset.name,
+                        voiceId: preset.category === REALTIME_CATEGORY ? DEFAULT_REALTIME_VOICE : '',
                       });
                     }
                   }}
@@ -661,8 +721,34 @@ export function AIEnginesClient({
                   <option value="LLM">LLM (Language Model)</option>
                   <option value="STT">STT (Speech to Text)</option>
                   <option value="TTS">TTS (Text to Speech)</option>
+                  <option value={REALTIME_CATEGORY}>{REALTIME_ENGINE_LABEL} (realtime voice, best quality)</option>
                 </select>
               </div>
+              {isRealtime ? (
+                <div data-testid="nexus-engine-fields" className="space-y-4">
+                  <p className="text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 rounded-lg p-3">
+                    {REALTIME_ENGINE_LABEL} runs the whole call as one live voice session. No endpoint is needed: add
+                    the API key, pick a voice, save, then use <b>Test engine</b> on the node card to hear it work.
+                  </p>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">
+                      Voice
+                    </label>
+                    <select
+                      value={nodeForm.voiceId || DEFAULT_REALTIME_VOICE}
+                      onChange={(e) => setNodeForm({ ...nodeForm, voiceId: e.target.value })}
+                      className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                    >
+                      {REALTIME_VOICES.map((v) => (
+                        <option key={v} value={v}>
+                          {v}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : (
+                <>
               <div>
                 <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">
                   Base URL / Endpoint
@@ -690,12 +776,14 @@ export function AIEnginesClient({
                   className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white font-mono focus:border-indigo-500 focus:outline-none"
                 />
               </div>
+                </>
+              )}
               <div>
                 <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">
                   API Key / Auth Token
-                  {nodeForm.type === 'TTS' &&
-                  nodeForm.name.toLowerCase().includes('elevenlabs') &&
-                  !editingNodeId
+                  {!editingNodeId &&
+                  (isRealtime ||
+                    (nodeForm.type === 'TTS' && nodeForm.name.toLowerCase().includes('elevenlabs')))
                     ? ' (Required)'
                     : ' (Optional)'}
                 </label>
@@ -706,8 +794,7 @@ export function AIEnginesClient({
                   type="password"
                   required={
                     !editingNodeId &&
-                    nodeForm.type === 'TTS' &&
-                    nodeForm.name.toLowerCase().includes('elevenlabs')
+                    (isRealtime || (nodeForm.type === 'TTS' && nodeForm.name.toLowerCase().includes('elevenlabs')))
                   }
                   placeholder={
                     editingNodeId
@@ -719,7 +806,9 @@ export function AIEnginesClient({
                   className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white font-mono focus:border-indigo-500 focus:outline-none"
                 />
                 <p className="text-[10px] text-slate-500 mt-1">
-                  This key will be encrypted in the database. For ElevenLabs, create a TTS node with the ElevenLabs preset and paste your API key here.
+                  {isRealtime
+                    ? 'This key will be encrypted in the database and is never shown again.'
+                    : 'This key will be encrypted in the database. For ElevenLabs, create a TTS node with the ElevenLabs preset and paste your API key here.'}
                 </p>
               </div>
             </div>

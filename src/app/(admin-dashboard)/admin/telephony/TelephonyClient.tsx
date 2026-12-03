@@ -695,8 +695,9 @@ export function TelephonyClient({
                       <Info className="w-4 h-4 mt-0.5 shrink-0" />
                       <span>
                         {REALTIME_ENGINE_LABEL} answers calls with one live speech-to-speech session: faster replies, more
-                        natural voice and interruptions. Your other providers stay available, and the STT, TTS and
-                        LLM nodes below are used as the automatic fallback.
+                        natural voice and interruptions. Add its key and voice once in AI Engines (Create Global Node,
+                        type {REALTIME_ENGINE_LABEL}). Your other providers stay available, and the STT, TTS and LLM
+                        nodes below are used as the automatic fallback.
                       </span>
                     </div>
                   )}

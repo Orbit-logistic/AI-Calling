@@ -2,12 +2,20 @@ export interface AiEnginePreset {
   key: string;
   label: string;
   name: string;
-  category: 'LLM' | 'STT' | 'TTS';
+  category: 'LLM' | 'STT' | 'TTS' | 'REALTIME';
   endpoint: string;
   modelId: string;
 }
 
 export const AI_ENGINE_PRESETS: AiEnginePreset[] = [
+  {
+    key: 'nexus_engine',
+    label: 'Nexus engine (realtime, best quality)',
+    name: 'Nexus engine',
+    category: 'REALTIME',
+    endpoint: 'nexus://realtime',
+    modelId: 'default',
+  },
   {
     key: 'gemini_llm',
     label: 'Google Gemini (LLM)',

@@ -6,7 +6,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { PrismaClient } = require('@prisma/client');
 const { mulaw, alaw } = require('alawmulaw');
-const { ENGINES, selectVoiceEngine, createRapidXSession } = require('./voice-engines');
+const { ENGINES, resolveVoiceEngine, createRapidXSession } = require('./voice-engines');
 
 const prisma = new PrismaClient();
 
@@ -372,6 +372,7 @@ function sendRtpPayload(callState, payload) {
 function startRapidXEngine(callState, greeting) {
   const session = createRapidXSession({
     callState,
+    config: callState.realtimeConfig || undefined,
     sendFrame: (payload) => sendRtpPayload(callState, payload),
     onTransfer: (target) => {
       const ext = resolveTargetExtensionNumber(target, callState.routing?.extensions || []) || target;
@@ -1151,6 +1152,7 @@ async function initiateOutboundCall({ dialNumber, toNumber, organizationId, scri
     throw new Error('No active SIP Trunk configured for outbound calling');
   }
 
+  const resolvedEngine = await resolveVoiceEngine({ prisma, trunk, decrypt: safeDecrypt });
   const callId = `out-${Date.now()}-${crypto.randomBytes(3).toString('hex')}@${LOCAL_IP}`;
   const fromTag = crypto.randomBytes(4).toString('hex');
   const rtpPort = RTP_START_PORT + (nextRtpOffset % 2000);
@@ -1230,7 +1232,8 @@ async function initiateOutboundCall({ dialNumber, toNumber, organizationId, scri
     closed: false,
     savedFinal: false,
     direction: 'OUTBOUND',
-    voiceEngine: selectVoiceEngine({ trunk }),
+    voiceEngine: resolvedEngine.engine,
+    realtimeConfig: resolvedEngine.config,
     initialScript: script || primaryAgent?.greeting || '',
   };
 
@@ -1490,6 +1493,7 @@ sipServer.on('message', async (msg, rinfo) => {
     nextRtpOffset += 2;
     const rtpSocket = dgram.createSocket('udp4');
 
+    const resolvedEngine = await resolveVoiceEngine({ prisma, trunk: orgCtx.trunk, decrypt: safeDecrypt });
     const preferredCodec = orgCtx.trunk?.audioCodec || 'PCMU';
     const ok200 = buildSipResponse(200, 'OK', message, ['Content-Type: application/sdp'], buildSdp(rtpPort, preferredCodec));
     const localToHeaderMatch = ok200.match(/^To:\s*(.+)$/im);
@@ -1501,7 +1505,8 @@ sipServer.on('message', async (msg, rinfo) => {
       organizationId: orgCtx.organizationId,
       organizationName: orgCtx.organizationName,
       direction: 'INBOUND',
-      voiceEngine: selectVoiceEngine({ trunk: orgCtx.trunk }),
+      voiceEngine: resolvedEngine.engine,
+      realtimeConfig: resolvedEngine.config,
       agentGreeting: orgCtx.agentGreeting || '',
       routing: orgCtx.routing || {
         businessHours: null,

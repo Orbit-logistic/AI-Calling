@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { encryptSecret } from '@/lib/encryption';
 import { requireSuperAdmin } from '@/lib/authorization';
+import { REALTIME_CATEGORY, REALTIME_NODE_BASE_URL } from '@/lib/ai/voice-engine';
 
-const ENGINE_CATEGORIES = new Set(['LLM', 'STT', 'TTS']);
+const ENGINE_CATEGORIES = new Set(['LLM', 'STT', 'TTS', REALTIME_CATEGORY]);
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -23,31 +24,41 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     baseUrl?: unknown;
     modelId?: unknown;
     apiKey?: unknown;
+    voiceId?: unknown;
   };
   const providerName = typeof body.providerName === 'string' ? body.providerName.trim() : '';
   const category = typeof body.category === 'string' ? body.category.trim().toUpperCase() : '';
-  const baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : '';
-  const modelId = typeof body.modelId === 'string' ? body.modelId.trim() : '';
+  const isRealtime = category === REALTIME_CATEGORY;
+  const baseUrl = isRealtime
+    ? REALTIME_NODE_BASE_URL
+    : typeof body.baseUrl === 'string'
+      ? body.baseUrl.trim()
+      : '';
+  const modelId =
+    (typeof body.modelId === 'string' ? body.modelId.trim() : '') || (isRealtime ? 'default' : '');
+  const voiceId = typeof body.voiceId === 'string' ? body.voiceId.trim() : '';
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
 
   if (!providerName || providerName.length > 120) {
     return NextResponse.json({ error: 'Enter a node name up to 120 characters.' }, { status: 400 });
   }
   if (!ENGINE_CATEGORIES.has(category)) {
-    return NextResponse.json({ error: 'Choose LLM, STT, or TTS as the engine type.' }, { status: 400 });
+    return NextResponse.json({ error: 'Choose LLM, STT, TTS, or Nexus engine as the engine type.' }, { status: 400 });
   }
   if (!modelId || modelId.length > 200) {
     return NextResponse.json({ error: 'Enter a model ID up to 200 characters.' }, { status: 400 });
   }
 
-  let endpoint: URL;
-  try {
-    endpoint = new URL(baseUrl);
-  } catch {
-    return NextResponse.json({ error: 'Enter a valid engine endpoint URL.' }, { status: 400 });
-  }
-  if (endpoint.protocol !== 'https:' && endpoint.protocol !== 'http:') {
-    return NextResponse.json({ error: 'Engine endpoints must use HTTP or HTTPS.' }, { status: 400 });
+  if (!isRealtime) {
+    let endpoint: URL;
+    try {
+      endpoint = new URL(baseUrl);
+    } catch {
+      return NextResponse.json({ error: 'Enter a valid engine endpoint URL.' }, { status: 400 });
+    }
+    if (endpoint.protocol !== 'https:' && endpoint.protocol !== 'http:') {
+      return NextResponse.json({ error: 'Engine endpoints must use HTTP or HTTPS.' }, { status: 400 });
+    }
   }
 
   const encryptedApiKey = apiKey ? encryptSecret(apiKey) : undefined;
@@ -59,6 +70,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
         category,
         baseUrl,
         modelId,
+        ...(isRealtime && voiceId ? { voiceId } : {}),
         ...(encryptedApiKey
           ? {
               apiKey: encryptedApiKey,

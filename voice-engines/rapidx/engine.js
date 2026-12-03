@@ -99,7 +99,10 @@ class RapidXSession extends EventEmitter {
     this.sendFrame = opts.sendFrame;
     this.onTransfer = opts.onTransfer || (() => {});
     this.onHangup = opts.onHangup || (() => {});
-    this.config = { ...readRapidXConfig(), ...(opts.config || {}) };
+    const overrides = Object.fromEntries(
+      Object.entries(opts.config || {}).filter(([, v]) => v !== undefined && v !== null && v !== '')
+    );
+    this.config = { ...readRapidXConfig(), ...overrides };
     this.logger = opts.logger || console;
     this.WebSocketImpl = opts.WebSocketImpl;
     this.setIntervalImpl = opts.setIntervalImpl || setInterval;
