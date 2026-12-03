@@ -1,0 +1,431 @@
+import { EventEmitter } from 'events';
+import { readdirSync, readFileSync, statSync } from 'fs';
+import path from 'path';
+import { createRequire } from 'module';
+import { describe, it, expect, beforeEach } from 'vitest';
+import {
+  REALTIME_BOT_PROVIDER,
+  REALTIME_ENGINE_LABEL,
+  getBotProviderLabel,
+  isRealtimeBotProvider,
+} from '@/lib/ai/voice-engine';
+
+const require = createRequire(import.meta.url);
+const audio = require('../voice-engines/rapidx/audio.js');
+const { LiveClient, buildSetupMessage, buildLiveUrl } = require('../voice-engines/rapidx/live-client.js');
+const { createRapidXSession, buildSystemInstruction, readRapidXConfig, DEFAULT_MODEL } = require(
+  '../voice-engines/rapidx/engine.js'
+);
+const { selectVoiceEngine, ENGINES, RAPIDX_BOT_PROVIDER } = require('../voice-engines/index.js');
+
+type Sent = Record<string, unknown> & {
+  setup?: Record<string, unknown> & { tools?: { functionDeclarations: { name: string }[] }[] };
+  realtimeInput?: { audio: { data: string; mimeType: string } };
+  clientContent?: { turns: { parts: { text: string }[] }[]; turnComplete: boolean };
+  toolResponse?: { functionResponses: { id: string; name: string; response: Record<string, unknown> }[] };
+};
+
+class FakeWS extends EventEmitter {
+  static last: FakeWS | null = null;
+  url: string;
+  readyState = 0;
+  sent: Sent[] = [];
+  closedWith: [number, string] | null = null;
+  constructor(url: string) {
+    super();
+    this.url = url;
+    FakeWS.last = this;
+  }
+  send(data: string) {
+    this.sent.push(JSON.parse(data));
+  }
+  close(code: number, reason: string) {
+    this.closedWith = [code, reason];
+    this.readyState = 3;
+    this.emit('close', code, Buffer.from(reason));
+  }
+  // test helpers
+  open() {
+    this.readyState = 1;
+    this.emit('open');
+  }
+  server(msg: unknown) {
+    this.emit('message', Buffer.from(JSON.stringify(msg)));
+  }
+  serverClose(code: number, reason: string) {
+    this.readyState = 3;
+    this.emit('close', code, Buffer.from(reason));
+  }
+}
+
+const quietLogger = { log: () => {}, warn: () => {}, error: () => {} };
+
+function pcm24kChunk(samples: number, value = 1000) {
+  const pcm = new Int16Array(samples).fill(value);
+  return Buffer.from(pcm.buffer).toString('base64');
+}
+
+describe('RapidX engine: audio conversion', () => {
+  it('upsamples 8 kHz to 16 kHz with interpolation', () => {
+    const out = audio.upsample8kTo16k(Int16Array.from([0, 100, 200]));
+    expect(Array.from(out)).toEqual([0, 50, 100, 150, 200, 200]);
+  });
+
+  it('downsamples 24 kHz to 8 kHz, carrying leftover samples across chunks', () => {
+    const first = audio.downsampleTo8k(Int16Array.from([3, 3, 3, 6, 6]), 24000);
+    expect(Array.from(first.pcm8k)).toEqual([3]);
+    expect(first.carry.length).toBe(2);
+    const second = audio.downsampleTo8k(Int16Array.from([6, 9, 9, 9]), 24000, first.carry);
+    expect(Array.from(second.pcm8k)).toEqual([6, 9]);
+    expect(second.carry.length).toBe(0);
+  });
+
+  it('downsamples 16 kHz output by factor 2', () => {
+    const { pcm8k } = audio.downsampleTo8k(Int16Array.from([2, 4, 6, 8]), 16000);
+    expect(Array.from(pcm8k)).toEqual([3, 7]);
+  });
+
+  it('round-trips G.711 u-law and A-law within quantisation error', () => {
+    const pcm = Int16Array.from([0, 1200, -1200, 8000, -8000]);
+    for (const pt of [0, 8]) {
+      const decoded = audio.decodeG711(audio.encodeG711(pcm, pt), pt);
+      pcm.forEach((v: number, i: number) => expect(Math.abs(decoded[i] - v)).toBeLessThan(Math.abs(v) * 0.07 + 40));
+    }
+  });
+
+  it('converts PCM to and from base64 little-endian', () => {
+    const pcm = Int16Array.from([1, -2, 32767, -32768]);
+    expect(Array.from(audio.base64ToInt16(audio.int16ToBase64(pcm)))).toEqual(Array.from(pcm));
+    expect(audio.parseRateFromMime('audio/pcm;rate=24000')).toBe(24000);
+    expect(audio.parseRateFromMime(undefined)).toBe(24000);
+  });
+});
+
+describe('RapidX engine: realtime backend client', () => {
+  it('builds the endpoint URL with the key as a query parameter', () => {
+    expect(buildLiveUrl('k/y')).toMatch(
+      /^wss:\/\/generativelanguage\.googleapis\.com\/ws\/.+BidiGenerateContent\?key=k%2Fy$/
+    );
+  });
+
+  it('builds an audio-only setup message with transcription, VAD and tools', () => {
+    const { setup } = buildSetupMessage({
+      model: 'gemini-4-live',
+      voiceName: 'Kore',
+      systemInstruction: 'be nice',
+      tools: [{ name: 'end_call' }],
+    });
+    expect(setup.model).toBe('models/gemini-4-live');
+    expect(setup.generationConfig.responseModalities).toEqual(['AUDIO']);
+    expect(setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe('Kore');
+    expect(setup.systemInstruction.parts[0].text).toBe('be nice');
+    expect(setup.inputAudioTranscription).toEqual({});
+    expect(setup.outputAudioTranscription).toEqual({});
+    expect(setup.realtimeInputConfig.automaticActivityDetection.disabled).toBe(false);
+    expect(setup.tools[0].functionDeclarations[0].name).toBe('end_call');
+    expect(buildSetupMessage({ model: 'models/x', voiceName: 'Kore' }).setup.model).toBe('models/x');
+  });
+
+  it('refuses to start without an API key', () => {
+    expect(() => new LiveClient({ apiKey: '', WebSocketImpl: FakeWS })).toThrow(/API key/);
+  });
+
+  it('parses server audio, transcripts, interrupts and tool calls', () => {
+    const client = new LiveClient({ apiKey: 'k', WebSocketImpl: FakeWS });
+    const events: [string, unknown][] = [];
+    for (const e of ['ready', 'audio', 'inputTranscript', 'outputTranscript', 'interrupted', 'turnComplete', 'toolCall']) {
+      client.on(e, (v: unknown) => events.push([e, v]));
+    }
+    client.connect({ model: 'm', voiceName: 'v' });
+    const ws = FakeWS.last!;
+    expect(client.sendAudio(new Int16Array(4))).toBe(false); // not ready yet
+    ws.open();
+    expect(ws.sent[0].setup).toBeDefined();
+    ws.server({ setupComplete: {} });
+    ws.server({
+      serverContent: {
+        modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: pcm24kChunk(6) } }] },
+        inputTranscription: { text: 'hello' },
+        outputTranscription: { text: 'hi there' },
+      },
+    });
+    ws.server({ serverContent: { interrupted: true } });
+    ws.server({ serverContent: { turnComplete: true } });
+    ws.server({ toolCall: { functionCalls: [{ id: '1', name: 'end_call', args: {} }] } });
+    const names = events.map(([e]) => e);
+    expect(names).toEqual(['ready', 'audio', 'inputTranscript', 'outputTranscript', 'interrupted', 'turnComplete', 'toolCall']);
+    expect((events[1][1] as Int16Array).length).toBe(6);
+    expect(client.sendAudio(new Int16Array(4))).toBe(true);
+    expect(ws.sent[1].realtimeInput!.audio.mimeType).toBe('audio/pcm;rate=16000');
+  });
+});
+
+describe('RapidX engine: call session', () => {
+  let ticks: (() => void)[];
+  let timeouts: (() => void)[];
+  let frames: Buffer[];
+  let transfers: string[];
+  let hangups: number;
+  let callState: {
+    callId: string;
+    callerId: string;
+    codecPayloadType: number;
+    organizationName: string;
+    knowledgeContext: string;
+    direction: string;
+    history: { role: string; text: string }[];
+  };
+
+  function startSession(config: Record<string, unknown> = {}) {
+    const session = createRapidXSession({
+      callState,
+      sendFrame: (p: Buffer) => frames.push(p),
+      onTransfer: (t: string) => transfers.push(t),
+      onHangup: () => (hangups += 1),
+      config: { apiKey: 'test-key', model: 'gemini-4-live', voiceName: 'Kore', ...config },
+      WebSocketImpl: FakeWS,
+      logger: quietLogger,
+      setIntervalImpl: (fn: () => void) => (ticks.push(fn), 1),
+      clearIntervalImpl: () => {},
+      setTimeoutImpl: (fn: () => void) => (timeouts.push(fn), 2),
+      clearTimeoutImpl: () => {},
+    });
+    session.start({ greeting: 'Namaste, how can I help?' });
+    return session;
+  }
+  const tick = (n = 1) => {
+    for (let i = 0; i < n; i++) ticks[0]();
+  };
+
+  beforeEach(() => {
+    ticks = [];
+    timeouts = [];
+    frames = [];
+    transfers = [];
+    hangups = 0;
+    callState = {
+      callId: 'c1',
+      callerId: '9800000000',
+      codecPayloadType: 0,
+      organizationName: 'Acme Clinic',
+      knowledgeContext: 'OFFICE EXTENSIONS: Ext 100 Reception (append [TRANSFER:100])',
+      direction: 'INBOUND',
+      history: [],
+    };
+  });
+
+  it('opens a session with persona, knowledge and call-control tools, then greets', () => {
+    startSession();
+    const ws = FakeWS.last!;
+    ws.open();
+    const setup = ws.sent[0].setup!;
+    const instruction = (setup.systemInstruction as { parts: { text: string }[] }).parts[0].text;
+    expect(instruction).toContain('Acme Clinic');
+    expect(instruction).toContain('Ext 100 Reception');
+    expect(instruction).toContain('transfer_call');
+    expect(setup.tools![0].functionDeclarations.map((d) => d.name)).toEqual(['transfer_call', 'end_call']);
+
+    ws.server({ setupComplete: {} });
+    expect(ws.sent[1].clientContent!.turnComplete).toBe(true);
+    expect(ws.sent[1].clientContent!.turns[0].parts[0].text).toContain('Namaste, how can I help?');
+  });
+
+  it('streams caller audio upsampled to 16 kHz only after the session is ready', () => {
+    const session = startSession();
+    const ws = FakeWS.last!;
+    ws.open();
+    session.pushCallerPcm(new Int16Array(160));
+    expect(ws.sent.some((m) => m.realtimeInput)).toBe(false);
+    ws.server({ setupComplete: {} });
+    session.pushCallerRtp(Buffer.alloc(160, 0xff), 0);
+    const audioMsg = ws.sent.find((m) => m.realtimeInput)!;
+    expect(Buffer.from(audioMsg.realtimeInput!.audio.data, 'base64').length).toBe(160 * 2 * 2);
+  });
+
+  it('plays model speech as paced 20 ms G.711 frames in the negotiated codec', () => {
+    callState.codecPayloadType = 8;
+    const session = startSession();
+    const ws = FakeWS.last!;
+    ws.open();
+    ws.server({ setupComplete: {} });
+    // 960 samples @ 24 kHz = 40 ms = two 160-byte frames at 8 kHz
+    ws.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: pcm24kChunk(960) } }] } } });
+    expect(session.isSpeaking).toBe(true);
+    tick(3);
+    expect(frames).toHaveLength(2);
+    expect(frames[0].length).toBe(160);
+    expect(frames[0]).toEqual(Buffer.from(require('alawmulaw').alaw.encode(new Int16Array(160).fill(1000))));
+    expect(session.isSpeaking).toBe(false);
+  });
+
+  it('drops queued speech when the caller barges in', () => {
+    const session = startSession();
+    const ws = FakeWS.last!;
+    ws.open();
+    ws.server({ setupComplete: {} });
+    ws.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: pcm24kChunk(4800) } }] } } });
+    tick(1);
+    ws.server({ serverContent: { interrupted: true } });
+    tick(5);
+    expect(frames).toHaveLength(1);
+    expect(session.isSpeaking).toBe(false);
+  });
+
+  it('records caller and agent turns in order for transcripts and CRM', () => {
+    startSession();
+    const ws = FakeWS.last!;
+    ws.open();
+    ws.server({ setupComplete: {} });
+    ws.server({ serverContent: { outputTranscription: { text: 'Namaste, ' } } });
+    ws.server({ serverContent: { outputTranscription: { text: 'how can I help?' }, turnComplete: true } });
+    ws.server({ serverContent: { inputTranscription: { text: 'What are your ' } } });
+    ws.server({ serverContent: { inputTranscription: { text: 'hours?' } } });
+    ws.server({ serverContent: { outputTranscription: { text: 'We open at 9.' } } });
+    ws.server({ serverContent: { turnComplete: true } });
+    expect(callState.history).toEqual([
+      { role: 'agent', text: 'Namaste, how can I help?' },
+      { role: 'user', text: 'What are your hours?' },
+      { role: 'agent', text: 'We open at 9.' },
+    ]);
+  });
+
+  it('answers a transfer tool call and transfers once the handoff line has played', () => {
+    startSession();
+    const ws = FakeWS.last!;
+    ws.open();
+    ws.server({ setupComplete: {} });
+    ws.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: pcm24kChunk(480) } }] } } });
+    ws.server({ toolCall: { functionCalls: [{ id: 't1', name: 'transfer_call', args: { extension: '100' } }] } });
+    expect(ws.sent.at(-1)!.toolResponse!.functionResponses[0]).toMatchObject({ id: 't1', name: 'transfer_call' });
+    expect(transfers).toEqual([]); // handoff audio still queued
+    tick(1);
+    expect(frames).toHaveLength(1);
+    tick(1);
+    expect(transfers).toEqual(['100']);
+  });
+
+  it('transfers when the model speaks a [TRANSFER:x] tag instead of calling the tool', () => {
+    startSession();
+    const ws = FakeWS.last!;
+    ws.open();
+    ws.server({ setupComplete: {} });
+    ws.server({ serverContent: { outputTranscription: { text: 'Connecting you now. [TRANSFER:200]' }, turnComplete: true } });
+    tick(1);
+    expect(transfers).toEqual(['200']);
+    expect(callState.history.at(-1)).toEqual({ role: 'agent', text: 'Connecting you now.' });
+  });
+
+  it('hangs up on end_call and rejects unknown tools', () => {
+    startSession();
+    const ws = FakeWS.last!;
+    ws.open();
+    ws.server({ setupComplete: {} });
+    ws.server({ toolCall: { functionCalls: [{ id: 'x', name: 'delete_db', args: {} }, { id: 'e', name: 'end_call', args: {} }] } });
+    const responses = ws.sent.at(-1)!.toolResponse!.functionResponses;
+    expect(responses[0].response).toHaveProperty('error');
+    expect(responses[1].response).toEqual({ result: 'call ending' });
+    tick(1);
+    expect(hangups).toBe(1);
+  });
+
+  it('reports failure with the close reason when the backend drops before setup', () => {
+    const session = startSession();
+    const failures: { reason: string; spokeAudio: boolean }[] = [];
+    session.on('failed', (f: { reason: string; spokeAudio: boolean }) => failures.push(f));
+    const ws = FakeWS.last!;
+    ws.open();
+    ws.serverClose(1011, 'Your prepayment credits are depleted.');
+    expect(failures).toEqual([{ reason: 'socket closed 1011: Your prepayment credits are depleted.', spokeAudio: false }]);
+  });
+
+  it('reports failure when setup times out or no API key is configured', () => {
+    const session = startSession();
+    const failures: string[] = [];
+    session.on('failed', (f: { reason: string }) => failures.push(f.reason));
+    FakeWS.last!.open();
+    timeouts[0]();
+    expect(failures[0]).toMatch(/timed out/);
+
+    const noKey = createRapidXSession({ callState, sendFrame: () => {}, config: { apiKey: '' }, logger: quietLogger });
+    const noKeyFailures: string[] = [];
+    noKey.on('failed', (f: { reason: string }) => noKeyFailures.push(f.reason));
+    noKey.start({ greeting: 'hi' });
+    expect(noKeyFailures).toEqual(['missing API key']);
+  });
+
+  it('closes cleanly on hangup without reporting failure and flushes partial turns', () => {
+    const session = startSession();
+    const failures: unknown[] = [];
+    session.on('failed', (f: unknown) => failures.push(f));
+    const ws = FakeWS.last!;
+    ws.open();
+    ws.server({ setupComplete: {} });
+    ws.server({ serverContent: { inputTranscription: { text: 'bye' } } });
+    session.close();
+    expect(ws.closedWith).toEqual([1000, 'call ended']);
+    expect(failures).toEqual([]);
+    expect(callState.history).toEqual([{ role: 'user', text: 'bye' }]);
+  });
+
+  it('builds an outbound persona for outbound calls', () => {
+    expect(buildSystemInstruction({ organizationName: 'Acme', knowledgeContext: '', direction: 'OUTBOUND' })).toContain(
+      'calling on behalf of Acme'
+    );
+  });
+});
+
+describe('RapidX engine: configuration and selection', () => {
+  it('reads key, model and voice from env with sensible defaults', () => {
+    expect(readRapidXConfig({}).model).toBe(DEFAULT_MODEL);
+    expect(readRapidXConfig({ GEMINI_API_KEY: 'shared' }).apiKey).toBe('shared');
+    const cfg = readRapidXConfig({
+      GEMINI_API_KEY: 'shared',
+      RAPIDX_GEMINI_API_KEY: 'own',
+      RAPIDX_GEMINI_MODEL: 'gemini-3.8-live',
+      RAPIDX_GEMINI_VOICE: 'Puck',
+      RAPIDX_SILENCE_MS: '700',
+    });
+    expect(cfg).toMatchObject({ apiKey: 'own', model: 'gemini-3.8-live', voiceName: 'Puck', silenceDurationMs: 700 });
+  });
+
+  it('selects the engine per trunk, env default and opt-out, falling back without a key', () => {
+    const env = { RAPIDX_GEMINI_API_KEY: 'k' };
+    const log = quietLogger;
+    expect(RAPIDX_BOT_PROVIDER).toBe(REALTIME_BOT_PROVIDER);
+    expect(selectVoiceEngine({ trunk: { botProvider: 'RAPIDX' }, env, logger: log })).toBe(ENGINES.RAPIDX);
+    expect(selectVoiceEngine({ trunk: { botProvider: 'GOOGLE_CLOUD' }, env, logger: log })).toBe(ENGINES.CASCADE);
+    expect(selectVoiceEngine({ trunk: null, env, logger: log })).toBe(ENGINES.CASCADE);
+    expect(selectVoiceEngine({ trunk: { botProvider: 'OPENAI' }, env: { ...env, VOICE_ENGINE: 'rapidx' }, logger: log })).toBe(
+      ENGINES.RAPIDX
+    );
+    expect(selectVoiceEngine({ trunk: { botProvider: 'CASCADE' }, env: { ...env, VOICE_ENGINE: 'rapidx' }, logger: log })).toBe(
+      ENGINES.CASCADE
+    );
+    expect(selectVoiceEngine({ trunk: { botProvider: 'RAPIDX' }, env: {}, logger: log })).toBe(ENGINES.CASCADE);
+  });
+});
+
+describe('Nexus AI call branding', () => {
+  it('shows the realtime engine under the product name only', () => {
+    expect(isRealtimeBotProvider('rapidx')).toBe(true);
+    expect(getBotProviderLabel('RAPIDX')).toBe(REALTIME_ENGINE_LABEL);
+    expect(getBotProviderLabel(null)).toBe('CUSTOM');
+    expect(getBotProviderLabel('OPENAI')).toBe('OPENAI');
+    expect(REALTIME_ENGINE_LABEL).toMatch(/^Nexus/);
+    expect(REALTIME_ENGINE_LABEL).not.toMatch(/rapid|gemini|google/i);
+  });
+
+  it('never puts the internal engine name in UI code', () => {
+    const roots = ['src/app', 'src/components'].map((p) => path.resolve(__dirname, '..', p));
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const full = path.join(dir, name);
+        if (statSync(full).isDirectory()) walk(full);
+        else if (/\.(tsx|ts|jsx|js)$/.test(name) && /rapid\s*x/i.test(readFileSync(full, 'utf8'))) offenders.push(full);
+      }
+    };
+    roots.forEach(walk);
+    expect(offenders).toEqual([]);
+  });
+});

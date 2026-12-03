@@ -72,6 +72,22 @@ SMTP_FROM=nexusaicall@gmail.com
 
 Use a Google App Password for `SMTP_PASS`; do not use or commit the Gmail account password. For Gmail SMTP, `SMTP_FROM` must match `SMTP_USER`. The activation-code hash is protected with `NEXTAUTH_SECRET`, which must be at least 32 characters. After deploying schema changes, apply migrations with `npx prisma migrate deploy`.
 
+### Voice engines (SIP calls)
+
+`sip-gateway.js` (run with `node sip-gateway.js`) answers SIP calls and drives one of two voice engines, chosen per call in `voice-engines/index.js`:
+
+| Engine | How a call runs |
+|---|---|
+| `cascade` (default) | Energy VAD, then `/api/proxy/stt` -> `/api/proxy/llm` -> `/api/proxy/tts`, one turn at a time. |
+| `rapidx` (RapidX engine) | One realtime speech-to-speech session (`voice-engines/rapidx/`, backed by the Gemini Live API). Caller audio streams continuously; the model handles turn-taking and barge-in; transfers and hang-ups arrive as tool calls (`transfer_call` -> SIP REFER, `end_call` -> SIP BYE). |
+
+Selecting the RapidX engine:
+- Per trunk: Admin > Telephony > new SIP trunk > BOT Provider **Nexus Realtime Voice**. This stores `botProvider = 'RAPIDX'`. For an existing trunk: `UPDATE "OrganizationSipTrunk" SET "botProvider" = 'RAPIDX' WHERE id = '<trunk id>';`
+- Fleet-wide: set `VOICE_ENGINE=rapidx` for the gateway (trunks with `botProvider = 'CASCADE'` still opt out).
+- It needs `RAPIDX_GEMINI_API_KEY` (or `GEMINI_API_KEY`) in the gateway environment. Without a key, or if the realtime session fails (setup error, timeout, billing/quota close such as 1011), the call continues on the cascade pipeline. The close reason is logged.
+
+The UI only ever shows the product name ("Nexus Realtime Voice"); the engine and vendor names stay internal. See `.env.example` for all RapidX variables.
+
 ### 3. Set Up Database (Optional - Prisma)
 ```bash
 npm install @prisma/client

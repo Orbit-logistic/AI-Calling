@@ -6,6 +6,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { PrismaClient } = require('@prisma/client');
 const { mulaw, alaw } = require('alawmulaw');
+const { ENGINES, selectVoiceEngine, createRapidXSession } = require('./voice-engines');
 
 const prisma = new PrismaClient();
 
@@ -351,8 +352,67 @@ function sendUlawOverRtp(callState, ulawBuffer) {
   });
 }
 
+/** Send one already-encoded G.711 payload (20 ms) as a single RTP packet. Used by streaming engines. */
+function sendRtpPayload(callState, payload) {
+  if (!callState || callState.closed || !callState.remoteRtpIp || !callState.remoteRtpPort) return;
+  const rtpHeader = Buffer.alloc(12);
+  rtpHeader[0] = 0x80; // V=2
+  rtpHeader[1] = callState.codecPayloadType === 8 ? 8 : 0; // PCMU=0, PCMA=8
+  rtpHeader.writeUInt16BE(callState.rtpSeq & 0xffff, 2);
+  rtpHeader.writeUInt32BE(callState.rtpTimestamp >>> 0, 4);
+  rtpHeader.writeUInt32BE(callState.ssrc >>> 0, 8);
+  callState.rtpSeq += 1;
+  callState.rtpTimestamp += payload.length;
+  callState.rtpSocket.send(Buffer.concat([rtpHeader, payload]), callState.remoteRtpPort, callState.remoteRtpIp);
+}
+
 // ---------------------------------------------------------
-// 4. AI Pipeline Execution (Next.js /api/proxy/*)
+// 4a. RapidX engine (realtime speech-to-speech session)
+// ---------------------------------------------------------
+function startRapidXEngine(callState, greeting) {
+  const session = createRapidXSession({
+    callState,
+    sendFrame: (payload) => sendRtpPayload(callState, payload),
+    onTransfer: (target) => {
+      const ext = resolveTargetExtensionNumber(target, callState.routing?.extensions || []) || target;
+      console.log(`[SIP] AI initiated call transfer to extension: ${ext}`);
+      sendSipRefer(callState, ext);
+    },
+    onHangup: () => sendSipBye(callState),
+  });
+  callState.rapidx = session;
+
+  // Never leave a caller in silence: if the realtime session cannot run, fall back to the
+  // cascaded STT -> LLM -> TTS pipeline for the rest of the call.
+  session.on('failed', ({ reason, spokeAudio }) => {
+    if (callState.rapidx === session) callState.rapidx = null;
+    callState.voiceEngine = ENGINES.CASCADE;
+    if (callState.closed) return;
+    console.warn(`[CALL ${callState.callId}] RapidX engine unavailable (${reason}); continuing on cascade pipeline.`);
+    if (!spokeAudio && greeting) {
+      callState.history.push({ role: 'agent', text: greeting });
+      void speakTextToCall(callState, greeting);
+    }
+  });
+
+  console.log(`[CALL ${callState.callId}] Voice engine: RapidX`);
+  session.start({ greeting });
+  return session;
+}
+
+function stopVoiceEngine(callState) {
+  if (callState && callState.rapidx) {
+    try {
+      callState.rapidx.close();
+    } catch {
+      // ignore
+    }
+    callState.rapidx = null;
+  }
+}
+
+// ---------------------------------------------------------
+// 4b. Cascade AI Pipeline Execution (Next.js /api/proxy/*)
 // ---------------------------------------------------------
 async function speakTextToCall(callState, text) {
   if (!text || callState.closed) return;
@@ -867,6 +927,8 @@ function sendSipBye(callState) {
     else console.log(`[SIP] Sent BYE to ${pabxIp}:${pabxPort} for ${callState.callId}`);
   });
 
+  stopVoiceEngine(callState);
+
   if (callState.supervisorRtpSocket) {
     try {
       callState.supervisorRtpSocket.close();
@@ -987,6 +1049,12 @@ function attachRtpVadHandler(rtpSocket, callState) {
       callState.recordedChunks.length < 30000
     ) {
       callState.recordedChunks.push(pcm);
+    }
+
+    // RapidX engine streams all caller audio; turn detection and barge-in happen in the engine.
+    if (callState.rapidx) {
+      callState.rapidx.pushCallerPcm(pcm);
+      return;
     }
 
     if (callState.isSpeaking || callState.processingTurn) {
@@ -1161,6 +1229,8 @@ async function initiateOutboundCall({ dialNumber, toNumber, organizationId, scri
     greeted: false,
     closed: false,
     savedFinal: false,
+    direction: 'OUTBOUND',
+    voiceEngine: selectVoiceEngine({ trunk }),
     initialScript: script || primaryAgent?.greeting || '',
   };
 
@@ -1344,8 +1414,12 @@ sipServer.on('message', async (msg, rinfo) => {
       const greeting =
         callState.initialScript ||
         `नमस्ते, म ${callState.organizationName} बाट बोल्दै छु। के हजुरसँग एक मिनेट समय छ?`;
-      callState.history.push({ role: 'agent', text: greeting });
-      speakTextToCall(callState, greeting);
+      if (callState.voiceEngine === ENGINES.RAPIDX) {
+        startRapidXEngine(callState, greeting);
+      } else {
+        callState.history.push({ role: 'agent', text: greeting });
+        speakTextToCall(callState, greeting);
+      }
     }
     return;
   }
@@ -1427,6 +1501,7 @@ sipServer.on('message', async (msg, rinfo) => {
       organizationId: orgCtx.organizationId,
       organizationName: orgCtx.organizationName,
       direction: 'INBOUND',
+      voiceEngine: selectVoiceEngine({ trunk: orgCtx.trunk }),
       agentGreeting: orgCtx.agentGreeting || '',
       routing: orgCtx.routing || {
         businessHours: null,
@@ -1493,6 +1568,10 @@ sipServer.on('message', async (msg, rinfo) => {
       const greeting =
         callState.agentGreeting ||
         `नमस्ते, म ${orgCtx.organizationName} को एआई सहायक हुँ। म तपाईंलाई कसरी सहयोग गर्न सक्छु?`;
+      if (callState.voiceEngine === ENGINES.RAPIDX) {
+        startRapidXEngine(callState, greeting);
+        return;
+      }
       callState.history.push({ role: 'agent', text: greeting });
       await speakTextToCall(callState, greeting);
     };
@@ -1531,6 +1610,7 @@ sipServer.on('message', async (msg, rinfo) => {
     if (callState) {
       console.log(`[SIP BYE] Call Ended: ${callId}`);
       callState.closed = true;
+      stopVoiceEngine(callState);
       try {
         callState.rtpSocket.close();
       } catch {

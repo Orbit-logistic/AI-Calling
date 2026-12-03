@@ -16,6 +16,12 @@ import {
   inferBotProviderFromAssignedNodes,
   resolveSelectValueForAssignedNode,
 } from '@/lib/ai/presets';
+import {
+  REALTIME_BOT_PROVIDER,
+  REALTIME_ENGINE_LABEL,
+  getBotProviderLabel,
+  isRealtimeBotProvider,
+} from '@/lib/ai/voice-engine';
 
 interface Organization {
   id: string;
@@ -347,7 +353,8 @@ export function TelephonyClient({
 
     setFormData((prev) => {
       let nextBotProvider = prev.botProvider;
-      if (inferred) {
+      // Picking fallback nodes must not switch a trunk off the realtime engine.
+      if (inferred && !isRealtimeBotProvider(prev.botProvider)) {
         if (!(prev.botProvider === 'DIALOGFLOW' && inferred === 'GOOGLE_CLOUD')) {
           nextBotProvider = inferred;
         }
@@ -497,7 +504,7 @@ export function TelephonyClient({
                     <div className="flex flex-col gap-1">
                       <span className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-600 dark:text-purple-400">
                         <Cpu className="w-3.5 h-3.5" />
-                        {trunk.botProvider || 'CUSTOM'}
+                        {getBotProviderLabel(trunk.botProvider)}
                       </span>
                       {(sttLabel || ttsLabel || llmLabel) && (
                         <div className="flex flex-wrap gap-1">
@@ -657,6 +664,7 @@ export function TelephonyClient({
                         className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                       >
                         <option value="">Select BOT Provider</option>
+                        <option value={REALTIME_BOT_PROVIDER}>{REALTIME_ENGINE_LABEL} (speech-to-speech)</option>
                         <option value="GOOGLE_CLOUD">Google Cloud (TTS / STT / Gemini)</option>
                         <option value="DIALOGFLOW">Google Dialogflow (CX / ES)</option>
                         <option value="OPENAI">OpenAI Voice Engine</option>
@@ -678,6 +686,19 @@ export function TelephonyClient({
                       />
                     </div>
                   </div>
+
+                  {isRealtimeBotProvider(formData.botProvider) && (
+                    <div
+                      data-testid="realtime-engine-note"
+                      className="mb-4 flex items-start gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-xs text-emerald-800 dark:text-emerald-300"
+                    >
+                      <Info className="w-4 h-4 mt-0.5 shrink-0" />
+                      <span>
+                        {REALTIME_ENGINE_LABEL} answers calls with one live speech-to-speech session: faster replies and
+                        natural interruptions. The STT, TTS and LLM nodes below are kept as the automatic fallback.
+                      </span>
+                    </div>
+                  )}
 
                   {/* Global AI Nodes Linking */}
                   <div className="p-4 rounded-xl bg-indigo-50/70 dark:bg-slate-950/60 border border-indigo-200 dark:border-indigo-500/20 mb-4 space-y-3">
