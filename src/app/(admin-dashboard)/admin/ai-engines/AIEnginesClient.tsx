@@ -19,6 +19,8 @@ import {
   isRealtimeCategory,
 } from '@/lib/ai/voice-engine';
 
+const EMPTY_PIPELINE = { realtime: '', llm: '', stt: '', tts: '' };
+
 interface GlobalNode {
   id: string;
   category: string;
@@ -26,6 +28,7 @@ interface GlobalNode {
   baseUrl: string;
   modelId: string;
   voiceId?: string | null;
+  status?: string;
 }
 
 interface Organization {
@@ -61,7 +64,7 @@ export function AIEnginesClient({
   const isRealtime = isRealtimeCategory(nodeForm.type);
 
   const [selectedOrgId, setSelectedOrgId] = useState<string>('');
-  const [orgPipeline, setOrgPipeline] = useState({ llm: '', stt: '', tts: '' });
+  const [orgPipeline, setOrgPipeline] = useState(EMPTY_PIPELINE);
   const [boundNodes, setBoundNodes] = useState<
     Array<{ id: string; nodeType: string; nodeName: string; baseUrl: string; modelId?: string | null }>
   >([]);
@@ -72,6 +75,17 @@ export function AIEnginesClient({
   const llmNodes = initialGlobalNodes.filter((n) => n.category === 'LLM');
   const sttNodes = initialGlobalNodes.filter((n) => n.category === 'STT');
   const ttsNodes = initialGlobalNodes.filter((n) => n.category === 'TTS');
+  const realtimeNodes = initialGlobalNodes.filter((n) => isRealtimeCategory(n.category) && n.status !== 'INACTIVE');
+
+  const pipelineFromAssigned = (assigned: typeof boundNodes) => ({
+    realtime: resolveSelectValueForAssignedNode(
+      assigned.find((a) => a.nodeType === REALTIME_CATEGORY),
+      initialGlobalNodes
+    ),
+    llm: resolveSelectValueForAssignedNode(assigned.find((a) => a.nodeType === 'LLM'), initialGlobalNodes),
+    stt: resolveSelectValueForAssignedNode(assigned.find((a) => a.nodeType === 'STT'), initialGlobalNodes),
+    tts: resolveSelectValueForAssignedNode(assigned.find((a) => a.nodeType === 'TTS'), initialGlobalNodes),
+  });
 
   const unusedPresets = (category: 'LLM' | 'STT' | 'TTS', saved: GlobalNode[]) =>
     AI_ENGINE_PRESETS.filter(
@@ -85,7 +99,7 @@ export function AIEnginesClient({
     setIsEditingPipeline(false);
     setBoundNodes([]);
     if (!orgId) {
-      setOrgPipeline({ llm: '', stt: '', tts: '' });
+      setOrgPipeline(EMPTY_PIPELINE);
       return;
     }
     setLoadingOrgPipeline(true);
@@ -101,25 +115,12 @@ export function AIEnginesClient({
         }>;
         setBoundNodes(assigned);
         setIsEditingPipeline(assigned.length === 0);
-        setOrgPipeline({
-          llm: resolveSelectValueForAssignedNode(
-            assigned.find((a) => a.nodeType === 'LLM'),
-            initialGlobalNodes
-          ),
-          stt: resolveSelectValueForAssignedNode(
-            assigned.find((a) => a.nodeType === 'STT'),
-            initialGlobalNodes
-          ),
-          tts: resolveSelectValueForAssignedNode(
-            assigned.find((a) => a.nodeType === 'TTS'),
-            initialGlobalNodes
-          ),
-        });
+        setOrgPipeline(pipelineFromAssigned(assigned));
       }
     } catch {
       setBoundNodes([]);
       setIsEditingPipeline(true);
-      setOrgPipeline({ llm: '', stt: '', tts: '' });
+      setOrgPipeline(EMPTY_PIPELINE);
     } finally {
       setLoadingOrgPipeline(false);
     }
@@ -236,7 +237,7 @@ export function AIEnginesClient({
   const handleSavePipeline = async () => {
     if (!selectedOrgId) return alert('Select org first');
 
-    const toBinding = (val: string, category: 'LLM' | 'STT' | 'TTS') => {
+    const toBinding = (val: string, category: 'LLM' | 'STT' | 'TTS' | 'REALTIME') => {
       if (!val) return null;
       if (val.startsWith('preset:')) {
         return { nodeType: category, presetKey: val.replace('preset:', '') };
@@ -254,6 +255,7 @@ export function AIEnginesClient({
     };
 
     const nodesToBind = [
+      toBinding(orgPipeline.realtime, REALTIME_CATEGORY),
       toBinding(orgPipeline.llm, 'LLM'),
       toBinding(orgPipeline.stt, 'STT'),
       toBinding(orgPipeline.tts, 'TTS'),
@@ -276,7 +278,8 @@ export function AIEnginesClient({
         setIsEditingPipeline(false);
         router.refresh();
       } else {
-        alert('Failed to bind pipeline.');
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        alert(body.error || 'Failed to bind pipeline.');
       }
     } catch {
       alert('Failed to bind pipeline.');
@@ -295,7 +298,7 @@ export function AIEnginesClient({
       });
       if (res.ok) {
         setBoundNodes([]);
-        setOrgPipeline({ llm: '', stt: '', tts: '' });
+        setOrgPipeline(EMPTY_PIPELINE);
         setIsEditingPipeline(true);
         router.refresh();
       } else {
@@ -481,29 +484,35 @@ export function AIEnginesClient({
             {selectedOrgId && (
               <div className="max-w-md">
                 {!loadingOrgPipeline && boundNodes.length > 0 && !isEditingPipeline ? (
+                  <div className="space-y-3">
+                  <div className="bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-white/10 rounded-xl p-4 text-sm space-y-1">
+                    {boundNodes.some((a) => a.nodeType === REALTIME_CATEGORY) && (
+                      <p className="text-slate-900 dark:text-white">
+                        <span className="font-bold">{REALTIME_ENGINE_LABEL}:</span>{' '}
+                        {boundNodes.find((a) => a.nodeType === REALTIME_CATEGORY)?.nodeName}{' '}
+                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">(used for this client&apos;s calls)</span>
+                      </p>
+                    )}
+                    {(['LLM', 'STT', 'TTS'] as const).map((t) => {
+                      const n = boundNodes.find((a) => a.nodeType === t);
+                      return n ? (
+                        <p key={t} className="text-slate-600 dark:text-slate-300">
+                          <span className="font-bold">{t}:</span> {n.nodeName}
+                        </p>
+                      ) : null;
+                    })}
+                  </div>
                   <Button
                     type="button"
                     onClick={() => {
-                      setOrgPipeline({
-                        llm: resolveSelectValueForAssignedNode(
-                          boundNodes.find((a) => a.nodeType === 'LLM'),
-                          initialGlobalNodes
-                        ),
-                        stt: resolveSelectValueForAssignedNode(
-                          boundNodes.find((a) => a.nodeType === 'STT'),
-                          initialGlobalNodes
-                        ),
-                        tts: resolveSelectValueForAssignedNode(
-                          boundNodes.find((a) => a.nodeType === 'TTS'),
-                          initialGlobalNodes
-                        ),
-                      });
+                      setOrgPipeline(pipelineFromAssigned(boundNodes));
                       setIsEditingPipeline(true);
                     }}
                     className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 px-4 rounded-lg shadow-sm"
                   >
-                    Bind AI Pipeline to Organization
+                    Edit AI Pipeline
                   </Button>
+                  </div>
                 ) : (
                   <div className="bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-white/10 rounded-xl p-6">
                     <div className="flex items-center justify-between mb-4">
@@ -538,6 +547,28 @@ export function AIEnginesClient({
                       </div>
                     </div>
                     <div className="space-y-4">
+                      <div className="rounded-lg border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/60 dark:bg-indigo-500/5 p-3">
+                        <label className="block text-xs font-bold text-indigo-700 dark:text-indigo-300 mb-1">
+                          Assigned {REALTIME_ENGINE_LABEL} (realtime voice, best quality)
+                        </label>
+                        <select
+                          value={orgPipeline.realtime}
+                          onChange={(e) => setOrgPipeline({ ...orgPipeline, realtime: e.target.value })}
+                          className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-2 text-slate-900 dark:text-white"
+                        >
+                          <option value="">-- None (use the LLM / STT / TTS pipeline) --</option>
+                          {realtimeNodes.map((n) => (
+                            <option key={n.id} value={n.id}>
+                              {n.providerName}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          {realtimeNodes.length === 0
+                            ? `No ${REALTIME_ENGINE_LABEL} node yet. Create one first in Global Node Catalog, Create Global Node, Engine Type "${REALTIME_ENGINE_LABEL}".`
+                            : 'When set, this client\'s calls run on it. The LLM / STT / TTS engines below stay as the automatic fallback.'}
+                        </p>
+                      </div>
                       <div>
                         <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
                           Assigned LLM Engine

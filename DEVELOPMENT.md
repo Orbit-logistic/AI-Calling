@@ -83,9 +83,10 @@ Use a Google App Password for `SMTP_PASS`; do not use or commit the Gmail accoun
 
 Setting up the Nexus engine:
 1. Admin > AI Engines > Create Global Node > Engine Type **Nexus engine (realtime, best quality)**. Enter the API key and pick a voice; the key is stored encrypted. Use **Test engine** on the node card to check the connection (it reports connect time and whether audio came back).
-2. Select it per trunk: Admin > Telephony > SIP trunk > BOT Provider **Nexus engine**. This stores `botProvider = 'RAPIDX'`. This stores `botProvider = 'RAPIDX'`. For an existing trunk: `UPDATE "OrganizationSipTrunk" SET "botProvider" = 'RAPIDX' WHERE id = '<trunk id>';`
+2. Assign it to the client: Admin > AI Engines > **Client Assignments** > pick the client > **Assigned Nexus engine** > Bind AI Pipeline. Every call for that client then runs on it (the LLM / STT / TTS engines stay as the automatic fallback). A trunk set to BOT Provider `CASCADE` opts out.
+3. Or select it per trunk instead: Admin > Telephony > SIP trunk > BOT Provider **Nexus engine**. This stores `botProvider = 'RAPIDX'`. For an existing trunk: `UPDATE "OrganizationSipTrunk" SET "botProvider" = 'RAPIDX' WHERE id = '<trunk id>';`
 - Fleet-wide: set `VOICE_ENGINE=rapidx` for the gateway (trunks with `botProvider = 'CASCADE'` still opt out).
-- Key lookup order: the Nexus engine global node (trunk's node first, else the default active one), then `RAPIDX_GEMINI_API_KEY` / `GEMINI_API_KEY` in the gateway environment. Without a key anywhere, or if the realtime session fails (setup error, timeout, billing/quota close such as 1011), the call continues on the cascade pipeline. The close reason is logged.
+- Key lookup order: the Nexus engine global node (trunk's node first, then the node assigned to the trunk's client, else the default active one), then `RAPIDX_GEMINI_API_KEY` / `GEMINI_API_KEY` in the gateway environment. Without a key anywhere, or if the realtime session fails (setup error, timeout, billing/quota close such as 1011), the call continues on the cascade pipeline. The close reason is logged.
 
 The UI shows the option as "Nexus engine"; the model vendor (Google / Gemini) is never shown on screen. The existing providers stay available as the default. See `.env.example` for all RapidX variables.
 

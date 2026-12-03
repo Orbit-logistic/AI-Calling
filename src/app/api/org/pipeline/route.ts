@@ -122,7 +122,10 @@ export async function GET() {
       organizationName: org?.name || 'Organization',
       voiceService: {
         isLineActive: activeLines.length > 0,
-        isAiReady: capabilityTypes.has('LLM') && capabilityTypes.has('STT') && capabilityTypes.has('TTS'),
+        // The Nexus engine (realtime) is a complete pipeline on its own.
+        isAiReady:
+          capabilityTypes.has('REALTIME') ||
+          (capabilityTypes.has('LLM') && capabilityTypes.has('STT') && capabilityTypes.has('TTS')),
         isPartiallyProvisioned: capabilityTypes.size > 0,
         assignedNumbers,
         channelCapacity,

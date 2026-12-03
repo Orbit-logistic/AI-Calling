@@ -2,6 +2,7 @@ import { requireSuperAdmin } from '@/lib/authorization';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getPresetByKey } from '@/lib/ai/presets';
+import { isRealtimeCategory } from '@/lib/ai/voice-engine';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   await requireSuperAdmin();
@@ -82,6 +83,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         where: { id: item.globalNodeId },
       });
       if (!globalNode) continue;
+      if (isRealtimeCategory(globalNode.category) && !globalNode.apiKey) {
+        return NextResponse.json(
+          { error: `The Nexus engine node "${globalNode.providerName}" has no API key. Edit the node and add one first.` },
+          { status: 400 }
+        );
+      }
 
       resolvedNodes.push({
         nodeType: globalNode.category,
@@ -107,6 +114,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       });
     }
   }
+
+  // One engine per type: the last binding for a type wins.
+  const byType = new Map<string, (typeof resolvedNodes)[number]>();
+  for (const node of resolvedNodes) byType.set(node.nodeType, node);
+  resolvedNodes.length = 0;
+  resolvedNodes.push(...byType.values());
 
   // Clear existing nodes for this org
   await prisma.organizationAiNode.deleteMany({
