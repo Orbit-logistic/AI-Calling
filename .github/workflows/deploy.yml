@@ -1,66 +1,89 @@
-name: Deploy Voice AI SaaS
+name: Docker Build and Deploy
 
 on:
   workflow_dispatch:
   push:
     branches: [ main ]
 
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: nexusaicall-tech/voice-ai-saas
+  SERVER_HOST: ${{ secrets.SERVER_HOST }}
+  SERVER_PORT: ${{ secrets.SERVER_PORT }}
+  SERVER_USER: ${{ secrets.SERVER_USER }}
+
 jobs:
-  deploy:
+  build-and-push:
     runs-on: ubuntu-latest
-    concurrency:
-      group: server-deploy
-      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tags }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Package checked-out source
-        run: git archive --format=tar.gz --output=deploy-package.tar.gz "$GITHUB_SHA"
-
-      - name: Upload source to server
-        uses: appleboy/scp-action@v1.0.0
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
         with:
-          host: ${{ secrets.SERVER_HOST }}
-          port: ${{ secrets.SERVER_PORT }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          source: deploy-package.tar.gz
-          target: /tmp
-          overwrite: true
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and restart on server
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,format=short
+            type=ref,event=branch
+            type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download built image
+        run: echo "Image pushed by build-and-push job"
+
+      - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.0.0
         with:
-          host: ${{ secrets.SERVER_HOST }}
-          port: ${{ secrets.SERVER_PORT }}
-          username: ${{ secrets.SERVER_USER }}
+          host: ${{ env.SERVER_HOST }}
+          port: ${{ env.SERVER_PORT }}
+          username: ${{ env.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
             set -eu
-            app_dir=/home/ubuntu/app/voice-ai-saas
-            mkdir -p "$app_dir"
-            tar -xzf /tmp/deploy-package.tar.gz -C "$app_dir"
-            rm -f /tmp/deploy-package.tar.gz
-            cd "$app_dir"
-            export PATH="/home/ubuntu/.local/share/fnm/node-versions/v26.14.0/installation/bin:$PATH"
-            if [ -d .next ]; then sudo chown -R ubuntu:ubuntu .next; fi
-            migration_url="$(node -e 'const fs=require("fs"),dotenv=require("dotenv"); const env=dotenv.parse(fs.readFileSync(".env")); const direct=Boolean(env.DIRECT_URL); const value=env.DIRECT_URL||env.DATABASE_URL; if(!value) throw new Error("DATABASE_URL or DIRECT_URL must be set"); const url=new URL(value); if(!direct && url.hostname.endsWith(".pooler.supabase.com") && url.port==="6543") url.port="5432"; process.stdout.write(url.toString())')"
-            migration_target="$(node -e 'const url=new URL(process.argv[1]); process.stdout.write(url.hostname+":"+((url.port)||"5432"))' "$migration_url")"
-            migration_host="${migration_target%:*}"
-            migration_port="${migration_target##*:}"
-            echo "Checking migration database endpoint: $migration_target"
-            if ! timeout 5 bash -c "</dev/tcp/$migration_host/$migration_port"; then
-              echo "Migration database endpoint is unreachable; check DIRECT_URL or Supabase session-pooler access."
-              exit 1
-            fi
-            for migration_name in 20261201043000_voice_profile 20261202094500_registration_email_otp; do
-              failed_migration="$(DATABASE_URL="$migration_url" node -e 'const {Client}=require("pg"); const client=new Client({connectionString:process.env.DATABASE_URL}); client.connect().then(()=>client.query(`SELECT EXISTS (SELECT 1 FROM "_prisma_migrations" WHERE migration_name = $1 AND finished_at IS NULL AND rolled_back_at IS NULL) AS failed`,[process.argv[1]])).then(({rows})=>process.stdout.write(rows[0].failed?"yes":"no")).catch(error=>{console.error("Could not inspect migration state (code="+String(error.code||"unknown")+")");process.exitCode=1}).finally(()=>client.end())' "$migration_name")"
-              if [ "$failed_migration" = "yes" ]; then
-                echo "Resolving failed migration $migration_name for an idempotent retry."
-                DATABASE_URL="$migration_url" npx prisma migrate resolve --rolled-back "$migration_name"
-              fi
-            done
-            DATABASE_URL="$migration_url" npx prisma migrate deploy
-            npm run build
-            pm2 restart voice-ai-web
+            IMAGE=ghcr.io/nexusaicall-tech/voice-ai-saas
+            TAG=latest
+            # Pull the newest image from GHCR
+            sudo docker pull $IMAGE:${TAG}
+
+            # Stop and remove the old container if it exists
+            sudo docker stop voice-ai-saas 2>/dev/null || true
+            sudo docker rm voice-ai-saas 2>/dev/null || true
+
+            # Run the new container
+            sudo docker run -d \
+              --name voice-ai-saas \
+              --restart unless-stopped \
+              -p 3000:3000 \
+              $IMAGE:${TAG}
+
+            echo "Deployed $IMAGE:${TAG}"
