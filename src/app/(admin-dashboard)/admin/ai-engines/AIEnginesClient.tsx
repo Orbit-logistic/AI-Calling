@@ -179,7 +179,13 @@ export function AIEnginesClient({
     setTestingNodeId(node.id);
     try {
       const res = await fetch(`/api/admin/ai-engines/${node.id}/test-realtime`, { method: 'POST' });
-      const body = (await res.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+      const body = (await res.json().catch(() => null)) as
+        | { ok?: boolean; message?: string; audioWavBase64?: string }
+        | null;
+      if (res.ok && body?.ok && body.audioWavBase64) {
+        // Play the engine's own spoken test sentence so the admin hears the real voice.
+        new Audio(`data:audio/wav;base64,${body.audioWavBase64}`).play().catch(() => {});
+      }
       setNodeTestResults((prev) => ({
         ...prev,
         [node.id]: {

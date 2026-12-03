@@ -4,7 +4,8 @@
  * Connection test for the RapidX engine (shown in the admin UI as "Nexus engine").
  *
  * Opens a real realtime session with the given key/model/voice, asks for one short spoken
- * sentence and waits for audio. Proves the key, model, voice and billing all work, without a phone call.
+ * sentence and waits for audio. Proves the key, model, voice and billing all work, without a phone
+ * call, and returns the spoken clip as WAV so the admin hears the engine's real voice.
  */
 const { LiveClient } = require('./live-client');
 
@@ -20,7 +21,7 @@ function scrub(text, secret) {
  * @param {{ apiKey?: string, model?: string | null, voiceName?: string, endpoint?: string,
  *           WebSocketImpl?: unknown, timeoutMs?: number }} [options]
  * @returns {Promise<{ ok: boolean, stage: string, message: string, connectMs?: number,
- *           firstAudioMs?: number | null, audioSeconds?: number }>}
+ *           firstAudioMs?: number | null, audioSeconds?: number, audioWavBase64?: string }>}
  */
 function testRealtimeConnection({
   apiKey,
@@ -40,6 +41,7 @@ function testRealtimeConnection({
     let firstAudioMs = null;
     let samples = 0;
     let rate = 24000;
+    const chunks = [];
     let done = false;
     let timer = null;
     const client = new LiveClient({ apiKey, endpoint, WebSocketImpl, logger: { log() {}, warn() {}, error() {} } });
@@ -61,12 +63,20 @@ function testRealtimeConnection({
     client.on('audio', (pcm, sampleRate) => {
       if (firstAudioMs === null) firstAudioMs = Date.now() - t0;
       samples += pcm.length;
+      chunks.push(pcm);
       rate = sampleRate || rate;
     });
     client.on('turnComplete', () => {
       if (samples === 0) return fail('audio', 'the engine connected but returned no audio');
       const seconds = samples / rate;
+      const pcm = new Int16Array(samples);
+      let o = 0;
+      for (const c of chunks) {
+        pcm.set(c, o);
+        o += c.length;
+      }
       finish({
+        audioWavBase64: require('./turn').pcm16ToWav(pcm, rate).toString('base64'),
         ok: true,
         stage: 'done',
         connectMs,

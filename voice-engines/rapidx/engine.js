@@ -23,6 +23,10 @@ const ENGINE_ID = 'rapidx';
 const DEFAULT_MODEL = 'gemini-4-live';
 const DEFAULT_VOICE = 'Kore';
 const READY_TIMEOUT_MS = 8000;
+const FRAME_MS = 20;
+// Buffer ~60 ms of speech before a reply starts, and again after an underrun, so network jitter
+// from the model never turns into choppy audio.
+const PREBUFFER_SAMPLES = 480;
 const TRANSFER_TAG = /\[TRANSFER:([^\]]+)\]/i;
 
 const TOOL_DECLARATIONS = [
@@ -53,6 +57,12 @@ const TOOL_DECLARATIONS = [
   },
 ];
 
+/** 'low' | 'high' -> START_SENSITIVITY_LOW etc.; anything else uses the default. */
+function sensitivity(kind, value, fallback) {
+  const v = String(value || fallback).toUpperCase();
+  return `${kind}_SENSITIVITY_${v === 'HIGH' ? 'HIGH' : v === 'LOW' ? 'LOW' : fallback}`;
+}
+
 function readRapidXConfig(env = process.env) {
   return {
     apiKey: env.RAPIDX_GEMINI_API_KEY || env.GEMINI_API_KEY || '',
@@ -60,6 +70,9 @@ function readRapidXConfig(env = process.env) {
     voiceName: env.RAPIDX_GEMINI_VOICE || DEFAULT_VOICE,
     languageCode: env.RAPIDX_LANGUAGE_CODE || undefined,
     silenceDurationMs: parseInt(env.RAPIDX_SILENCE_MS || '500', 10) || 500,
+    startSensitivity: sensitivity('START', env.RAPIDX_START_SENSITIVITY, 'LOW'),
+    endSensitivity: sensitivity('END', env.RAPIDX_END_SENSITIVITY, 'HIGH'),
+    prefixPaddingMs: parseInt(env.RAPIDX_PREFIX_PADDING_MS || '100', 10) || 100,
     endpoint: env.RAPIDX_LIVE_ENDPOINT || undefined,
   };
 }
@@ -118,6 +131,10 @@ class RapidXSession extends EventEmitter {
     this.queue = []; // Int16Array chunks of 8 kHz PCM awaiting playout
     this.queuedSamples = 0;
     this.downsampleCarry = new Int16Array(0);
+    this.upsampleState = {};
+    this.playing = false;
+    this.nextDue = 0;
+    this.nowImpl = opts.nowImpl || Date.now;
     this.userText = '';
     this.agentText = '';
     this.modelTurnActive = false;
@@ -182,6 +199,9 @@ class RapidXSession extends EventEmitter {
       voiceName: this.config.voiceName,
       languageCode: this.config.languageCode,
       silenceDurationMs: this.config.silenceDurationMs,
+      startSensitivity: this.config.startSensitivity,
+      endSensitivity: this.config.endSensitivity,
+      prefixPaddingMs: this.config.prefixPaddingMs,
       systemInstruction: buildSystemInstruction({
         organizationName: cs.organizationName,
         knowledgeContext: cs.knowledgeContext,
@@ -193,7 +213,10 @@ class RapidXSession extends EventEmitter {
     this.readyTimer = this.setTimeoutImpl(() => {
       if (!this.ready) this._fail('realtime session setup timed out');
     }, READY_TIMEOUT_MS);
-    this.pacer = this.setIntervalImpl(() => this._tick(), 20);
+    // Poll finely and send on a drift-corrected 20 ms schedule (a bare 20 ms timer runs slow and
+    // starves the carrier's jitter buffer, which is heard as crackle).
+    this.nextDue = this.nowImpl() + FRAME_MS;
+    this.pacer = this.setIntervalImpl(() => this._pace(), 5);
     return this;
   }
 
@@ -205,7 +228,7 @@ class RapidXSession extends EventEmitter {
 
   pushCallerPcm(pcm8k) {
     if (this.closed || !this.ready) return;
-    this.client.sendAudio(upsample8kTo16k(pcm8k));
+    this.client.sendAudio(upsample8kTo16k(pcm8k, this.upsampleState));
   }
 
   get isSpeaking() {
@@ -239,20 +262,48 @@ class RapidXSession extends EventEmitter {
     return filled === 0 ? null : frame; // a short final frame is zero-padded (silence)
   }
 
+  /** Runs every few ms; sends one frame for each 20 ms that has elapsed (catching up after a stall). */
+  _pace() {
+    if (this.closed) return;
+    const now = this.nowImpl();
+    if (now - this.nextDue > FRAME_MS * 5) this.nextDue = now; // long stall: resync instead of bursting
+    for (let sent = 0; this.nextDue <= now && sent < 5; sent++) {
+      this._tick();
+      this.nextDue += FRAME_MS;
+    }
+  }
+
+  _silenceFrame() {
+    return encodeG711(new Int16Array(FRAME_SAMPLES), this.callState.codecPayloadType);
+  }
+
+  /**
+   * One 20 ms slot. Always sends a packet: speech when there is some, otherwise silence, so the RTP
+   * stream (and its timestamps) stays continuous and the far end's jitter buffer never re-syncs.
+   */
   _tick() {
     if (this.closed) return;
-    const frame = this._takeFrame();
-    if (frame) {
-      this.sendFrame(encodeG711(frame, this.callState.codecPayloadType));
-      return;
+    if (!this.playing && this.queuedSamples > 0 && (this.queuedSamples >= PREBUFFER_SAMPLES || !this.modelTurnActive)) {
+      this.playing = true;
     }
-    if (this.pendingAction && !this.modelTurnActive) this._runPendingAction();
+    if (this.playing) {
+      const enough = this.queuedSamples >= FRAME_SAMPLES || !this.modelTurnActive;
+      const frame = enough ? this._takeFrame() : null;
+      if (frame) {
+        this.sendFrame(encodeG711(frame, this.callState.codecPayloadType));
+        return;
+      }
+      this.playing = false; // ran dry: rebuffer before resuming
+    }
+    this.sendFrame(this._silenceFrame());
+    if (this.pendingAction && !this.modelTurnActive && this.queuedSamples === 0) this._runPendingAction();
   }
 
   _onInterrupted() {
     this.queue = [];
     this.queuedSamples = 0;
     this.downsampleCarry = new Int16Array(0);
+    this.playing = false;
     if (this.agentText.trim()) this._flushAgent();
   }
 

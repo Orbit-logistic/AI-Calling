@@ -35,6 +35,9 @@ function buildSetupMessage({
   tools = [],
   languageCode,
   silenceDurationMs = 500,
+  startSensitivity = 'START_SENSITIVITY_LOW',
+  endSensitivity = 'END_SENSITIVITY_HIGH',
+  prefixPaddingMs = 100,
 }) {
   const modelName = String(model || '').startsWith('models/') ? model : `models/${model}`;
   const speechConfig = { voiceConfig: { prebuiltVoiceConfig: { voiceName } } };
@@ -51,9 +54,11 @@ function buildSetupMessage({
     realtimeInputConfig: {
       automaticActivityDetection: {
         disabled: false,
-        startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
-        endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
-        prefixPaddingMs: 20,
+        // LOW start sensitivity: 8 kHz line noise and echo must not count as the caller talking
+        // (it would cut the agent off mid-word). Padding keeps the first syllable of a caller's words.
+        startOfSpeechSensitivity: startSensitivity,
+        endOfSpeechSensitivity: endSensitivity,
+        prefixPaddingMs,
         silenceDurationMs,
       },
       activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
@@ -149,6 +154,12 @@ class LiveClient extends EventEmitter {
         audio: { data: int16ToBase64(pcm16k), mimeType: `audio/pcm;rate=${MODEL_INPUT_RATE}` },
       },
     });
+  }
+
+  /** Tell the model the caller's audio has ended so it answers without waiting for more. */
+  endAudioStream() {
+    if (!this.ready) return false;
+    return this._send({ realtimeInput: { audioStreamEnd: true } });
   }
 
   /** Send a complete text turn (used to make the agent speak first). */
