@@ -17,6 +17,7 @@ import {
   Workflow,
   Zap,
   Lock,
+  UserPlus,
 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
 import { UserProfileModal } from '@/components/profile/UserProfileModal';
@@ -72,6 +73,7 @@ const MAIN_MODULES = [
     ],
   },
   { id: 'knowledge', icon: Database, label: 'Knowledge Base', href: '/capabilities/knowledge-base' },
+  { id: 'team', icon: UserPlus, label: 'Colleagues', href: '/team', adminOnly: true },
   { id: 'billing', icon: CreditCard, label: 'Billing', href: '/billing' },
 ];
 
@@ -107,17 +109,19 @@ function DualSidebarInner({ role }: { role?: string }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
-  void role;
 
   const searchStr = searchParams.toString();
   const fullPath = searchStr ? `${pathname}?${searchStr}` : pathname;
 
+  const isOrgAdmin = role === 'ORGANIZATION_ADMIN' || role === 'SUPER_ADMIN' || role === 'ORG_ADMIN';
+  const visibleModules = MAIN_MODULES.filter((m) => !('adminOnly' in m && m.adminOnly) || isOrgAdmin);
+
   const matchedModule =
-    MAIN_MODULES.find(
+    visibleModules.find(
       (m) =>
         pathname.startsWith(m.href || 'INVALID') ||
         m.subItems?.some((sub) => pathname.startsWith(sub.href.split('?')[0]))
-    ) || MAIN_MODULES[0];
+    ) || visibleModules[0];
 
   const [manualModuleId, setManualModuleId] = useState<string | null>(null);
   const [prevPathname, setPrevPathname] = useState(fullPath);
@@ -133,10 +137,25 @@ function DualSidebarInner({ role }: { role?: string }) {
         if (!res.ok) return;
         const data = (await res.json()) as {
           entitlements?: { strictLock?: boolean; unlockedModules?: string[] };
+          userAccess?: { role?: string; restrictModules?: boolean; allowedModules?: string[] };
         };
-        if (active && data.entitlements?.strictLock) {
-          setUnlockedModules(data.entitlements.unlockedModules ?? []);
-        } else if (active) {
+        if (!active) return;
+
+        const orgStrict = Boolean(data.entitlements?.strictLock);
+        const orgUnlocked = data.entitlements?.unlockedModules ?? [];
+        const userRestricted =
+          Boolean(data.userAccess?.restrictModules) &&
+          data.userAccess?.role !== 'ORGANIZATION_ADMIN' &&
+          data.userAccess?.role !== 'SUPER_ADMIN';
+        const userAllowed = data.userAccess?.allowedModules ?? [];
+
+        if (orgStrict && userRestricted) {
+          setUnlockedModules(orgUnlocked.filter((slug) => userAllowed.includes(slug)));
+        } else if (orgStrict) {
+          setUnlockedModules(orgUnlocked);
+        } else if (userRestricted) {
+          setUnlockedModules(userAllowed);
+        } else {
           setUnlockedModules(null);
         }
       } catch {
@@ -155,7 +174,7 @@ function DualSidebarInner({ role }: { role?: string }) {
   }
 
   const activeModule =
-    (manualModuleId ? MAIN_MODULES.find((m) => m.id === manualModuleId) : null) || matchedModule;
+    (manualModuleId ? visibleModules.find((m) => m.id === manualModuleId) : null) || matchedModule;
 
   const handleSignOut = async () => {
     const supabase = createClient();
@@ -215,7 +234,7 @@ function DualSidebarInner({ role }: { role?: string }) {
           </Link>
 
           <div className="flex-1 w-full flex flex-col items-center gap-2 mt-4 md:mt-0">
-            {MAIN_MODULES.map((module) => {
+            {visibleModules.map((module) => {
               const Icon = module.icon;
               const isActive = activeModule.id === module.id;
               const reqEntitlements = MODULE_ENTITLEMENT_BY_ID[module.id];

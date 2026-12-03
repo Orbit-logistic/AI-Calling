@@ -11,7 +11,12 @@ vi.mock('nodemailer', () => ({
   default: { createTransport: createTransportMock },
 }));
 
-import { sendActivationCodeEmail, sendPasswordResetEmail, sendTestEmail } from '../src/lib/email';
+import {
+  sendActivationCodeEmail,
+  sendColleagueInviteEmail,
+  sendPasswordResetEmail,
+  sendTestEmail,
+} from '../src/lib/email';
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -81,18 +86,43 @@ describe('activation code email', () => {
     );
   });
 
-  it('sends the supplied password reset link from the Nexus Gmail account', async () => {
+  it('sends the supplied password reset link and OTP from the Nexus Gmail account', async () => {
     await sendPasswordResetEmail({
       to: 'client@example.com',
-      actionUrl: 'https://auth.example.com/reset?token=secret',
+      actionUrl: 'https://nexusaicall.com/reset-password?id=r1&email=client%40example.com',
+      code: '739204',
     });
 
     expect(transporterMock.sendMail).toHaveBeenCalledWith(
       expect.objectContaining({
         from: '"Nexus AI" <nexusaicall@gmail.com>',
         to: 'client@example.com',
-        subject: 'Reset your Nexus AI password',
-        text: expect.stringContaining('https://auth.example.com/reset?token=secret'),
+        subject: 'Your Nexus AI password reset OTP',
+        text: expect.stringContaining('739204'),
+        html: expect.stringContaining('https://nexusaicall.com/reset-password'),
+      }),
+    );
+  });
+
+  it('sends a colleague OTP invitation email with organization and designation details', async () => {
+    transporterMock.sendMail.mockResolvedValueOnce({ accepted: ['staff@example.com'] });
+    await sendColleagueInviteEmail({
+      to: 'staff@example.com',
+      firstName: 'Sita',
+      organizationName: 'Himalayan Hotel',
+      jobTitle: 'Receptionist',
+      role: 'AGENT',
+      code: '123456',
+      activationUrl: 'https://nexusaicall.com/activate/invite-1',
+    });
+
+    expect(transporterMock.sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: '"Nexus AI" <nexusaicall@gmail.com>',
+        to: 'staff@example.com',
+        subject: "You're invited to join Himalayan Hotel on Nexus AI",
+        text: expect.stringContaining('123456'),
+        html: expect.stringContaining('Receptionist'),
       }),
     );
   });

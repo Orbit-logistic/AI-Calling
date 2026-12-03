@@ -64,6 +64,13 @@ export async function GET() {
         : null,
       packages,
       entitlements,
+      userAccess: {
+        role: auth.user.role,
+        jobTitle: auth.user.jobTitle ?? null,
+        department: auth.user.department ?? null,
+        restrictModules: Boolean(auth.user.restrictModules),
+        allowedModules: Array.isArray(auth.user.allowedModules) ? auth.user.allowedModules : [],
+      },
       modulesCatalog: NEXUS_MODULES,
     });
   } catch (err) {

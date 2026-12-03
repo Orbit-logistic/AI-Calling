@@ -38,7 +38,7 @@ export default async function OrgDashboardLayout({ children }: { children: React
       </div>
 
       <div className="relative z-10 flex w-full h-full">
-        <DualSidebar role="ORG_ADMIN" />
+        <DualSidebar role={user.role} />
 
         <div className="flex-1 flex flex-col relative overflow-hidden">
           <HeaderCreditBar />

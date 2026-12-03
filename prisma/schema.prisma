@@ -82,17 +82,21 @@ model Organization {
 }
 
 model User {
-  id             String        @id
-  name           String?
-  email          String        @unique
-  phone          String?       @unique
-  avatarUrl      String?
-  role           Role          @default(VIEWER)
-  organizationId String?
-  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
-  CrmNote        CrmNote[]
+  id              String        @id
+  name            String?
+  email           String        @unique
+  phone           String?       @unique
+  avatarUrl       String?
+  role            Role          @default(VIEWER)
+  jobTitle        String?
+  department      String?
+  allowedModules  String[]      @default([])
+  restrictModules Boolean       @default(false)
+  organizationId  String?
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  CrmNote         CrmNote[]
   updatedVoiceProfiles VoiceProfile[] @relation("VoiceProfileUpdater")
 
   @@index([organizationId])
@@ -547,17 +551,40 @@ model PendingRegistration {
   email       String   @unique
   phone       String
   companyName String
-  website     String
-  jobTitle    String
-  country     String
-  pbxProfile  String
-  status      String   @default("PENDING")
+  website                  String
+  jobTitle                 String
+  department               String?
+  country                  String
+  pbxProfile               String
+  status                   String   @default("PENDING")
+  organizationId           String?
+  assignedRole             Role     @default(ORGANIZATION_ADMIN)
+  allowedModules           String[] @default([])
+  restrictModules          Boolean  @default(false)
+  invitedById              String?
   activationCodeHash       String?
   activationCodeExpiresAt  DateTime?
   activationCodeAttempts   Int      @default(0)
   activationCodeVerifiedAt DateTime?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  @@index([organizationId])
+}
+
+model PasswordResetOtp {
+  id         String    @id @default(cuid())
+  email      String
+  userId     String
+  codeHash   String
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  verifiedAt DateTime?
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([email])
+  @@index([userId])
 }
 
 enum Channel {

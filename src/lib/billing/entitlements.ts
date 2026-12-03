@@ -184,6 +184,16 @@ export async function isModuleUnlocked(
   return state.unlockedModules.includes(slug);
 }
 
+export function isUserModuleAllowed(
+  user: { role?: string; restrictModules?: boolean; allowedModules?: string[] } | null | undefined,
+  slug: NexusModuleSlug
+): boolean {
+  if (!user) return false;
+  if (user.role === 'ORGANIZATION_ADMIN' || user.role === 'SUPER_ADMIN') return true;
+  if (!user.restrictModules) return true;
+  return Array.isArray(user.allowedModules) && user.allowedModules.includes(slug);
+}
+
 export async function applyEntitlementUnlock(params: {
   organizationId: string;
   modules: NexusModuleSlug[];

@@ -1,36 +1,37 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { createClientMock, generateLinkMock, prismaMock, sendPasswordResetEmailMock } = vi.hoisted(() => ({
-  createClientMock: vi.fn(),
-  generateLinkMock: vi.fn(),
-  prismaMock: { user: { findFirst: vi.fn() } },
+const { prismaMock, sendPasswordResetEmailMock } = vi.hoisted(() => ({
+  prismaMock: {
+    user: { findFirst: vi.fn() },
+    passwordResetOtp: {
+      updateMany: vi.fn(),
+      create: vi.fn(),
+    },
+  },
   sendPasswordResetEmailMock: vi.fn(),
 }));
 
-vi.mock('@supabase/supabase-js', () => ({ createClient: createClientMock }));
 vi.mock('../src/lib/db', () => ({ prisma: prismaMock }));
-vi.mock('../src/lib/email', () => ({ sendPasswordResetEmail: sendPasswordResetEmailMock }));
+vi.mock('../src/lib/email', () => ({
+  createPasswordResetUrl: ({ id, email }: { id: string; email: string }) =>
+    `https://nexusaicall.com/reset-password?id=${encodeURIComponent(id)}&email=${encodeURIComponent(email)}`,
+  sendPasswordResetEmail: sendPasswordResetEmailMock,
+}));
 
 import { POST } from '../src/app/api/auth/forgot-password/route';
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://project.supabase.co');
-  vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'service-role-test-key');
+  vi.stubEnv('NEXTAUTH_SECRET', '0123456789abcdef0123456789abcdef');
   vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://nexusaicall.com');
-  prismaMock.user.findFirst.mockResolvedValue({ email: 'client@example.com' });
-  generateLinkMock.mockResolvedValue({
-    data: { properties: { action_link: 'https://project.supabase.co/auth/v1/verify?token=secret' } },
-    error: null,
-  });
-  createClientMock.mockReturnValue({
-    auth: { admin: { generateLink: generateLinkMock } },
-  });
+  prismaMock.user.findFirst.mockResolvedValue({ id: 'user-1', email: 'client@example.com' });
+  prismaMock.passwordResetOtp.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.passwordResetOtp.create.mockResolvedValue({ id: 'reset-1' });
   sendPasswordResetEmailMock.mockResolvedValue(undefined);
 });
 
 describe('/api/auth/forgot-password', () => {
-  it('sends a Supabase recovery link through the Nexus Gmail sender for a saved user', async () => {
+  it('generates a 6-digit OTP and sends the Nexus reset-password link via Gmail', async () => {
     const response = await POST(
       new Request('http://localhost/api/auth/forgot-password', {
         method: 'POST',
@@ -39,22 +40,24 @@ describe('/api/auth/forgot-password', () => {
     );
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ success: true });
-    expect(prismaMock.user.findFirst).toHaveBeenCalledWith(
+    const json = await response.json();
+    expect(json).toMatchObject({ success: true, email: 'client@example.com' });
+    expect(typeof json.resetId).toBe('string');
+
+    expect(prismaMock.passwordResetOtp.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { email: { equals: 'CLIENT@example.com', mode: 'insensitive' } },
+        data: expect.objectContaining({
+          email: 'client@example.com',
+          userId: 'user-1',
+          codeHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        }),
       }),
     );
-    expect(generateLinkMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'recovery',
-        email: 'client@example.com',
-        options: { redirectTo: 'https://nexusaicall.com/update-password' },
-      }),
-    );
+
     expect(sendPasswordResetEmailMock).toHaveBeenCalledWith({
       to: 'client@example.com',
-      actionUrl: 'https://project.supabase.co/auth/v1/verify?token=secret',
+      actionUrl: expect.stringContaining('https://nexusaicall.com/reset-password?id='),
+      code: expect.stringMatching(/^[0-9]{6}$/),
     });
   });
 
@@ -70,7 +73,7 @@ describe('/api/auth/forgot-password', () => {
 
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ error: 'This email address is not registered.' });
-    expect(generateLinkMock).not.toHaveBeenCalled();
+    expect(prismaMock.passwordResetOtp.create).not.toHaveBeenCalled();
     expect(sendPasswordResetEmailMock).not.toHaveBeenCalled();
   });
 });

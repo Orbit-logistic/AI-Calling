@@ -14,6 +14,11 @@ export async function GET(req: Request) {
         firstName: true,
         lastName: true,
         email: true,
+        companyName: true,
+        jobTitle: true,
+        department: true,
+        assignedRole: true,
+        organizationId: true,
         status: true,
       },
     });
@@ -27,6 +32,11 @@ export async function GET(req: Request) {
         firstName: pending.firstName,
         lastName: pending.lastName,
         email: pending.email,
+        companyName: pending.companyName,
+        jobTitle: pending.jobTitle,
+        department: pending.department,
+        assignedRole: pending.assignedRole,
+        isColleagueInvite: Boolean(pending.organizationId),
       },
     });
   } catch (error: unknown) {

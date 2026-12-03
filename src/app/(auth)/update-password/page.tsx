@@ -90,8 +90,11 @@ export default function UpdatePasswordPage() {
           </p>
 
           {(errorMsg || fatalError) && (
-            <div className="bg-gradient-to-r from-orange-500/15 to-rose-500/15 text-rose-800 p-4 rounded-2xl text-sm mb-6 border border-rose-400/35 font-medium">
-              {fatalError || errorMsg}
+            <div className="bg-gradient-to-r from-orange-500/15 to-rose-500/15 text-rose-800 p-4 rounded-2xl text-sm mb-6 border border-rose-400/35 font-medium space-y-2">
+              <p>{fatalError || errorMsg}</p>
+              <Link href="/forgot-password" className="inline-block font-bold text-purple-800 hover:underline">
+                Request a new OTP on Forgot Password →
+              </Link>
             </div>
           )}
 

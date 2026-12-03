@@ -2,13 +2,15 @@
 
 import { useState } from 'react';
 import { Button } from '@/components/Button';
-import { Mail, Bot, ArrowRight } from 'lucide-react';
+import { Mail, Bot, ArrowRight, KeyRound } from 'lucide-react';
 import Link from 'next/link';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
+  const [resetId, setResetId] = useState('');
+  const [sentEmail, setSentEmail] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
   const handleReset = async (e: React.FormEvent) => {
@@ -25,6 +27,8 @@ export default function ForgotPasswordPage() {
       if (!response.ok) {
         throw new Error(result.error || 'Could not send the reset email.');
       }
+      setResetId(typeof result.resetId === 'string' ? result.resetId : '');
+      setSentEmail(typeof result.email === 'string' ? result.email : email.trim());
       setSent(true);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Could not send the reset email.');
@@ -32,6 +36,10 @@ export default function ForgotPasswordPage() {
       setLoading(false);
     }
   };
+
+  const resetHref = `/reset-password?email=${encodeURIComponent(sentEmail || email.trim())}${
+    resetId ? `&id=${encodeURIComponent(resetId)}` : ''
+  }`;
 
   return (
     <div className="min-h-screen flex items-center justify-center relative overflow-hidden p-4">
@@ -48,15 +56,24 @@ export default function ForgotPasswordPage() {
 
           <h1 className="text-3xl font-black text-center text-[#1e1b4b] tracking-tight">Reset Password</h1>
           <p className="text-purple-950/65 text-center text-sm font-medium mt-2 mb-8">
-            Enter your email to receive a reset link
+            Enter your email to receive a 6-digit OTP and reset page link
           </p>
 
           {sent ? (
-            <div className="text-center space-y-4">
+            <div className="text-center space-y-5">
               <div className="bg-purple-700/12 text-purple-950 p-4 rounded-2xl border border-purple-400/35 text-sm font-medium">
-                Password reset link sent from nexusaicall@gmail.com. Please check your email inbox.
+                A 6-digit OTP and password reset link were sent from <strong>nexusaicall@gmail.com</strong> to{' '}
+                <strong>{sentEmail || email}</strong>. Please check your inbox.
               </div>
-              <Link href="/login" className="text-purple-800 font-bold hover:underline inline-block mt-2">
+              <Link
+                href={resetHref}
+                className="w-full h-12 rounded-xl bg-gradient-to-r from-purple-700 to-violet-700 text-white font-bold flex items-center justify-center gap-2 shadow-lg hover:opacity-95 transition-opacity"
+              >
+                <KeyRound className="h-4 w-4" />
+                <span>Enter OTP &amp; Change Password</span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+              <Link href="/login" className="text-sm text-purple-800 font-bold hover:underline inline-block">
                 Return to Login
               </Link>
             </div>
@@ -91,11 +108,14 @@ export default function ForgotPasswordPage() {
                 disabled={loading}
                 className="w-full h-12 font-bold rounded-xl flex items-center justify-center gap-2"
               >
-                {loading ? 'Sending...' : 'Send Reset Link'} <ArrowRight className="h-5 w-5" />
+                {loading ? 'Sending OTP...' : 'Send OTP & Reset Link'} <ArrowRight className="h-5 w-5" />
               </Button>
 
-              <div className="text-center mt-4">
-                <Link href="/login" className="text-sm font-bold text-purple-800 hover:underline">
+              <div className="text-center space-y-2 mt-4">
+                <Link href="/reset-password" className="block text-xs font-bold text-purple-700 hover:underline">
+                  Already have an OTP? Enter it here
+                </Link>
+                <Link href="/login" className="inline-block text-sm font-bold text-purple-800 hover:underline">
                   Back to Login
                 </Link>
               </div>

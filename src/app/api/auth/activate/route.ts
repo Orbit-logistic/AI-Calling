@@ -16,7 +16,7 @@ export async function POST(req: Request) {
     }
 
     const pending = await prisma.pendingRegistration.findUnique({
-      where: { id: pendingId }
+      where: { id: pendingId },
     });
 
     if (
@@ -32,38 +32,57 @@ export async function POST(req: Request) {
       );
     }
 
-    // Find the organization that was created during approval
-    const org = await prisma.organization.findFirst({
-      where: { name: pending.companyName }
-    });
+    // Colleague invite links directly to organizationId; org signup looks up org by companyName
+    const org = pending.organizationId
+      ? await prisma.organization.findUnique({ where: { id: pending.organizationId } })
+      : await prisma.organization.findFirst({ where: { name: pending.companyName } });
 
     if (!org) {
       return NextResponse.json({ error: 'Organization not found' }, { status: 400 });
     }
 
-    // Create or Update the User in Prisma
+    const targetRole = pending.organizationId ? pending.assignedRole : Role.ORGANIZATION_ADMIN;
+    const cleanPhone = pending.phone?.trim() || '';
+    let safePhone: string | undefined;
+    if (cleanPhone) {
+      const phoneOwner = await prisma.user.findUnique({
+        where: { phone: cleanPhone },
+        select: { email: true },
+      });
+      if (!phoneOwner || phoneOwner.email.toLowerCase() === pending.email.toLowerCase()) {
+        safePhone = cleanPhone;
+      }
+    }
+
+    const userFields = {
+      name: `${pending.firstName} ${pending.lastName}`,
+      role: targetRole,
+      organizationId: org.id,
+      jobTitle: pending.jobTitle || null,
+      department: pending.department || null,
+      allowedModules: pending.organizationId ? pending.allowedModules : [],
+      restrictModules: pending.organizationId ? pending.restrictModules : false,
+      ...(safePhone ? { phone: safePhone } : {}),
+    };
+
     await prisma.user.upsert({
-      where: { email },
+      where: { email: pending.email },
       update: {
-        id: userId, // Ensure Supabase ID is synced
-        name: `${pending.firstName} ${pending.lastName}`,
-        role: Role.ORGANIZATION_ADMIN,
-        organizationId: org.id
+        id: userId,
+        ...userFields,
       },
       create: {
-        id: userId, // From Supabase Auth
+        id: userId,
         email: pending.email,
-        name: `${pending.firstName} ${pending.lastName}`,
-        role: Role.ORGANIZATION_ADMIN,
-        organizationId: org.id
-      }
+        ...userFields,
+      },
     });
 
     // Auto-confirm the user in Supabase auth table to bypass free-tier email limits
     try {
       await prisma.$executeRaw`UPDATE auth.users SET email_confirmed_at = NOW() WHERE id = CAST(${userId} AS uuid)`;
     } catch (dbErr) {
-      console.error("Failed to auto-confirm email:", dbErr);
+      console.error('Failed to auto-confirm email:', dbErr);
     }
 
     // Mark pending registration as completed so it can't be used again
@@ -75,7 +94,7 @@ export async function POST(req: Request) {
         activationCodeExpiresAt: null,
         activationCodeAttempts: 0,
         activationCodeVerifiedAt: null,
-      }
+      },
     });
 
     return NextResponse.json({ success: true });

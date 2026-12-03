@@ -8,6 +8,15 @@ export function createActivationUrl(pendingId: string) {
   return new URL(`/activate/${encodeURIComponent(pendingId)}`, appUrl).toString();
 }
 
+export function createPasswordResetUrl({ id, email }: { id: string; email: string }) {
+  const appUrl =
+    process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || 'https://nexusaicall.com';
+  const url = new URL('/reset-password', appUrl);
+  url.searchParams.set('id', id);
+  url.searchParams.set('email', email);
+  return url.toString();
+}
+
 function htmlEscape(value: string) {
   return value.replace(/[&<>"']/g, (character) => {
     const entities: Record<string, string> = {
@@ -73,25 +82,81 @@ export async function sendTestEmail(to: string) {
 export async function sendPasswordResetEmail({
   to,
   actionUrl,
+  code,
 }: {
   to: string;
   actionUrl: string;
+  code?: string;
 }) {
   const { transporter, from } = createSmtpTransporter();
   const safeActionUrl = htmlEscape(actionUrl);
+  const otpText = code
+    ? `Enter this 6-digit OTP code on the Nexus AI password reset page: ${code}\n\nThis OTP expires in 15 minutes.\n\n`
+    : '';
+  const otpHtml = code
+    ? `<p>Enter this 6-digit OTP code on the Nexus AI password reset page:</p>
+      <p style="font-size:28px;font-weight:bold;letter-spacing:8px">${htmlEscape(code)}</p>
+      <p>This OTP expires in 15 minutes.</p>`
+    : '';
+
   const result = await transporter.sendMail({
     from: `"Nexus AI" <${from}>`,
     to,
-    subject: 'Reset your Nexus AI password',
-    text: `Use this secure link to reset your Nexus AI password: ${actionUrl}\n\nIf you did not request a password reset, you can ignore this email.`,
+    subject: code ? 'Your Nexus AI password reset OTP' : 'Reset your Nexus AI password',
+    text: `We received a request to reset your Nexus AI password.\n\n${otpText}Open the Nexus AI password reset page: ${actionUrl}\n\nIf you did not request a password reset, you can ignore this email.`,
     html: `<p>We received a request to reset your Nexus AI password.</p>
-      <p><a href="${safeActionUrl}">Reset your password</a></p>
+      ${otpHtml}
+      <p><a href="${safeActionUrl}">Open the Nexus AI Reset Password page</a></p>
       <p>If you did not request a password reset, you can ignore this email.</p>`,
   });
 
   const acceptedRecipients = result.accepted.map((recipient) => String(recipient).toLowerCase());
   if (!acceptedRecipients.includes(to.toLowerCase())) {
     throw new Error('The SMTP server did not accept the password reset email recipient.');
+  }
+}
+
+export async function sendColleagueInviteEmail({
+  to,
+  firstName,
+  organizationName,
+  jobTitle,
+  role,
+  code,
+  activationUrl,
+}: {
+  to: string;
+  firstName: string;
+  organizationName: string;
+  jobTitle: string;
+  role: string;
+  code: string;
+  activationUrl: string;
+}) {
+  const { transporter, from } = createSmtpTransporter();
+  const safeFirstName = htmlEscape(firstName);
+  const safeOrgName = htmlEscape(organizationName);
+  const safeJobTitle = htmlEscape(jobTitle);
+  const safeRole = htmlEscape(role);
+  const safeActivationUrl = htmlEscape(activationUrl);
+
+  const result = await transporter.sendMail({
+    from: `"Nexus AI" <${from}>`,
+    to,
+    subject: `You're invited to join ${organizationName} on Nexus AI`,
+    text: `Hello ${firstName},\n\nYou have been added to ${organizationName} on Nexus AI as ${jobTitle} (${role}).\n\nEnter this 6-digit OTP code to activate your account and set your password: ${code}\n\nThis code expires in 15 minutes.\n\nActivate your account: ${activationUrl}\n\nNexus AI`,
+    html: `<p>Hello <strong>${safeFirstName}</strong>,</p>
+      <p>You have been added to <strong>${safeOrgName}</strong> on Nexus AI as <strong>${safeJobTitle}</strong> (${safeRole}).</p>
+      <p>Enter this 6-digit OTP code to activate your account and set your password:</p>
+      <p style="font-size:28px;font-weight:bold;letter-spacing:8px">${htmlEscape(code)}</p>
+      <p>This code expires in 15 minutes.</p>
+      <p><a href="${safeActivationUrl}">Open the account activation page</a></p>
+      <p>Nexus AI</p>`,
+  });
+
+  const acceptedRecipients = result.accepted.map((recipient) => String(recipient).toLowerCase());
+  if (!acceptedRecipients.includes(to.toLowerCase())) {
+    throw new Error('The SMTP server did not accept the colleague invitation email recipient.');
   }
 }
 

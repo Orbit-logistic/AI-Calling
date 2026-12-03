@@ -20,12 +20,12 @@ export async function GET() {
     } as const;
     const [users, approvedUsers] = await Promise.all([
       prisma.pendingRegistration.findMany({
-        where: { status: 'PENDING' },
+        where: { status: 'PENDING', organizationId: null },
         orderBy: { createdAt: 'desc' },
         select,
       }),
       prisma.pendingRegistration.findMany({
-        where: { status: 'APPROVED' },
+        where: { status: 'APPROVED', organizationId: null },
         orderBy: { updatedAt: 'desc' },
         select,
       }),

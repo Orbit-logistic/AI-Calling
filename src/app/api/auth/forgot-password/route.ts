@@ -1,7 +1,8 @@
-import { createClient } from '@supabase/supabase-js';
+import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { createActivationCode } from '@/lib/auth/activation-code';
 import { prisma } from '@/lib/db';
-import { sendPasswordResetEmail } from '@/lib/email';
+import { createPasswordResetUrl, sendPasswordResetEmail } from '@/lib/email';
 
 export async function POST(req: Request) {
   try {
@@ -16,40 +17,44 @@ export async function POST(req: Request) {
 
     const user = await prisma.user.findFirst({
       where: { email: { equals: email, mode: 'insensitive' } },
-      select: { email: true },
+      select: { id: true, email: true },
     });
     if (!user) {
       return NextResponse.json({ error: 'This email address is not registered.' }, { status: 404 });
     }
 
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!supabaseUrl || !serviceRoleKey) {
-      throw new Error('Supabase admin credentials are not configured.');
-    }
+    const resetId = randomUUID();
+    const otp = createActivationCode(resetId);
+    const now = new Date();
 
-    const appUrl =
-      process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || 'https://nexusaicall.com';
-    const supabase = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false },
+    await prisma.passwordResetOtp.updateMany({
+      where: { email: user.email, usedAt: null },
+      data: { usedAt: now },
     });
-    const { data, error } = await supabase.auth.admin.generateLink({
-      type: 'recovery',
+
+    await prisma.passwordResetOtp.create({
+      data: {
+        id: resetId,
+        email: user.email,
+        userId: user.id,
+        codeHash: otp.hash,
+        expiresAt: otp.expiresAt,
+      },
+    });
+
+    const actionUrl = createPasswordResetUrl({ id: resetId, email: user.email });
+    await sendPasswordResetEmail({
+      to: user.email,
+      actionUrl,
+      code: otp.code,
+    });
+
+    return NextResponse.json({
+      success: true,
+      resetId,
       email: user.email,
-      options: { redirectTo: new URL('/update-password', appUrl).toString() },
+      message: 'A 6-digit password reset OTP and link have been sent to your email.',
     });
-    if (error) {
-      console.error('Password reset link generation failed:', error.message);
-      return NextResponse.json({ error: 'Could not create a password reset link.' }, { status: 503 });
-    }
-
-    const actionUrl = data.properties?.action_link;
-    if (!actionUrl) {
-      throw new Error('Supabase did not return a password reset link.');
-    }
-
-    await sendPasswordResetEmail({ to: user.email, actionUrl });
-    return NextResponse.json({ success: true, message: 'Password reset email sent.' });
   } catch (error: unknown) {
     console.error('Password reset email failed:', error);
     const code =
