@@ -1,0 +1,39 @@
+# Kubernetes Deployment for the Voice AI SaaS.
+# The container image is set by the CI/CD pipeline (imagePullPolicy: IfNotPresent
+# lets the Kubernetes node use the locally-built image, while the GitHub Actions
+# workflow later bumps the image tag).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: voice-ai-saas
+  labels:
+    app: voice-ai-saas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: voice-ai-saas
+  template:
+    metadata:
+      labels:
+        app: voice-ai-saas
+        tier: app
+    spec:
+      containers:
+        - name: voice-ai-saas
+          image: ghcr.io/nexusaicall-tech/voice-ai-saas:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: voice-ai-saas-config
+            - secretRef:
+                name: voice-ai-saas-secret
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi

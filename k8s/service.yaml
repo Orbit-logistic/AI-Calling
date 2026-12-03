@@ -1,0 +1,15 @@
+# Kubernetes Service — NodePort so the app is reachable on the VPS node's IP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: voice-ai-saas
+  labels:
+    app: voice-ai-saas
+spec:
+  type: NodePort
+  selector:
+    app: voice-ai-saas
+  ports:
+    - port: 80
+      targetPort: 3000
+      nodePort: 30080

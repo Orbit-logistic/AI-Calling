@@ -1,0 +1,11 @@
+# Non-secret configuration for the Voice AI SaaS.
+# Secrets (database URL, auth secrets, SMTP) belong in a separate Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: voice-ai-saas-config
+data:
+  NODE_ENV: production
+  PORT: "3000"
+  NX_DAEMON: "false"
+  VERIFICATION_CODE_TTL_MINUTES: "10"
