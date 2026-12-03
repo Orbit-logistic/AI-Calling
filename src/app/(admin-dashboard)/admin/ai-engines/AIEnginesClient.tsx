@@ -29,6 +29,7 @@ interface GlobalNode {
   modelId: string;
   voiceId?: string | null;
   status?: string;
+  isDefault?: boolean;
 }
 
 interface Organization {
@@ -75,7 +76,13 @@ export function AIEnginesClient({
   const llmNodes = initialGlobalNodes.filter((n) => n.category === 'LLM');
   const sttNodes = initialGlobalNodes.filter((n) => n.category === 'STT');
   const ttsNodes = initialGlobalNodes.filter((n) => n.category === 'TTS');
-  const realtimeNodes = initialGlobalNodes.filter((n) => isRealtimeCategory(n.category) && n.status !== 'INACTIVE');
+  // Default node first, so it is the one picked automatically for a new client.
+  const realtimeNodes = initialGlobalNodes
+    .filter((n) => isRealtimeCategory(n.category) && n.status !== 'INACTIVE')
+    .sort((a, b) => Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault)));
+  const [showFallbackEngines, setShowFallbackEngines] = useState(false);
+  /** A client with nothing assigned starts on the Nexus engine when one exists: no LLM / STT / TTS to pick. */
+  const defaultPipelineForNewClient = () => ({ ...EMPTY_PIPELINE, realtime: realtimeNodes[0]?.id ?? '' });
 
   const pipelineFromAssigned = (assigned: typeof boundNodes) => ({
     realtime: resolveSelectValueForAssignedNode(
@@ -97,6 +104,7 @@ export function AIEnginesClient({
   const handleSelectTargetOrg = async (orgId: string) => {
     setSelectedOrgId(orgId);
     setIsEditingPipeline(false);
+    setShowFallbackEngines(false);
     setBoundNodes([]);
     if (!orgId) {
       setOrgPipeline(EMPTY_PIPELINE);
@@ -115,12 +123,12 @@ export function AIEnginesClient({
         }>;
         setBoundNodes(assigned);
         setIsEditingPipeline(assigned.length === 0);
-        setOrgPipeline(pipelineFromAssigned(assigned));
+        setOrgPipeline(assigned.length === 0 ? defaultPipelineForNewClient() : pipelineFromAssigned(assigned));
       }
     } catch {
       setBoundNodes([]);
       setIsEditingPipeline(true);
-      setOrgPipeline(EMPTY_PIPELINE);
+      setOrgPipeline(defaultPipelineForNewClient());
     } finally {
       setLoadingOrgPipeline(false);
     }
@@ -304,7 +312,7 @@ export function AIEnginesClient({
       });
       if (res.ok) {
         setBoundNodes([]);
-        setOrgPipeline(EMPTY_PIPELINE);
+        setOrgPipeline(defaultPipelineForNewClient());
         setIsEditingPipeline(true);
         router.refresh();
       } else {
@@ -572,9 +580,25 @@ export function AIEnginesClient({
                         <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
                           {realtimeNodes.length === 0
                             ? `No ${REALTIME_ENGINE_LABEL} node yet. Create one first in Global Node Catalog, Create Global Node, Engine Type "${REALTIME_ENGINE_LABEL}".`
-                            : 'When set, this client\'s calls run on it. The LLM / STT / TTS engines below stay as the automatic fallback.'}
+                            : orgPipeline.realtime
+                              ? 'This client\'s calls run on it, start to finish. No LLM / STT / TTS needed: if it is ever unreachable, calls fall back to the default engines automatically.'
+                              : 'Choose a Nexus engine for the best voice, or pick the LLM / STT / TTS engines below.'}
                         </p>
                       </div>
+                      {orgPipeline.realtime && (
+                        <button
+                          type="button"
+                          onClick={() => setShowFallbackEngines((v) => !v)}
+                          className="text-xs font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                        >
+                          {showFallbackEngines ? 'Hide' : 'Optional:'} client-specific fallback engines
+                          {!showFallbackEngines && [orgPipeline.llm, orgPipeline.stt, orgPipeline.tts].filter(Boolean).length > 0
+                            ? ` (${[orgPipeline.llm, orgPipeline.stt, orgPipeline.tts].filter(Boolean).length} kept)`
+                            : ''}
+                        </button>
+                      )}
+                      {(!orgPipeline.realtime || showFallbackEngines) && (
+                      <>
                       <div>
                         <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">
                           Assigned LLM Engine
@@ -665,12 +689,18 @@ export function AIEnginesClient({
                           )}
                         </select>
                       </div>
+                      </>
+                      )}
                       <Button
                         onClick={handleSavePipeline}
                         disabled={savingPipeline}
                         className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2 rounded-lg mt-4"
                       >
-                        {savingPipeline ? 'Binding...' : 'Bind AI Pipeline to Organization'}
+                        {savingPipeline
+                          ? 'Binding...'
+                          : orgPipeline.realtime
+                            ? `Bind ${REALTIME_ENGINE_LABEL} to Organization`
+                            : 'Bind AI Pipeline to Organization'}
                       </Button>
                     </div>
                   </div>
