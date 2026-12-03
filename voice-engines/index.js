@@ -123,6 +123,31 @@ async function resolveVoiceEngine({ prisma, trunk, decrypt, env = process.env, l
   return { engine, config: engine === ENGINES.RAPIDX ? config : null, nodeId: nodeId || null };
 }
 
+/**
+ * The Nexus engine settings a client would get on a call, for browser test calls (no trunk involved):
+ * the client's assigned node, else the default active global node, else the env key.
+ * @param {{ prisma: any, organizationId?: string | null, decrypt: (payload: string) => string,
+ *   env?: Record<string, string | undefined>, logger?: Pick<Console, 'warn' | 'log' | 'error'> }} opts
+ * @returns {Promise<{ available: boolean, config: { apiKey: string, model?: string, voiceName?: string, endpoint?: string } | null,
+ *   nodeId: string | null }>}
+ */
+async function resolveNexusForOrganization({ prisma, organizationId, decrypt, env = process.env, logger = console } = {}) {
+  const pseudoTrunk = { organizationId: organizationId || null };
+  const orgAssignment = await loadOrgRealtimeAssignment({ prisma, trunk: pseudoTrunk, logger });
+  const nodeConfig = await loadRealtimeNodeConfig({ prisma, trunk: pseudoTrunk, decrypt, orgAssignment, logger });
+  const envConfig = rapidx.readRapidXConfig(env);
+  const { nodeId, ...fromNode } = nodeConfig || {};
+  const config = {
+    apiKey: envConfig.apiKey,
+    model: envConfig.model,
+    voiceName: envConfig.voiceName,
+    endpoint: envConfig.endpoint,
+    ...fromNode,
+  };
+  if (!config.apiKey) return { available: false, config: null, nodeId: null };
+  return { available: true, config, nodeId: nodeId || null };
+}
+
 module.exports = {
   ENGINES,
   RAPIDX_BOT_PROVIDER,
@@ -132,5 +157,6 @@ module.exports = {
   loadRealtimeNodeConfig,
   selectVoiceEngine,
   resolveVoiceEngine,
+  resolveNexusForOrganization,
   createRapidXSession: rapidx.createRapidXSession,
 };

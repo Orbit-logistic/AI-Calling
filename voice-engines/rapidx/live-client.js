@@ -156,6 +156,12 @@ class LiveClient extends EventEmitter {
     });
   }
 
+  /** Tell the model the caller's audio has ended so it answers without waiting for more. */
+  endAudioStream() {
+    if (!this.ready) return false;
+    return this._send({ realtimeInput: { audioStreamEnd: true } });
+  }
+
   /** Send a complete text turn (used to make the agent speak first). */
   sendText(text) {
     if (!this.ready) return false;
