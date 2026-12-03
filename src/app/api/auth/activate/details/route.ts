@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { ACTIVATION_CODE_TTL_MS } from '@/lib/auth/activation-code';
 import { prisma } from '@/lib/db';
 
 export async function GET(req: Request) {
@@ -20,12 +21,27 @@ export async function GET(req: Request) {
         assignedRole: true,
         organizationId: true,
         status: true,
+        activationCodeVerifiedAt: true,
       },
     });
 
     if (!pending || pending.status !== 'APPROVED') {
-      return NextResponse.json({ error: 'Invalid or unapproved link' }, { status: 400 });
+      return NextResponse.json(
+        {
+          error:
+            pending?.status === 'COMPLETED'
+              ? 'This account has already been activated. Please sign in.'
+              : 'Invalid or expired activation link.',
+          alreadyCompleted: pending?.status === 'COMPLETED',
+        },
+        { status: 400 },
+      );
     }
+
+    const otpVerified = Boolean(
+      pending.activationCodeVerifiedAt &&
+        pending.activationCodeVerifiedAt.getTime() >= Date.now() - ACTIVATION_CODE_TTL_MS,
+    );
 
     return NextResponse.json({
       pending: {
@@ -37,6 +53,7 @@ export async function GET(req: Request) {
         department: pending.department,
         assignedRole: pending.assignedRole,
         isColleagueInvite: Boolean(pending.organizationId),
+        otpVerified,
       },
     });
   } catch (error: unknown) {

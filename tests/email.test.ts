@@ -12,6 +12,7 @@ vi.mock('nodemailer', () => ({
 }));
 
 import {
+  createActivationUrl,
   sendActivationCodeEmail,
   sendColleagueInviteEmail,
   sendPasswordResetEmail,
@@ -125,5 +126,10 @@ describe('activation code email', () => {
         html: expect.stringContaining('Receptionist'),
       }),
     );
+  });
+
+  it('normalizes raw server IP HTTP URLs to HTTPS nexusaicall.com links', () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'http://103.118.182.114:3000');
+    expect(createActivationUrl('abc-123')).toBe('https://nexusaicall.com/activate/abc-123');
   });
 });

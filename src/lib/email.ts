@@ -2,16 +2,24 @@ import nodemailer from 'nodemailer';
 
 const NEXUS_SENDER_EMAIL = 'nexusaicall@gmail.com';
 
+export function getPublicAppUrl() {
+  const raw =
+    (process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || 'https://nexusaicall.com').trim();
+  if (/^http:\/\/\d+\.\d+\.\d+\.\d+(:\d+)?/i.test(raw)) {
+    return 'https://nexusaicall.com';
+  }
+  if (raw.startsWith('http://') && !raw.includes('localhost') && !raw.includes('127.0.0.1')) {
+    return raw.replace(/^http:\/\//i, 'https://');
+  }
+  return raw;
+}
+
 export function createActivationUrl(pendingId: string) {
-  const appUrl =
-    process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || 'https://nexusaicall.com';
-  return new URL(`/activate/${encodeURIComponent(pendingId)}`, appUrl).toString();
+  return new URL(`/activate/${encodeURIComponent(pendingId)}`, getPublicAppUrl()).toString();
 }
 
 export function createPasswordResetUrl({ id, email }: { id: string; email: string }) {
-  const appUrl =
-    process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || 'https://nexusaicall.com';
-  const url = new URL('/reset-password', appUrl);
+  const url = new URL('/reset-password', getPublicAppUrl());
   url.searchParams.set('id', id);
   url.searchParams.set('email', email);
   return url.toString();
@@ -144,13 +152,14 @@ export async function sendColleagueInviteEmail({
     from: `"Nexus AI" <${from}>`,
     to,
     subject: `You're invited to join ${organizationName} on Nexus AI`,
-    text: `Hello ${firstName},\n\nYou have been added to ${organizationName} on Nexus AI as ${jobTitle} (${role}).\n\nEnter this 6-digit OTP code to activate your account and set your password: ${code}\n\nThis code expires in 15 minutes.\n\nActivate your account: ${activationUrl}\n\nNexus AI`,
+    text: `Hello ${firstName},\n\nYou have been added to ${organizationName} on Nexus AI as ${jobTitle} (${role}).\n\nEnter this 6-digit OTP code to activate your account and set your password: ${code}\n\nThis code expires in 15 minutes.\n\nVerification link (open to enter OTP & set password): ${activationUrl}\n\nNexus AI`,
     html: `<p>Hello <strong>${safeFirstName}</strong>,</p>
       <p>You have been added to <strong>${safeOrgName}</strong> on Nexus AI as <strong>${safeJobTitle}</strong> (${safeRole}).</p>
-      <p>Enter this 6-digit OTP code to activate your account and set your password:</p>
+      <p>Use the verification link below and enter this 6-digit OTP code to activate your account and set your password:</p>
       <p style="font-size:28px;font-weight:bold;letter-spacing:8px">${htmlEscape(code)}</p>
       <p>This code expires in 15 minutes.</p>
-      <p><a href="${safeActivationUrl}">Open the account activation page</a></p>
+      <p style="margin:20px 0"><a href="${safeActivationUrl}" style="display:inline-block;background:#6d28d9;color:#ffffff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:bold">Verify OTP &amp; Activate Account</a></p>
+      <p style="font-size:12px;color:#475569">Or copy this link: <a href="${safeActivationUrl}">${safeActivationUrl}</a></p>
       <p>Nexus AI</p>`,
   });
 
@@ -179,12 +188,13 @@ export async function sendActivationCodeEmail({
     from: `"Nexus AI" <${from}>`,
     to,
     subject: 'Your Nexus account activation code',
-    text: `Hello ${firstName},\n\nYour Nexus account has been approved. Enter this 6-digit code to set your password: ${code}\n\nThis code expires in 15 minutes.\n\nActivate your account: ${activationUrl}\n\nNexus AI`,
+    text: `Hello ${firstName},\n\nYour Nexus account has been approved. Enter this 6-digit code to set your password: ${code}\n\nThis code expires in 15 minutes.\n\nVerification link (open to enter OTP & set password): ${activationUrl}\n\nNexus AI`,
     html: `<p>Hello <strong>${safeFirstName}</strong>,</p>
-      <p>Your Nexus account has been approved. Enter this 6-digit code to set your password:</p>
+      <p>Your Nexus account has been approved. Use the verification link below and enter this 6-digit OTP to set your password:</p>
       <p style="font-size:28px;font-weight:bold;letter-spacing:8px">${code}</p>
       <p>This code expires in 15 minutes.</p>
-      <p><a href="${safeActivationUrl}">Open the account activation page</a></p>
+      <p style="margin:20px 0"><a href="${safeActivationUrl}" style="display:inline-block;background:#6d28d9;color:#ffffff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:bold">Verify OTP &amp; Activate Account</a></p>
+      <p style="font-size:12px;color:#475569">Or copy this link: <a href="${safeActivationUrl}">${safeActivationUrl}</a></p>
       <p>Nexus AI</p>`,
   });
 

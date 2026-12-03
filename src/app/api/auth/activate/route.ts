@@ -1,18 +1,32 @@
+import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
 import { Role } from '@prisma/client';
 import { ACTIVATION_CODE_TTL_MS } from '@/lib/auth/activation-code';
 import { prisma } from '@/lib/db';
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 export async function POST(req: Request) {
   try {
-    const { pendingId, userId, email } = await req.json();
-    if (
-      typeof pendingId !== 'string' ||
-      typeof userId !== 'string' ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId) ||
-      typeof email !== 'string'
-    ) {
-      return NextResponse.json({ error: 'Invalid activation request.' }, { status: 400 });
+    const body = await req.json();
+    const pendingId = typeof body.pendingId === 'string' ? body.pendingId.trim() : '';
+    const email = typeof body.email === 'string' ? body.email.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const clientUserId = typeof body.userId === 'string' ? body.userId.trim() : '';
+
+    const hasValidPassword = password.length >= 6;
+    const hasValidClientUserId = UUID_REGEX.test(clientUserId);
+
+    if (!pendingId || !email || (!hasValidPassword && !hasValidClientUserId)) {
+      return NextResponse.json(
+        {
+          error:
+            !hasValidPassword && !clientUserId
+              ? 'Password must be at least 6 characters long.'
+              : 'Invalid activation request.',
+        },
+        { status: 400 },
+      );
     }
 
     const pending = await prisma.pendingRegistration.findUnique({
@@ -27,7 +41,7 @@ export async function POST(req: Request) {
       pending.activationCodeVerifiedAt.getTime() < Date.now() - ACTIVATION_CODE_TTL_MS
     ) {
       return NextResponse.json(
-        { error: 'Verify the activation code before setting your password.' },
+        { error: 'Verify your 6-digit OTP before setting your password.' },
         { status: 400 },
       );
     }
@@ -39,6 +53,65 @@ export async function POST(req: Request) {
 
     if (!org) {
       return NextResponse.json({ error: 'Organization not found' }, { status: 400 });
+    }
+
+    let resolvedUserId = clientUserId;
+
+    // Preferred path: create/update user directly in Supabase Auth on the server so password is guaranteed saved & confirmed
+    if (hasValidPassword) {
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!supabaseUrl || !serviceRoleKey) {
+        return NextResponse.json({ error: 'Authentication service is not configured.' }, { status: 500 });
+      }
+
+      const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
+        auth: { autoRefreshToken: false, persistSession: false },
+      });
+
+      const fullName = `${pending.firstName} ${pending.lastName}`.trim();
+      const created = await supabaseAdmin.auth.admin.createUser({
+        email: pending.email,
+        password,
+        email_confirm: true,
+        user_metadata: { full_name: fullName },
+      });
+
+      if (!created.error && created.data?.user?.id) {
+        resolvedUserId = created.data.user.id;
+      } else {
+        // If user already exists in Supabase auth.users, update their password & confirm email
+        const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+          SELECT id::text AS id FROM auth.users WHERE LOWER(email) = LOWER(${pending.email}) LIMIT 1
+        `.catch(() => [] as Array<{ id: string }>);
+
+        const existingAuthId = rows[0]?.id;
+        if (!existingAuthId) {
+          console.error('Supabase createUser failed:', created.error?.message);
+          return NextResponse.json(
+            { error: created.error?.message || 'Failed to create login credentials in Supabase.' },
+            { status: 500 },
+          );
+        }
+
+        const updated = await supabaseAdmin.auth.admin.updateUserById(existingAuthId, {
+          password,
+          email_confirm: true,
+          user_metadata: { full_name: fullName },
+        });
+        if (updated.error) {
+          console.error('Supabase updateUserById failed:', updated.error.message);
+          return NextResponse.json(
+            { error: updated.error.message || 'Failed to save password in Supabase.' },
+            { status: 500 },
+          );
+        }
+        resolvedUserId = existingAuthId;
+      }
+    }
+
+    if (!UUID_REGEX.test(resolvedUserId)) {
+      return NextResponse.json({ error: 'Could not resolve Supabase user ID.' }, { status: 500 });
     }
 
     const targetRole = pending.organizationId ? pending.assignedRole : Role.ORGANIZATION_ADMIN;
@@ -68,19 +141,19 @@ export async function POST(req: Request) {
     await prisma.user.upsert({
       where: { email: pending.email },
       update: {
-        id: userId,
+        id: resolvedUserId,
         ...userFields,
       },
       create: {
-        id: userId,
+        id: resolvedUserId,
         email: pending.email,
         ...userFields,
       },
     });
 
-    // Auto-confirm the user in Supabase auth table to bypass free-tier email limits
+    // Ensure email_confirmed_at is set in Supabase auth.users
     try {
-      await prisma.$executeRaw`UPDATE auth.users SET email_confirmed_at = NOW() WHERE id = CAST(${userId} AS uuid)`;
+      await prisma.$executeRaw`UPDATE auth.users SET email_confirmed_at = COALESCE(email_confirmed_at, NOW()) WHERE id = CAST(${resolvedUserId} AS uuid)`;
     } catch (dbErr) {
       console.error('Failed to auto-confirm email:', dbErr);
     }
