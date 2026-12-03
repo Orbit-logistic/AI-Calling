@@ -187,7 +187,7 @@ export async function sendActivationCodeEmail({
   const result = await transporter.sendMail({
     from: `"Nexus AI" <${from}>`,
     to,
-    subject: 'Your Nexus account activation code',
+    subject: 'Verify your Nexus AI account — OTP & Activation Link',
     text: `Hello ${firstName},\n\nYour Nexus account has been approved. Enter this 6-digit code to set your password: ${code}\n\nThis code expires in 15 minutes.\n\nVerification link (open to enter OTP & set password): ${activationUrl}\n\nNexus AI`,
     html: `<p>Hello <strong>${safeFirstName}</strong>,</p>
       <p>Your Nexus account has been approved. Use the verification link below and enter this 6-digit OTP to set your password:</p>
