@@ -66,23 +66,58 @@ function pcm24kChunk(samples: number, value = 1000) {
 }
 
 describe('Nexus engine: audio conversion', () => {
-  it('upsamples 8 kHz to 16 kHz with interpolation', () => {
-    const out = audio.upsample8kTo16k(Int16Array.from([0, 100, 200]));
-    expect(Array.from(out)).toEqual([0, 50, 100, 150, 200, 200]);
+  const tone = (hz: number, rate: number, n: number) =>
+    Int16Array.from({ length: n }, (_, i) => Math.round(10000 * Math.sin((2 * Math.PI * hz * i) / rate)));
+  const rms = (x: ArrayLike<number>, skip = 120) => {
+    let sum = 0;
+    for (let i = skip; i < x.length; i++) sum += x[i] * x[i];
+    return Math.sqrt(sum / (x.length - skip));
+  };
+
+  it('upsamples 8 kHz to 16 kHz keeping level and shape (band-limited interpolation)', () => {
+    const flat = audio.upsample8kTo16k(new Int16Array(160).fill(1000));
+    expect(flat).toHaveLength(320);
+    expect(Array.from(flat).every((v: number) => v === 1000)).toBe(true);
+    expect(Math.abs(rms(audio.upsample8kTo16k(tone(1000, 8000, 4000))) - 7071)).toBeLessThan(40);
   });
 
-  it('downsamples 24 kHz to 8 kHz, carrying leftover samples across chunks', () => {
-    const first = audio.downsampleTo8k(Int16Array.from([3, 3, 3, 6, 6]), 24000);
-    expect(Array.from(first.pcm8k)).toEqual([3]);
-    expect(first.carry.length).toBe(2);
-    const second = audio.downsampleTo8k(Int16Array.from([6, 9, 9, 9]), 24000, first.carry);
-    expect(Array.from(second.pcm8k)).toEqual([6, 9]);
-    expect(second.carry.length).toBe(0);
+  it('joins upsampled chunks of one call without clicks (state carried between chunks)', () => {
+    const input = tone(900, 8000, 1600);
+    const whole = audio.upsample8kTo16k(input);
+    const state = {};
+    const parts: number[] = [];
+    for (let i = 0; i < input.length; i += 160) parts.push(...audio.upsample8kTo16k(input.subarray(i, i + 160), state));
+    expect(parts).toEqual(Array.from(whole));
+  });
+
+  it('downsamples 24 kHz to 8 kHz preserving speech and rejecting what would alias', () => {
+    const flat = audio.downsampleTo8k(new Int16Array(480).fill(1000), 24000);
+    expect(flat.pcm8k).toHaveLength(160);
+    expect(Array.from(flat.pcm8k).every((v: number) => v === 1000)).toBe(true);
+    const level = (hz: number) => rms(audio.downsampleTo8k(tone(hz, 24000, 24000), 24000).pcm8k);
+    expect(level(1000)).toBeGreaterThan(6900); // speech band passes
+    expect(level(3000)).toBeGreaterThan(6800);
+    expect(level(5000)).toBeLessThan(100); // would fold back into the audible band without the filter
+    expect(level(9000)).toBeLessThan(100);
+  });
+
+  it('carries the filter state across streamed chunks so nothing is dropped or clicked', () => {
+    const input = tone(700, 24000, 4800);
+    const whole = audio.downsampleTo8k(input, 24000).pcm8k;
+    let carry = new Int16Array(0);
+    const parts: number[] = [];
+    for (let i = 0; i < input.length; i += 701) {
+      const r = audio.downsampleTo8k(input.subarray(i, i + 701), 24000, carry);
+      carry = r.carry;
+      parts.push(...r.pcm8k);
+    }
+    expect(parts).toEqual(Array.from(whole));
   });
 
   it('downsamples 16 kHz output by factor 2', () => {
-    const { pcm8k } = audio.downsampleTo8k(Int16Array.from([2, 4, 6, 8]), 16000);
-    expect(Array.from(pcm8k)).toEqual([3, 7]);
+    const { pcm8k } = audio.downsampleTo8k(new Int16Array(400).fill(2000), 16000);
+    expect(pcm8k).toHaveLength(200);
+    expect(pcm8k[100]).toBe(2000);
   });
 
   it('round-trips G.711 u-law and A-law within quantisation error', () => {
@@ -176,8 +211,12 @@ describe('Nexus engine: call session', () => {
     history: { role: string; text: string }[];
   };
 
+  let clock = 0;
+  let lastSession: { _tick: () => void; _pace: () => void } | null = null;
+
   function startSession(config: Record<string, unknown> = {}) {
     const session = createRapidXSession({
+      nowImpl: () => clock,
       callState,
       sendFrame: (p: Buffer) => frames.push(p),
       onTransfer: (t: string) => transfers.push(t),
@@ -191,13 +230,15 @@ describe('Nexus engine: call session', () => {
       clearTimeoutImpl: () => {},
     });
     session.start({ greeting: 'Namaste, how can I help?' });
+    lastSession = session;
     return session;
   }
   const tick = (n = 1) => {
-    for (let i = 0; i < n; i++) ticks[0]();
+    for (let i = 0; i < n; i++) lastSession!._tick();
   };
 
   beforeEach(() => {
+    clock = 0;
     ticks = [];
     timeouts = [];
     frames = [];
@@ -242,20 +283,80 @@ describe('Nexus engine: call session', () => {
     expect(Buffer.from(audioMsg.realtimeInput!.audio.data, 'base64').length).toBe(160 * 2 * 2);
   });
 
-  it('plays model speech as paced 20 ms G.711 frames in the negotiated codec', () => {
+  const modelAudio = (samples24k: number, extra: Record<string, unknown> = {}) => ({
+    serverContent: {
+      modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: pcm24kChunk(samples24k) } }] },
+      ...extra,
+    },
+  });
+  const isSilence = (f: Buffer, pt = 0) => f.equals(Buffer.from(require('alawmulaw')[pt === 8 ? 'alaw' : 'mulaw'].encode(new Int16Array(160))));
+
+  it('plays model speech as paced 20 ms G.711 frames in the negotiated codec, then idles on silence', () => {
     callState.codecPayloadType = 8;
     const session = startSession();
     const ws = FakeWS.last!;
     ws.open();
     ws.server({ setupComplete: {} });
     // 960 samples @ 24 kHz = 40 ms = two 160-byte frames at 8 kHz
-    ws.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: pcm24kChunk(960) } }] } } });
+    ws.server(modelAudio(960, { turnComplete: true }));
     expect(session.isSpeaking).toBe(true);
     tick(3);
-    expect(frames).toHaveLength(2);
+    expect(frames).toHaveLength(3);
     expect(frames[0].length).toBe(160);
     expect(frames[0]).toEqual(Buffer.from(require('alawmulaw').alaw.encode(new Int16Array(160).fill(1000))));
+    expect(isSilence(frames[2], 8)).toBe(true);
     expect(session.isSpeaking).toBe(false);
+  });
+
+  it('keeps the RTP stream continuous: silence frames while idle, even before the session is ready', () => {
+    startSession();
+    tick(4);
+    expect(frames).toHaveLength(4);
+    expect(frames.every((f) => f.length === 160 && isSilence(f))).toBe(true);
+  });
+
+  it('buffers about 60 ms before a reply starts so network jitter is not heard as choppy audio', () => {
+    startSession();
+    const ws = FakeWS.last!;
+    ws.open();
+    ws.server({ setupComplete: {} });
+    ws.server(modelAudio(720)); // 30 ms: not enough yet
+    tick(2);
+    expect(frames.every((f) => isSilence(f))).toBe(true);
+    ws.server(modelAudio(720)); // 60 ms buffered: playout starts
+    tick(1);
+    expect(isSilence(frames[2])).toBe(false);
+  });
+
+  it('rebuffers instead of sending a ragged half frame when the model audio runs dry mid-reply', () => {
+    startSession();
+    const ws = FakeWS.last!;
+    ws.open();
+    ws.server({ setupComplete: {} });
+    ws.server(modelAudio(1440 + 300)); // 580 samples @ 8 kHz: three frames and a 100-sample tail
+    tick(4);
+    expect(frames.slice(0, 3).every((f) => !isSilence(f))).toBe(true);
+    expect(isSilence(frames[3])).toBe(true); // tail held back, silence sent
+    ws.server(modelAudio(1440, { turnComplete: true })); // rest arrives
+    tick(1);
+    expect(isSilence(frames[4])).toBe(false);
+  });
+
+  it('paces on a drift-corrected 20 ms schedule and catches up after a stall', () => {
+    startSession();
+    const session = lastSession!;
+    clock = 19;
+    session._pace();
+    expect(frames).toHaveLength(0);
+    clock = 20;
+    session._pace();
+    expect(frames).toHaveLength(1);
+    clock = 25;
+    session._pace();
+    expect(frames).toHaveLength(1);
+    clock = 80; // 2 frames behind: send both, nothing lost
+    session._pace();
+    expect(frames).toHaveLength(4);
   });
 
   it('drops queued speech when the caller barges in', () => {
@@ -263,11 +364,13 @@ describe('Nexus engine: call session', () => {
     const ws = FakeWS.last!;
     ws.open();
     ws.server({ setupComplete: {} });
-    ws.server({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: pcm24kChunk(4800) } }] } } });
+    ws.server(modelAudio(4800));
     tick(1);
+    expect(isSilence(frames[0])).toBe(false);
     ws.server({ serverContent: { interrupted: true } });
     tick(5);
-    expect(frames).toHaveLength(1);
+    expect(frames).toHaveLength(6);
+    expect(frames.slice(1).every((f) => isSilence(f))).toBe(true);
     expect(session.isSpeaking).toBe(false);
   });
 
@@ -431,5 +534,27 @@ describe('Nexus AI call branding', () => {
     };
     roots.forEach(walk);
     expect(offenders).toEqual([]);
+  });
+});
+
+describe('Nexus engine: phone-line voice activity settings', () => {
+  it('defaults to noise-safe turn detection and lets env tune it', () => {
+    const { buildSetupMessage } = require('../voice-engines/rapidx/live-client.js');
+    const { readRapidXConfig } = require('../voice-engines/rapidx/engine.js');
+    const vad = (opts: object) =>
+      buildSetupMessage({ model: 'm', voiceName: 'Kore', ...opts }).setup.realtimeInputConfig.automaticActivityDetection;
+    expect(vad({})).toMatchObject({
+      startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
+      endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+      prefixPaddingMs: 100,
+    });
+    expect(readRapidXConfig({})).toMatchObject({
+      startSensitivity: 'START_SENSITIVITY_LOW',
+      endSensitivity: 'END_SENSITIVITY_HIGH',
+      prefixPaddingMs: 100,
+    });
+    expect(
+      readRapidXConfig({ RAPIDX_START_SENSITIVITY: 'high', RAPIDX_END_SENSITIVITY: 'bogus', RAPIDX_PREFIX_PADDING_MS: '200' })
+    ).toMatchObject({ startSensitivity: 'START_SENSITIVITY_HIGH', endSensitivity: 'END_SENSITIVITY_HIGH', prefixPaddingMs: 200 });
   });
 });
