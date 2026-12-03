@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { createClient } from '@supabase/supabase-js';
 import { Button } from '@/components/Button';
 import { Mail, Bot, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
@@ -10,34 +9,28 @@ export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
-
-  const [supabase] = useState(() => {
-    try {
-      return createClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co',
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder',
-        { auth: { flowType: 'implicit' } }
-      );
-    } catch {
-      return null;
-    }
-  });
+  const [errorMessage, setErrorMessage] = useState('');
 
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase) return;
     setLoading(true);
-
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/update-password`,
-    });
-
-    if (error) {
-      alert('Error sending reset email: ' + error.message);
-    } else {
+    setErrorMessage('');
+    try {
+      const response = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || 'Could not send the reset email.');
+      }
       setSent(true);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Could not send the reset email.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   return (
@@ -61,7 +54,7 @@ export default function ForgotPasswordPage() {
           {sent ? (
             <div className="text-center space-y-4">
               <div className="bg-purple-700/12 text-purple-950 p-4 rounded-2xl border border-purple-400/35 text-sm font-medium">
-                Password reset link sent! Please check your email inbox.
+                Password reset link sent from nexusaicall@gmail.com. Please check your email inbox.
               </div>
               <Link href="/login" className="text-purple-800 font-bold hover:underline inline-block mt-2">
                 Return to Login
@@ -69,6 +62,11 @@ export default function ForgotPasswordPage() {
             </div>
           ) : (
             <form onSubmit={handleReset} className="space-y-6">
+              {errorMessage && (
+                <p role="alert" className="rounded-xl border border-red-300 bg-red-50 p-3 text-sm text-red-700">
+                  {errorMessage}
+                </p>
+              )}
               <div className="space-y-2">
                 <label className="text-xs font-bold uppercase tracking-wider text-purple-950/75">
                   Email Address

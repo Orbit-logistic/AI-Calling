@@ -11,7 +11,7 @@ vi.mock('nodemailer', () => ({
   default: { createTransport: createTransportMock },
 }));
 
-import { sendActivationCodeEmail } from '../src/lib/email';
+import { sendActivationCodeEmail, sendPasswordResetEmail, sendTestEmail } from '../src/lib/email';
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -65,7 +65,35 @@ describe('activation code email', () => {
         code: '042615',
         activationUrl: 'https://nexusaicall.com/activate/registration-1',
       }),
-    ).rejects.toThrow('SMTP_FROM must match SMTP_USER');
+    ).rejects.toThrow('SMTP_USER must be nexusaicall@gmail.com');
     expect(createTransportMock).not.toHaveBeenCalled();
+  });
+
+  it('sends the test email from the Nexus Gmail account', async () => {
+    await sendTestEmail('client@example.com');
+
+    expect(transporterMock.sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: '"Nexus AI" <nexusaicall@gmail.com>',
+        to: 'client@example.com',
+        subject: 'Nexus AI Gmail SMTP test',
+      }),
+    );
+  });
+
+  it('sends the supplied password reset link from the Nexus Gmail account', async () => {
+    await sendPasswordResetEmail({
+      to: 'client@example.com',
+      actionUrl: 'https://auth.example.com/reset?token=secret',
+    });
+
+    expect(transporterMock.sendMail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: '"Nexus AI" <nexusaicall@gmail.com>',
+        to: 'client@example.com',
+        subject: 'Reset your Nexus AI password',
+        text: expect.stringContaining('https://auth.example.com/reset?token=secret'),
+      }),
+    );
   });
 });

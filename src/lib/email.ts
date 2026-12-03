@@ -1,5 +1,7 @@
 import nodemailer from 'nodemailer';
 
+const NEXUS_SENDER_EMAIL = 'nexusaicall@gmail.com';
+
 export function createActivationUrl(pendingId: string) {
   const appUrl =
     process.env.NEXT_PUBLIC_APP_URL || process.env.NEXTAUTH_URL || 'https://nexusaicall.com';
@@ -32,8 +34,13 @@ export function createSmtpTransporter() {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(from)) {
     throw new Error('SMTP_FROM must be a valid email address.');
   }
-  if (host.toLowerCase().includes('gmail.com') && from.toLowerCase() !== user.toLowerCase()) {
-    throw new Error('For Gmail SMTP, SMTP_FROM must match SMTP_USER.');
+  if (host.toLowerCase() === 'smtp.gmail.com') {
+    if (user.toLowerCase() !== NEXUS_SENDER_EMAIL) {
+      throw new Error(`For Gmail SMTP, SMTP_USER must be ${NEXUS_SENDER_EMAIL}.`);
+    }
+    if (from.toLowerCase() !== NEXUS_SENDER_EMAIL) {
+      throw new Error(`For Gmail SMTP, SMTP_FROM must be ${NEXUS_SENDER_EMAIL}.`);
+    }
   }
 
   return {
@@ -45,6 +52,47 @@ export function createSmtpTransporter() {
     }),
     from,
   };
+}
+
+export async function sendTestEmail(to: string) {
+  const { transporter, from } = createSmtpTransporter();
+  const result = await transporter.sendMail({
+    from: `"Nexus AI" <${from}>`,
+    to,
+    subject: 'Nexus AI Gmail SMTP test',
+    text: 'This is a test email from Nexus AI. Gmail SMTP is configured correctly.',
+    html: '<p>This is a test email from <strong>Nexus AI</strong>.</p><p>Gmail SMTP is configured correctly.</p>',
+  });
+
+  const acceptedRecipients = result.accepted.map((recipient) => String(recipient).toLowerCase());
+  if (!acceptedRecipients.includes(to.toLowerCase())) {
+    throw new Error('The SMTP server did not accept the test email recipient.');
+  }
+}
+
+export async function sendPasswordResetEmail({
+  to,
+  actionUrl,
+}: {
+  to: string;
+  actionUrl: string;
+}) {
+  const { transporter, from } = createSmtpTransporter();
+  const safeActionUrl = htmlEscape(actionUrl);
+  const result = await transporter.sendMail({
+    from: `"Nexus AI" <${from}>`,
+    to,
+    subject: 'Reset your Nexus AI password',
+    text: `Use this secure link to reset your Nexus AI password: ${actionUrl}\n\nIf you did not request a password reset, you can ignore this email.`,
+    html: `<p>We received a request to reset your Nexus AI password.</p>
+      <p><a href="${safeActionUrl}">Reset your password</a></p>
+      <p>If you did not request a password reset, you can ignore this email.</p>`,
+  });
+
+  const acceptedRecipients = result.accepted.map((recipient) => String(recipient).toLowerCase());
+  if (!acceptedRecipients.includes(to.toLowerCase())) {
+    throw new Error('The SMTP server did not accept the password reset email recipient.');
+  }
 }
 
 export async function sendActivationCodeEmail({

@@ -32,6 +32,8 @@ export default function NewUsersPage() {
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [smtpChecking, setSmtpChecking] = useState(false);
   const [smtpMessage, setSmtpMessage] = useState('');
+  const [testEmail, setTestEmail] = useState('');
+  const [testEmailSending, setTestEmailSending] = useState(false);
 
   // Edit Modal State
   const [editingUser, setEditingUser] = useState<ActiveUserItem | null>(null);
@@ -140,11 +142,34 @@ export default function NewUsersPage() {
         const code = typeof result.code === 'string' ? ` (${result.code})` : '';
         throw new Error(`${result.error || 'Gmail SMTP check failed.'}${code}`);
       }
-      setSmtpMessage('Gmail SMTP connection verified. This check does not send an email.');
+      setSmtpMessage('Gmail SMTP login verified. Use the test email form to send a message.');
     } catch (error) {
       setSmtpMessage(error instanceof Error ? error.message : 'Gmail SMTP check failed.');
     } finally {
       setSmtpChecking(false);
+    }
+  };
+
+  const handleSendTestEmail = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setTestEmailSending(true);
+    setSmtpMessage('');
+    try {
+      const response = await fetch('/api/admin/test-smtp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: testEmail }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) {
+        const code = typeof result.code === 'string' ? ` (${result.code})` : '';
+        throw new Error(`${result.error || 'Could not send the test email.'}${code}`);
+      }
+      setSmtpMessage(result.message || 'Test email sent.');
+    } catch (error) {
+      setSmtpMessage(error instanceof Error ? error.message : 'Could not send the test email.');
+    } finally {
+      setTestEmailSending(false);
     }
   };
 
@@ -167,15 +192,37 @@ export default function NewUsersPage() {
           </h1>
           <p className="text-gray-500 mt-2">Manage pending registrations and active admin users.</p>
         </div>
-        <div className="flex flex-col items-end gap-2">
-          <Button onClick={handleTestSmtp} disabled={smtpChecking}>
-            {smtpChecking ? 'Checking Gmail SMTP...' : 'Test Gmail SMTP'}
-          </Button>
+        <div className="flex w-full max-w-sm flex-col items-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button onClick={handleTestSmtp} disabled={smtpChecking || testEmailSending}>
+              {smtpChecking ? 'Checking Gmail SMTP...' : 'Check Gmail SMTP'}
+            </Button>
+          </div>
+          <form onSubmit={handleSendTestEmail} className="flex w-full gap-2">
+            <input
+              type="email"
+              required
+              list="database-test-email-addresses"
+              value={testEmail}
+              onChange={(event) => setTestEmail(event.target.value)}
+              placeholder="Email saved in the database"
+              aria-label="Test email recipient"
+              className="min-w-0 flex-1 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 dark:border-white/10 dark:bg-slate-900 dark:text-white"
+            />
+            <datalist id="database-test-email-addresses">
+              {[...new Set([...activeUsers.map((user) => user.email), ...approvedUsers.map((user) => user.email)])].map(
+                (email) => <option key={email} value={email} />,
+              )}
+            </datalist>
+            <Button type="submit" disabled={testEmailSending || smtpChecking}>
+              {testEmailSending ? 'Sending...' : 'Send test email'}
+            </Button>
+          </form>
           {smtpMessage && (
             <p
               aria-live="polite"
               className={`max-w-sm text-right text-sm ${
-                smtpMessage.startsWith('Gmail SMTP connection verified')
+                smtpMessage.startsWith('Gmail SMTP login verified') || smtpMessage.startsWith('Test email sent')
                   ? 'text-emerald-600 dark:text-emerald-400'
                   : 'text-red-600 dark:text-red-400'
               }`}
