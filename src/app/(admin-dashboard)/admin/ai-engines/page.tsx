@@ -18,6 +18,7 @@ export default async function AiTelephonyEnginePage() {
       providerName: true,
       baseUrl: true,
       modelId: true,
+      voiceId: true,
     }
   });
 

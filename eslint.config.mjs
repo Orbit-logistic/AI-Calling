@@ -5,9 +5,9 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
-  // Plain Node (CommonJS) voice engine modules loaded by sip-gateway.js.
+  // Plain Node (CommonJS) SIP gateway and the voice engine modules it loads.
   {
-    files: ["voice-engines/**/*.js"],
+    files: ["sip-gateway.js", "voice-engines/**/*.js"],
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
   // Override default ignores of eslint-config-next.

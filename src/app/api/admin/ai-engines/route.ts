@@ -2,6 +2,12 @@ import { requireSuperAdmin, withAuth } from '@/lib/authorization';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { encryptSecret } from '@/lib/encryption';
+import {
+  DEFAULT_REALTIME_VOICE,
+  REALTIME_CATEGORY,
+  REALTIME_NODE_BASE_URL,
+  isRealtimeCategory,
+} from '@/lib/ai/voice-engine';
 
 export async function GET() {
   await requireSuperAdmin();
@@ -21,6 +27,20 @@ export async function GET() {
 async function createEngine(req: Request) {
   await requireSuperAdmin();
   const data = await req.json();
+
+  // Nexus engine (realtime voice): fixed internal endpoint, key required, voice instead of URL/model.
+  const isRealtime = isRealtimeCategory(data.category);
+  if (isRealtime) {
+    if (!data.apiKey || !String(data.apiKey).trim()) {
+      return NextResponse.json({ error: 'An API key is required for the Nexus engine.' }, { status: 400 });
+    }
+    data.category = REALTIME_CATEGORY;
+    data.baseUrl = REALTIME_NODE_BASE_URL;
+    data.voiceId = data.voiceId || DEFAULT_REALTIME_VOICE;
+    data.modelId = data.modelId || 'default';
+    const existingRealtime = await prisma.aIEngineConfig.count({ where: { category: REALTIME_CATEGORY } });
+    if (existingRealtime === 0) data.isDefault = true;
+  }
 
   if (data.isDefault) {
     await prisma.aIEngineConfig.updateMany({

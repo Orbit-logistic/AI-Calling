@@ -65,7 +65,7 @@ function pcm24kChunk(samples: number, value = 1000) {
   return Buffer.from(pcm.buffer).toString('base64');
 }
 
-describe('RapidX engine: audio conversion', () => {
+describe('Nexus engine: audio conversion', () => {
   it('upsamples 8 kHz to 16 kHz with interpolation', () => {
     const out = audio.upsample8kTo16k(Int16Array.from([0, 100, 200]));
     expect(Array.from(out)).toEqual([0, 50, 100, 150, 200, 200]);
@@ -101,7 +101,7 @@ describe('RapidX engine: audio conversion', () => {
   });
 });
 
-describe('RapidX engine: realtime backend client', () => {
+describe('Nexus engine: realtime backend client', () => {
   it('builds the endpoint URL with the key as a query parameter', () => {
     expect(buildLiveUrl('k/y')).toMatch(
       /^wss:\/\/generativelanguage\.googleapis\.com\/ws\/.+BidiGenerateContent\?key=k%2Fy$/
@@ -160,7 +160,7 @@ describe('RapidX engine: realtime backend client', () => {
   });
 });
 
-describe('RapidX engine: call session', () => {
+describe('Nexus engine: call session', () => {
   let ticks: (() => void)[];
   let timeouts: (() => void)[];
   let frames: Buffer[];
@@ -374,7 +374,7 @@ describe('RapidX engine: call session', () => {
   });
 });
 
-describe('RapidX engine: configuration and selection', () => {
+describe('Nexus engine: configuration and selection', () => {
   it('reads key, model and voice from env with sensible defaults', () => {
     expect(readRapidXConfig({}).model).toBe(DEFAULT_MODEL);
     expect(readRapidXConfig({ GEMINI_API_KEY: 'shared' }).apiKey).toBe('shared');
@@ -406,10 +406,10 @@ describe('RapidX engine: configuration and selection', () => {
 });
 
 describe('Nexus AI call branding', () => {
-  it('shows the realtime option as "RapidX engine"', () => {
+  it('shows the realtime option as "Nexus engine"', () => {
     expect(isRealtimeBotProvider('rapidx')).toBe(true);
     expect(getBotProviderLabel('RAPIDX')).toBe(REALTIME_ENGINE_LABEL);
-    expect(REALTIME_ENGINE_LABEL).toBe('RapidX engine');
+    expect(REALTIME_ENGINE_LABEL).toBe('Nexus engine');
     expect(getBotProviderLabel(null)).toBe('CUSTOM');
     expect(getBotProviderLabel('OPENAI')).toBe('OPENAI');
   });
@@ -425,7 +425,7 @@ describe('Nexus AI call branding', () => {
         else if (/\.(tsx|ts|jsx|js)$/.test(name)) {
           const src = readFileSync(full, 'utf8');
           // Realtime-engine UI code must not mention the vendor in any user-visible string.
-          if (/RapidX engine[^\n]*(gemini|google)|(gemini|google)[^\n]*RapidX engine/i.test(src)) offenders.push(full);
+          if (/Nexus engine[^\n]*(gemini|google)|(gemini|google)[^\n]*Nexus engine/i.test(src)) offenders.push(full);
         }
       }
     };

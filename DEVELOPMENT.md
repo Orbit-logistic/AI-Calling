@@ -79,14 +79,15 @@ Use a Google App Password for `SMTP_PASS`; do not use or commit the Gmail accoun
 | Engine | How a call runs |
 |---|---|
 | `cascade` (default) | Energy VAD, then `/api/proxy/stt` -> `/api/proxy/llm` -> `/api/proxy/tts`, one turn at a time. |
-| `rapidx` (RapidX engine) | One realtime speech-to-speech session (`voice-engines/rapidx/`, backed by the Gemini Live API). Caller audio streams continuously; the model handles turn-taking and barge-in; transfers and hang-ups arrive as tool calls (`transfer_call` -> SIP REFER, `end_call` -> SIP BYE). |
+| `rapidx` (shown as "Nexus engine") | One realtime speech-to-speech session (`voice-engines/rapidx/`, backed by the Gemini Live API). Caller audio streams continuously; the model handles turn-taking and barge-in; transfers and hang-ups arrive as tool calls (`transfer_call` -> SIP REFER, `end_call` -> SIP BYE). |
 
-Selecting the RapidX engine:
-- Per trunk: Admin > Telephony > new SIP trunk > BOT Provider **RapidX engine**. This stores `botProvider = 'RAPIDX'`. For an existing trunk: `UPDATE "OrganizationSipTrunk" SET "botProvider" = 'RAPIDX' WHERE id = '<trunk id>';`
+Setting up the Nexus engine:
+1. Admin > AI Engines > Create Global Node > Engine Type **Nexus engine (realtime, best quality)**. Enter the API key and pick a voice; the key is stored encrypted. Use **Test engine** on the node card to check the connection (it reports connect time and whether audio came back).
+2. Select it per trunk: Admin > Telephony > SIP trunk > BOT Provider **Nexus engine**. This stores `botProvider = 'RAPIDX'`. This stores `botProvider = 'RAPIDX'`. For an existing trunk: `UPDATE "OrganizationSipTrunk" SET "botProvider" = 'RAPIDX' WHERE id = '<trunk id>';`
 - Fleet-wide: set `VOICE_ENGINE=rapidx` for the gateway (trunks with `botProvider = 'CASCADE'` still opt out).
-- It needs `RAPIDX_GEMINI_API_KEY` (or `GEMINI_API_KEY`) in the gateway environment. Without a key, or if the realtime session fails (setup error, timeout, billing/quota close such as 1011), the call continues on the cascade pipeline. The close reason is logged.
+- Key lookup order: the Nexus engine global node (trunk's node first, else the default active one), then `RAPIDX_GEMINI_API_KEY` / `GEMINI_API_KEY` in the gateway environment. Without a key anywhere, or if the realtime session fails (setup error, timeout, billing/quota close such as 1011), the call continues on the cascade pipeline. The close reason is logged.
 
-The UI shows the option as "RapidX engine"; the model vendor (Google / Gemini) is never shown on screen. The existing providers stay available as the default. See `.env.example` for all RapidX variables.
+The UI shows the option as "Nexus engine"; the model vendor (Google / Gemini) is never shown on screen. The existing providers stay available as the default. See `.env.example` for all RapidX variables.
 
 ### 3. Set Up Database (Optional - Prisma)
 ```bash
