@@ -1,13 +1,12 @@
 /**
  * Voice engine identifiers shared by the admin UI and the SIP gateway (voice-engines/index.js).
  *
- * The stored trunk.botProvider value for the realtime speech-to-speech engine is an internal
- * code. On screen it is always shown with a product label (see BOT_PROVIDER_LABELS) so the
- * underlying engine and vendor are never displayed.
+ * "RapidX engine" is the realtime speech-to-speech option, offered next to the existing cascade
+ * providers. The model vendor behind it (Google / Gemini) is never shown on screen.
  */
 export const REALTIME_BOT_PROVIDER = 'RAPIDX';
 
-export const REALTIME_ENGINE_LABEL = 'Nexus Realtime Voice';
+export const REALTIME_ENGINE_LABEL = 'RapidX engine';
 
 export const BOT_PROVIDER_LABELS: Record<string, string> = {
   [REALTIME_BOT_PROVIDER]: REALTIME_ENGINE_LABEL,

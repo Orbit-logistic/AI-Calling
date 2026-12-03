@@ -664,7 +664,7 @@ export function TelephonyClient({
                         className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                       >
                         <option value="">Select BOT Provider</option>
-                        <option value={REALTIME_BOT_PROVIDER}>{REALTIME_ENGINE_LABEL} (speech-to-speech)</option>
+                        <option value={REALTIME_BOT_PROVIDER}>{REALTIME_ENGINE_LABEL} (realtime, best quality)</option>
                         <option value="GOOGLE_CLOUD">Google Cloud (TTS / STT / Gemini)</option>
                         <option value="DIALOGFLOW">Google Dialogflow (CX / ES)</option>
                         <option value="OPENAI">OpenAI Voice Engine</option>
@@ -694,8 +694,9 @@ export function TelephonyClient({
                     >
                       <Info className="w-4 h-4 mt-0.5 shrink-0" />
                       <span>
-                        {REALTIME_ENGINE_LABEL} answers calls with one live speech-to-speech session: faster replies and
-                        natural interruptions. The STT, TTS and LLM nodes below are kept as the automatic fallback.
+                        {REALTIME_ENGINE_LABEL} answers calls with one live speech-to-speech session: faster replies, more
+                        natural voice and interruptions. Your other providers stay available, and the STT, TTS and
+                        LLM nodes below are used as the automatic fallback.
                       </span>
                     </div>
                   )}

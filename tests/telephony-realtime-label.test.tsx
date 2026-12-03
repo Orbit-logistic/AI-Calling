@@ -5,7 +5,7 @@ import { TelephonyClient } from '@/app/(admin-dashboard)/admin/telephony/Telepho
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
 describe('Admin > Telephony with a realtime-engine trunk', () => {
-  it('shows the trunk under the Nexus label and never the internal engine or vendor name', () => {
+  it('shows the trunk as RapidX engine and never the model vendor', () => {
     const html = renderToStaticMarkup(
       <TelephonyClient
         organizations={[{ id: 'org1', name: 'Acme Clinic' }]}
@@ -23,8 +23,8 @@ describe('Admin > Telephony with a realtime-engine trunk', () => {
       />
     );
     expect(html).toContain('Main Trunk');
-    expect(html).toContain('Nexus Realtime Voice');
+    expect(html).toContain('RapidX engine');
     const visibleText = html.replace(/<[^>]+>/g, ' ');
-    expect(visibleText).not.toMatch(/rapid\s*x|gemini/i);
+    expect(visibleText).not.toMatch(/gemini|google/i);
   });
 });

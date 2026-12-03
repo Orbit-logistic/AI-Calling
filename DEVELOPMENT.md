@@ -82,11 +82,11 @@ Use a Google App Password for `SMTP_PASS`; do not use or commit the Gmail accoun
 | `rapidx` (RapidX engine) | One realtime speech-to-speech session (`voice-engines/rapidx/`, backed by the Gemini Live API). Caller audio streams continuously; the model handles turn-taking and barge-in; transfers and hang-ups arrive as tool calls (`transfer_call` -> SIP REFER, `end_call` -> SIP BYE). |
 
 Selecting the RapidX engine:
-- Per trunk: Admin > Telephony > new SIP trunk > BOT Provider **Nexus Realtime Voice**. This stores `botProvider = 'RAPIDX'`. For an existing trunk: `UPDATE "OrganizationSipTrunk" SET "botProvider" = 'RAPIDX' WHERE id = '<trunk id>';`
+- Per trunk: Admin > Telephony > new SIP trunk > BOT Provider **RapidX engine**. This stores `botProvider = 'RAPIDX'`. For an existing trunk: `UPDATE "OrganizationSipTrunk" SET "botProvider" = 'RAPIDX' WHERE id = '<trunk id>';`
 - Fleet-wide: set `VOICE_ENGINE=rapidx` for the gateway (trunks with `botProvider = 'CASCADE'` still opt out).
 - It needs `RAPIDX_GEMINI_API_KEY` (or `GEMINI_API_KEY`) in the gateway environment. Without a key, or if the realtime session fails (setup error, timeout, billing/quota close such as 1011), the call continues on the cascade pipeline. The close reason is logged.
 
-The UI only ever shows the product name ("Nexus Realtime Voice"); the engine and vendor names stay internal. See `.env.example` for all RapidX variables.
+The UI shows the option as "RapidX engine"; the model vendor (Google / Gemini) is never shown on screen. The existing providers stay available as the default. See `.env.example` for all RapidX variables.
 
 ### 3. Set Up Database (Optional - Prisma)
 ```bash

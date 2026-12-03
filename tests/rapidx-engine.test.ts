@@ -406,23 +406,27 @@ describe('RapidX engine: configuration and selection', () => {
 });
 
 describe('Nexus AI call branding', () => {
-  it('shows the realtime engine under the product name only', () => {
+  it('shows the realtime option as "RapidX engine"', () => {
     expect(isRealtimeBotProvider('rapidx')).toBe(true);
     expect(getBotProviderLabel('RAPIDX')).toBe(REALTIME_ENGINE_LABEL);
+    expect(REALTIME_ENGINE_LABEL).toBe('RapidX engine');
     expect(getBotProviderLabel(null)).toBe('CUSTOM');
     expect(getBotProviderLabel('OPENAI')).toBe('OPENAI');
-    expect(REALTIME_ENGINE_LABEL).toMatch(/^Nexus/);
-    expect(REALTIME_ENGINE_LABEL).not.toMatch(/rapid|gemini|google/i);
   });
 
-  it('never puts the internal engine name in UI code', () => {
+  it('keeps the model vendor off the screen and the product name intact', () => {
+    expect(REALTIME_ENGINE_LABEL).not.toMatch(/gemini|google/i);
     const roots = ['src/app', 'src/components'].map((p) => path.resolve(__dirname, '..', p));
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         const full = path.join(dir, name);
         if (statSync(full).isDirectory()) walk(full);
-        else if (/\.(tsx|ts|jsx|js)$/.test(name) && /rapid\s*x/i.test(readFileSync(full, 'utf8'))) offenders.push(full);
+        else if (/\.(tsx|ts|jsx|js)$/.test(name)) {
+          const src = readFileSync(full, 'utf8');
+          // Realtime-engine UI code must not mention the vendor in any user-visible string.
+          if (/RapidX engine[^\n]*(gemini|google)|(gemini|google)[^\n]*RapidX engine/i.test(src)) offenders.push(full);
+        }
       }
     };
     roots.forEach(walk);
