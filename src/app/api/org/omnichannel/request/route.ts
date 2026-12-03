@@ -1,41 +1,63 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
-import { requireOrganizationMember } from '@/lib/authorization';
+import { AuthorizationError, requireOrganizationMember } from '@/lib/authorization';
+import { prisma } from '@/lib/db';
+import { isOmnichannelProvider } from '@/lib/omnichannel-credentials';
 
-const prisma = new PrismaClient();
-
-export async function POST(request: any) {
+export async function POST(request: Request) {
   try {
     const { user, organizationId } = await requireOrganizationMember();
     const body = await request.json();
-    const { provider } = body;
+    const provider = body.provider;
 
-    if (!provider) {
-      return NextResponse.json({ error: 'Provider is required' }, { status: 400 });
+    if (!isOmnichannelProvider(provider)) {
+      return NextResponse.json({ error: 'A valid provider is required.' }, { status: 400 });
     }
 
-    const integration = await prisma.omnichannelIntegration.upsert({
+    const existing = await prisma.omnichannelIntegration.findUnique({
       where: {
         organizationId_provider: {
           organizationId,
-          provider
-        }
+          provider,
+        },
       },
-      update: {
-        status: 'PENDING',
-        requestedBy: user.email || 'Unknown User'
-      },
-      create: {
+    });
+    if (existing) {
+      if (existing.status === 'PENDING') {
+        return NextResponse.json({ success: true, status: existing.status });
+      }
+      if (existing.status === 'APPROVED') {
+        return NextResponse.json({ error: 'This request is approved. Configure the integration in your panel.' }, { status: 409 });
+      }
+      if (existing.status === 'ACTIVE' || existing.isActive) {
+        return NextResponse.json({ error: 'This integration is already active.' }, { status: 409 });
+      }
+
+      const integration = await prisma.omnichannelIntegration.update({
+        where: { id: existing.id },
+        data: {
+          status: 'PENDING',
+          requestedBy: user.email || 'Unknown User',
+          isActive: false,
+        },
+      });
+      return NextResponse.json({ success: true, status: integration.status });
+    }
+
+    await prisma.omnichannelIntegration.create({
+      data: {
         organizationId,
         provider,
         isActive: false,
         status: 'PENDING',
-        requestedBy: user.email || 'Unknown User'
-      }
+        requestedBy: user.email || 'Unknown User',
+      },
     });
 
-    return NextResponse.json(integration);
+    return NextResponse.json({ success: true, status: 'PENDING' });
   } catch (error) {
+    if (error instanceof AuthorizationError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
+    }
     console.error('Request Integration Error:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }

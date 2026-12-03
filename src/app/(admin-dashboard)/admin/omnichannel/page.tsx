@@ -13,8 +13,14 @@ export default async function AdminOmnichannelPage() {
   });
 
   const integrations = await prisma.omnichannelIntegration.findMany({
-    include: {
-      organization: { select: { id: true, name: true } }
+    where: { status: 'PENDING' },
+    select: {
+      id: true,
+      organizationId: true,
+      provider: true,
+      requestedBy: true,
+      createdAt: true,
+      organization: { select: { name: true } },
     },
     orderBy: { createdAt: 'desc' }
   });

@@ -2,12 +2,16 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { CheckCircle2, AlertCircle, Webhook, Globe, Clock, Banknote } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Webhook, Globe, Clock, Save } from 'lucide-react';
 import ClientModuleGate from '@/components/layout/ClientModuleGate';
+import { OMNICHANNEL_CREDENTIAL_FIELDS } from '@/lib/omnichannel-credentials';
+import type { OmnichannelProvider } from '@/lib/omnichannel-credentials';
 
 interface OmnichannelIntegrationRecord {
   provider: string;
   status?: string;
+  isActive?: boolean;
+  isConfigured?: boolean;
 }
 
 type SvgIconProps = React.SVGProps<SVGSVGElement>;
@@ -42,13 +46,15 @@ export const Icons = {
 
 
 export default function IntegrationsClient() {
-  const [selectedProvider, setSelectedProvider] = useState('WHATSAPP');
+  const [selectedProvider, setSelectedProvider] = useState<OmnichannelProvider>('WHATSAPP');
   const [integrations, setIntegrations] = useState<OmnichannelIntegrationRecord[]>([]);
-  const [commerceMinutes, setTextCredits] = useState(0);
   const [loading, setLoading] = useState(true);
   const [requesting, setRequesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [credentials, setCredentials] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const providers = [
+  const providers: { id: OmnichannelProvider; name: string; icon: (props: SvgIconProps) => React.ReactNode; color: string }[] = [
     { id: 'WHATSAPP', name: 'WhatsApp Business', icon: Icons.WhatsApp, color: 'text-green-500' },
     { id: 'MESSENGER', name: 'FB Messenger', icon: Icons.Messenger, color: 'text-blue-500' },
     { id: 'INSTAGRAM', name: 'Instagram DMs', icon: Icons.Instagram, color: 'text-pink-500' },
@@ -58,34 +64,39 @@ export default function IntegrationsClient() {
   ];
 
   const reloadStatus = useCallback(async () => {
-    try {
-      const res = await fetch('/api/org/omnichannel/status');
-      const data = (await res.json()) as {
-        integrations?: OmnichannelIntegrationRecord[];
-        commerceMinutes?: number;
-      };
-      setIntegrations(data.integrations || []);
-      setTextCredits(data.commerceMinutes || 0);
-    } catch (err) {
-      console.error(err);
-    }
+    const res = await fetch('/api/org/omnichannel/status', { cache: 'no-store' });
+    const data = (await res.json()) as {
+      integrations?: OmnichannelIntegrationRecord[];
+      error?: string;
+    };
+    if (!res.ok) throw new Error(data.error || 'Could not load integration status.');
+    setIntegrations(data.integrations || []);
   }, []);
 
   useEffect(() => {
     let active = true;
-    fetch('/api/org/omnichannel/status')
-      .then((res) => res.json())
-      .then((data: { integrations?: OmnichannelIntegrationRecord[]; commerceMinutes?: number }) => {
-        if (!active) return;
-        setIntegrations(data.integrations || []);
-        setTextCredits(data.commerceMinutes || 0);
-      })
-      .catch((err) => {
-        console.error(err);
-      })
-      .finally(() => {
+    const loadStatus = async () => {
+      try {
+        const res = await fetch('/api/org/omnichannel/status', { cache: 'no-store' });
+        const data = (await res.json()) as {
+          integrations?: OmnichannelIntegrationRecord[];
+          error?: string;
+        };
+        if (!res.ok) throw new Error(data.error || 'Could not load integration status.');
+        if (active) setIntegrations(data.integrations || []);
+      } catch (error) {
+        if (active) {
+          setNotice({
+            type: 'error',
+            text: error instanceof Error ? error.message : 'Could not load integration status.',
+          });
+        }
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    };
+
+    void loadStatus();
     return () => {
       active = false;
     };
@@ -93,30 +104,57 @@ export default function IntegrationsClient() {
 
   const handleRequestActivation = async () => {
     setRequesting(true);
+    setNotice(null);
     try {
       const res = await fetch('/api/org/omnichannel/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ provider: selectedProvider })
       });
-      if (res.ok) {
-        alert('Confirmed your request! Support will activate this soon.');
-        await reloadStatus();
-      } else {
-        alert('Failed to request activation.');
-      }
-    } catch {
-      alert('Network error.');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to request approval.');
+      setNotice({ type: 'success', text: 'Request sent. A Super Admin must approve it before setup is available.' });
+      await reloadStatus();
+    } catch (error) {
+      setNotice({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'Network error while requesting approval.',
+      });
+    } finally {
+      setRequesting(false);
     }
-    setRequesting(false);
+  };
+
+  const handleSaveCredentials = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/org/omnichannel/configure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: selectedProvider, credentials }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save integration credentials.');
+      setNotice({ type: 'success', text: 'Credentials saved securely. This integration is now active.' });
+      setCredentials({});
+      await reloadStatus();
+    } catch (error) {
+      setNotice({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'Network error while saving credentials.',
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const currentIntegration = integrations.find(i => i.provider === selectedProvider);
-  // Status logic
-  const isApproved = currentIntegration?.status === 'ACTIVE' || currentIntegration?.status === 'APPROVED';
+  const isApproved = currentIntegration?.status === 'APPROVED';
   const isPending = currentIntegration?.status === 'PENDING';
-  const hasCredits = commerceMinutes > 0;
-  const fullyActive = isApproved && hasCredits;
+  const isActive = currentIntegration?.status === 'ACTIVE' && currentIntegration.isConfigured;
+  const credentialFields = OMNICHANNEL_CREDENTIAL_FIELDS[selectedProvider];
 
   return (
     <ClientModuleGate moduleSlug="omnichannel" moduleTitle="Omnichannel Integrations">
@@ -148,7 +186,11 @@ export default function IntegrationsClient() {
                  return (
                    <button
                      key={p.id}
-                     onClick={() => setSelectedProvider(p.id)}
+                     onClick={() => {
+                       setSelectedProvider(p.id);
+                       setCredentials({});
+                       setNotice(null);
+                     }}
                      className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl transition-all ${isSelected ? 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 font-bold' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50'}`}
                    >
                      <div className={`w-6 h-6 rounded-md flex items-center justify-center ${isSelected ? 'bg-white dark:bg-slate-800 shadow-sm' : ''}`}>
@@ -177,33 +219,77 @@ export default function IntegrationsClient() {
               </div>
             </div>
 
+            {notice && (
+              <div
+                role="status"
+                className={`mx-6 mt-4 rounded-xl border p-3 text-sm ${
+                  notice.type === 'success'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-rose-200 bg-rose-50 text-rose-800'
+                }`}
+              >
+                {notice.text}
+              </div>
+            )}
+
             <div className="flex-1 p-8 flex flex-col items-center justify-center text-center bg-slate-50/50 dark:bg-slate-900/50 m-4 rounded-2xl border border-slate-200 border-dashed dark:border-white/10">
               
               {loading ? (
                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>
-              ) : fullyActive ? (
+              ) : isActive ? (
                 <>
                   <div className="w-20 h-20 bg-emerald-100 dark:bg-emerald-900/30 rounded-full flex items-center justify-center mb-6 shadow-sm border border-emerald-200 dark:border-emerald-800/50">
                     <CheckCircle2 className="w-10 h-10 text-emerald-600 dark:text-emerald-400" />
                   </div>
                   <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-200 mb-2">Connected & Active</h3>
                   <p className="text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
-                    Your API keys are provisioned securely by the system administrator and your text balance is active. You are ready to automate messages.
+                    Your provider credentials are configured and encrypted for your organization.
                   </p>
                 </>
-              ) : isApproved && !hasCredits ? (
-                <>
-                  <div className="w-20 h-20 bg-rose-100 dark:bg-rose-900/30 rounded-full flex items-center justify-center mb-6 shadow-sm border border-rose-200 dark:border-rose-800/50">
-                    <Banknote className="w-10 h-10 text-rose-600 dark:text-rose-400" />
+              ) : isApproved ? (
+                <div className="w-full max-w-2xl text-left">
+                  <div className="text-center mb-6">
+                    <div className="w-16 h-16 mx-auto bg-indigo-100 dark:bg-indigo-900/30 rounded-full flex items-center justify-center mb-4 border border-indigo-200 dark:border-indigo-800/50">
+                      <CheckCircle2 className="w-8 h-8 text-indigo-600 dark:text-indigo-400" />
+                    </div>
+                    <h3 className="text-xl font-bold text-slate-800 dark:text-slate-200 mb-2">Request Approved</h3>
+                    <p className="text-slate-500 dark:text-slate-400">
+                      Enter your {providers.find((provider) => provider.id === selectedProvider)?.name} credentials below.
+                      They are encrypted before being saved.
+                    </p>
                   </div>
-                  <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-200 mb-2">Insufficient Text Balance</h3>
-                  <p className="text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed mb-6">
-                    Support has approved and provisioned your keys, but your integration is paused. Please Top Up your TEXTS / WHATSAPP balance in the top right corner to activate.
-                  </p>
-                  <button className="px-6 py-3 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl shadow-sm transition-all" onClick={() => document.getElementById('topup-btn')?.click()}>
-                    Top Up Now
-                  </button>
-                </>
+                  <form onSubmit={handleSaveCredentials} className="space-y-4">
+                    {credentialFields.map((field) => (
+                      <div key={field.key}>
+                        <label
+                          htmlFor={`credential-${field.key}`}
+                          className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                        >
+                          {field.label}
+                        </label>
+                        <input
+                          id={`credential-${field.key}`}
+                          required
+                          type={field.type}
+                          value={credentials[field.key] || ''}
+                          onChange={(event) =>
+                            setCredentials({ ...credentials, [field.key]: event.target.value })
+                          }
+                          autoComplete="off"
+                          placeholder={field.placeholder}
+                          className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
+                        />
+                      </div>
+                    ))}
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="w-full px-6 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold rounded-xl shadow-sm transition-all flex items-center justify-center gap-2"
+                    >
+                      {saving ? 'Saving Credentials...' : <><Save className="w-4 h-4" /> Save Integration</>}
+                    </button>
+                  </form>
+                </div>
               ) : isPending ? (
                 <>
                   <div className="w-20 h-20 bg-amber-100 dark:bg-amber-900/30 rounded-full flex items-center justify-center mb-6 shadow-sm border border-amber-200 dark:border-amber-800/50">
@@ -211,7 +297,7 @@ export default function IntegrationsClient() {
                   </div>
                   <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-200 mb-2">Pending Approval</h3>
                   <p className="text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
-                    We have received your request. The system administrator will provision your secure API keys shortly.
+                    Your request is with the Super Admin. Once approved, the credential setup form will appear here.
                   </p>
                 </>
               ) : (
@@ -221,14 +307,14 @@ export default function IntegrationsClient() {
                   </div>
                   <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-200 mb-2">Not Connected</h3>
                   <p className="text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed mb-8">
-                    For security and quality assurance, API integrations must be securely provisioned by your system administrator.
+                    Request approval from the Super Admin. After approval, you can configure the provider credentials here.
                   </p>
                   <button 
                     onClick={handleRequestActivation}
                     disabled={requesting}
                     className="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold rounded-xl shadow-sm shadow-indigo-200 dark:shadow-none transition-all text-sm"
                   >
-                    {requesting ? 'Requesting...' : 'Contact Support to Activate'}
+                    {requesting ? 'Requesting...' : 'Request Approval'}
                   </button>
                 </>
               )}

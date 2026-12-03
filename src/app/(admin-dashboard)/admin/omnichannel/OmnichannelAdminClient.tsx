@@ -1,52 +1,68 @@
 
 'use client';
 import React, { useState } from 'react';
-import { Layers, CheckCircle2, AlertCircle, Building2, MessageSquare, Webhook, Phone, Settings, Save, Clock, ArrowRight } from 'lucide-react';
+import { Layers, CheckCircle2, AlertCircle, Building2, Webhook, Clock, ArrowRight } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import type { OmnichannelProvider } from '@/lib/omnichannel-credentials';
 
+type SvgIconProps = React.SVGProps<SVGSVGElement>;
+type ProviderIcon = (props: SvgIconProps) => React.ReactNode;
 
 export const Icons = {
-  WhatsApp: (props: any) => (
+  WhatsApp: (props: SvgIconProps) => (
     <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
       <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/>
     </svg>
   ),
-  Messenger: (props: any) => (
+  Messenger: (props: SvgIconProps) => (
     <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
       <path d="M12 0C5.373 0 0 4.974 0 11.111c0 3.498 1.744 6.614 4.469 8.654V24l4.088-2.242c1.092.3 2.246.464 3.443.464 6.627 0 12-4.975 12-11.111C24 4.974 18.627 0 12 0zm1.191 14.954l-3.046-3.266-5.963 3.266 6.554-6.963 3.125 3.266 5.882-3.266-6.552 6.963z"/>
     </svg>
   ),
-  Instagram: (props: any) => (
+  Instagram: (props: SvgIconProps) => (
     <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
       <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zM12 0C8.741 0 8.333.014 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.741 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98C8.333 23.986 8.741 24 12 24c3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 100 12.324 6.162 6.162 0 000-12.324zM12 16a4 4 0 110-8 4 4 0 010 8zm6.406-11.845a1.44 1.44 0 100 2.881 1.44 1.44 0 000-2.881z"/>
     </svg>
   ),
-  TikTok: (props: any) => (
+  TikTok: (props: SvgIconProps) => (
     <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
       <path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"/>
     </svg>
   ),
-  Telegram: (props: any) => (
+  Telegram: (props: SvgIconProps) => (
     <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
       <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.894 8.221l-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.446 1.394c-.14.18-.357.223-.548.223l.188-2.85 5.18-4.686c.223-.195-.054-.282-.346-.086l-6.4 4.024-2.76-.86c-.6-.185-.613-.6.125-.89l10.81-4.167c.5-.19.95.115.794.908z"/>
     </svg>
   )
 };
 
+interface OrganizationOption {
+  id: string;
+  name: string;
+}
 
-export default function OmnichannelAdminClient({ organizations, initialIntegrations }: { organizations: any[], initialIntegrations: any[] }) {
+interface IntegrationRequest {
+  id: string;
+  organizationId: string;
+  provider: OmnichannelProvider;
+  status: string;
+  requestedBy: string | null;
+  organization: { name: string } | null;
+}
+
+export default function OmnichannelAdminClient({
+  organizations,
+  initialIntegrations,
+}: {
+  organizations: OrganizationOption[];
+  initialIntegrations: IntegrationRequest[];
+}) {
   const router = useRouter();
   const [selectedOrgId, setSelectedOrgId] = useState('');
   const [selectedProvider, setSelectedProvider] = useState('WHATSAPP');
   const [saving, setSaving] = useState(false);
-  
-  const [credentials, setCredentials] = useState({
-    phone_number_id: '',
-    access_token: '',
-    webhook_secret: ''
-  });
 
-  const providers = [
+  const providers: { id: OmnichannelProvider; name: string; icon: ProviderIcon; color: string }[] = [
     { id: 'WHATSAPP', name: 'WhatsApp Business', icon: Icons.WhatsApp, color: 'text-green-500' },
     { id: 'MESSENGER', name: 'FB Messenger', icon: Icons.Messenger, color: 'text-blue-500' },
     { id: 'INSTAGRAM', name: 'Instagram DMs', icon: Icons.Instagram, color: 'text-pink-500' },
@@ -57,11 +73,13 @@ export default function OmnichannelAdminClient({ organizations, initialIntegrati
 
   const pendingRequests = initialIntegrations.filter(i => i.status === 'PENDING');
 
-  const handleSave = async (e: any) => {
-    e.preventDefault();
-    if (!selectedOrgId) return alert('Select Organization First');
+  const selectedRequest = pendingRequests.find(
+    (request) => request.organizationId === selectedOrgId && request.provider === selectedProvider,
+  );
+
+  const handleApprove = async () => {
+    if (!selectedRequest) return;
     setSaving(true);
-    
     try {
       const res = await fetch('/api/admin/omnichannel/save', {
         method: 'POST',
@@ -69,22 +87,23 @@ export default function OmnichannelAdminClient({ organizations, initialIntegrati
         body: JSON.stringify({
           organizationId: selectedOrgId,
           provider: selectedProvider,
-          credentials
         })
       });
       if (res.ok) {
-        alert('Integration Approved and Activated Successfully!');
-        setSelectedProvider('');
+        alert('Request approved. The organization can now configure its credentials.');
+        setSelectedOrgId('');
+        setSelectedProvider('WHATSAPP');
         router.refresh();
       } else {
         const errorData = await res.json();
-        alert('Error: ' + errorData.error);
+        alert(errorData.error || 'Failed to approve request.');
       }
     } catch (error) {
       console.error(error);
-      alert('Network Error');
+      alert('Network error while approving request.');
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   };
 
   const selectedOrg = organizations.find(o => o.id === selectedOrgId);
@@ -98,7 +117,7 @@ export default function OmnichannelAdminClient({ organizations, initialIntegrati
           </div>
           <div>
             <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Omnichannel Master Control</h1>
-            <p className="text-sm text-slate-500 dark:text-slate-400">Manage pending requests and social API credentials for clients.</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">Approve integration requests. Organizations configure their own credentials after approval.</p>
           </div>
         </div>
       </div>
@@ -180,15 +199,15 @@ export default function OmnichannelAdminClient({ organizations, initialIntegrati
           </div>
         </div>
 
-        {/* Right Column: Configuration Form */}
+        {/* Right Column: Approval */}
         <div className="lg:col-span-8">
           {selectedOrgId ? (
             <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-white/10 shadow-sm flex flex-col">
               <div className="p-6 border-b border-slate-100 dark:border-white/5 flex items-center justify-between">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                    <Settings className="w-5 h-5 text-indigo-500" />
-                    Configure {providers.find(p => p.id === selectedProvider)?.name}
+                    <CheckCircle2 className="w-5 h-5 text-indigo-500" />
+                    Approve {providers.find(p => p.id === selectedProvider)?.name}
                   </h2>
                   <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                     for <span className="font-bold text-slate-700 dark:text-slate-300">{selectedOrg?.name}</span>
@@ -197,63 +216,28 @@ export default function OmnichannelAdminClient({ organizations, initialIntegrati
               </div>
 
               <div className="p-6 flex-1">
-                <form id="integration-form" onSubmit={handleSave} className="space-y-5">
-                  <div className="bg-indigo-50 dark:bg-indigo-900/20 text-indigo-800 dark:text-indigo-300 p-4 rounded-xl text-sm border border-indigo-100 dark:border-indigo-800/50 flex gap-3">
-                    <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-                    <p>Enter the official API credentials provided by Meta/Provider. These keys will be encrypted securely. <b>Once saved, this will automatically Approve any pending requests and set the status to ACTIVE.</b></p>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Phone Number ID / Page ID</label>
-                    <input 
-                      required
-                      type="text" 
-                      value={credentials.phone_number_id}
-                      onChange={e => setCredentials({...credentials, phone_number_id: e.target.value})}
-                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
-                      placeholder="e.g. 102345678901234"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Permanent Access Token</label>
-                    <textarea 
-                      required
-                      value={credentials.access_token}
-                      onChange={e => setCredentials({...credentials, access_token: e.target.value})}
-                      rows={3}
-                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
-                      placeholder="EAAI..."
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Webhook Verify Token</label>
-                    <input 
-                      required
-                      type="text" 
-                      value={credentials.webhook_secret}
-                      onChange={e => setCredentials({...credentials, webhook_secret: e.target.value})}
-                      className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
-                      placeholder="A secure random string..."
-                    />
-                  </div>
-                </form>
+                <div className="bg-indigo-50 dark:bg-indigo-900/20 text-indigo-800 dark:text-indigo-300 p-4 rounded-xl text-sm border border-indigo-100 dark:border-indigo-800/50 flex gap-3">
+                  <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
+                  <p>
+                    Approval will let the organization enter and securely save its own provider credentials in its
+                    Omnichannel Integrations panel. No credentials are entered or managed here.
+                  </p>
+                </div>
               </div>
 
               <div className="p-6 border-t border-slate-100 dark:border-white/5 bg-slate-50/50 dark:bg-slate-800/50 rounded-b-2xl flex justify-end">
-                <button 
-                  type="submit" 
-                  form="integration-form"
-                  disabled={saving}
+                <button
+                  type="button"
+                  onClick={handleApprove}
+                  disabled={saving || !selectedRequest}
                   className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-sm shadow-indigo-200 dark:shadow-none transition-all flex items-center gap-2 disabled:opacity-50"
                 >
                   {saving ? (
                     <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                   ) : (
-                    <Save className="w-5 h-5" />
+                    <CheckCircle2 className="w-5 h-5" />
                   )}
-                  Save & Approve
+                  {selectedRequest ? 'Approve Request' : 'No Pending Request'}
                 </button>
               </div>
             </div>

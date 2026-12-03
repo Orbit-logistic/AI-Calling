@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
-import { requireOrganizationMember } from '@/lib/authorization';
-
-const prisma = new PrismaClient();
+import { AuthorizationError, requireOrganizationMember } from '@/lib/authorization';
+import { prisma } from '@/lib/db';
 
 export async function GET() {
   try {
@@ -15,11 +13,22 @@ export async function GET() {
 
     const integrations = await prisma.omnichannelIntegration.findMany({
       where: { organizationId },
-      select: { provider: true, isActive: true, status: true }
+      select: { provider: true, isActive: true, status: true },
     });
 
-    return NextResponse.json({ integrations, commerceMinutes: org?.commerceMinutes || 0 });
+    return NextResponse.json({
+      integrations: integrations.map((integration) => ({
+        provider: integration.provider,
+        isActive: integration.isActive,
+        status: integration.status,
+        isConfigured: integration.status === 'ACTIVE' && integration.isActive,
+      })),
+      commerceMinutes: org?.commerceMinutes || 0,
+    });
   } catch (error) {
+    if (error instanceof AuthorizationError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
+    }
     console.error('Fetch Integrations Error:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }
