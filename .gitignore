@@ -32,6 +32,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # deploy (keep local only - key never tracked)
 .deploy/*
@@ -45,3 +46,4 @@ next-env.d.ts
 
 .vercel
 .env*
+!.env.example

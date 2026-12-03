@@ -1,0 +1,351 @@
+'use strict';
+
+/**
+ * RapidX engine: realtime speech-to-speech voice engine for Nexus AI call.
+ *
+ * Replaces the cascaded STT -> LLM -> TTS turn loop with one streaming session:
+ *   caller RTP (G.711 8 kHz) -> 16 kHz PCM -> realtime model -> 24 kHz PCM -> G.711 8 kHz RTP.
+ * The model handles turn detection and barge-in. Transfers and hang-ups arrive as tool calls.
+ *
+ * Backend: Google Gemini Live (see ./live-client.js). Internal only; never surfaced in the UI.
+ */
+const { EventEmitter } = require('events');
+const { LiveClient } = require('./live-client');
+const {
+  FRAME_SAMPLES,
+  decodeG711,
+  encodeG711,
+  upsample8kTo16k,
+  downsampleTo8k,
+} = require('./audio');
+
+const ENGINE_ID = 'rapidx';
+const DEFAULT_MODEL = 'gemini-4-live';
+const DEFAULT_VOICE = 'Kore';
+const READY_TIMEOUT_MS = 8000;
+const TRANSFER_TAG = /\[TRANSFER:([^\]]+)\]/i;
+
+const TOOL_DECLARATIONS = [
+  {
+    name: 'transfer_call',
+    description:
+      'Transfer the caller to a human staff member or department extension. Say a short handoff sentence first, then call this.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        extension: {
+          type: 'STRING',
+          description: 'Target office extension number (for example "100"), or the department name.',
+        },
+        reason: { type: 'STRING', description: 'Short reason for the transfer.' },
+      },
+      required: ['extension'],
+    },
+  },
+  {
+    name: 'end_call',
+    description:
+      'Hang up the call after the conversation is finished and you have said goodbye.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { reason: { type: 'STRING', description: 'Short reason for ending the call.' } },
+    },
+  },
+];
+
+function readRapidXConfig(env = process.env) {
+  return {
+    apiKey: env.RAPIDX_GEMINI_API_KEY || env.GEMINI_API_KEY || '',
+    model: env.RAPIDX_GEMINI_MODEL || DEFAULT_MODEL,
+    voiceName: env.RAPIDX_GEMINI_VOICE || DEFAULT_VOICE,
+    languageCode: env.RAPIDX_LANGUAGE_CODE || undefined,
+    silenceDurationMs: parseInt(env.RAPIDX_SILENCE_MS || '500', 10) || 500,
+    endpoint: env.RAPIDX_LIVE_ENDPOINT || undefined,
+  };
+}
+
+function buildSystemInstruction({ organizationName, knowledgeContext, direction }) {
+  const role =
+    direction === 'OUTBOUND'
+      ? `You are a friendly, professional voice agent calling on behalf of ${organizationName || 'the organization'}.`
+      : `You are a warm, friendly, professional AI receptionist for ${organizationName || 'the organization'}.`;
+  return [
+    `${role} You are speaking with a person on a live phone call.`,
+    "Reply in the Nepali language unless the caller speaks English or another language; then match the caller's language.",
+    'Keep every reply short, clear and conversational, like natural speech on a phone call. Never read out markup, lists, symbols or tags.',
+    'Start replies with a brief natural acknowledgement and vary it.',
+    "Whenever the caller asks about today's notices, announcements, schedules, rules or updates, check the URGENT ACTIVE NOTICE BOARD first and answer from it exactly.",
+    'CALL CONTROL: Where any instruction below says to append [TRANSFER:<ext>], do NOT say the tag. Instead say one short handoff sentence and call the transfer_call tool with that extension. When the conversation is finished and you have said goodbye, call the end_call tool.',
+    knowledgeContext || '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+class RapidXSession extends EventEmitter {
+  /**
+   * @param {object} opts
+   * @param {object} opts.callState  gateway call state (codecPayloadType, history, organizationName, knowledgeContext, direction)
+   * @param {(payload: Buffer) => void} opts.sendFrame  send one 20 ms G.711 payload as RTP
+   * @param {(target: string) => void} [opts.onTransfer]
+   * @param {() => void} [opts.onHangup]
+   * @param {object} [opts.config]  overrides for readRapidXConfig()
+   * @param {Function} [opts.WebSocketImpl]  injectable for tests
+   * @param {Function} [opts.setIntervalImpl] / [opts.clearIntervalImpl] injectable timers
+   */
+  constructor(opts) {
+    super();
+    this.callState = opts.callState;
+    this.sendFrame = opts.sendFrame;
+    this.onTransfer = opts.onTransfer || (() => {});
+    this.onHangup = opts.onHangup || (() => {});
+    this.config = { ...readRapidXConfig(), ...(opts.config || {}) };
+    this.logger = opts.logger || console;
+    this.WebSocketImpl = opts.WebSocketImpl;
+    this.setIntervalImpl = opts.setIntervalImpl || setInterval;
+    this.clearIntervalImpl = opts.clearIntervalImpl || clearInterval;
+    this.setTimeoutImpl = opts.setTimeoutImpl || setTimeout;
+    this.clearTimeoutImpl = opts.clearTimeoutImpl || clearTimeout;
+
+    this.client = null;
+    this.ready = false;
+    this.closed = false;
+    this.failed = false;
+    this.spokeAudio = false;
+    this.queue = []; // Int16Array chunks of 8 kHz PCM awaiting playout
+    this.queuedSamples = 0;
+    this.downsampleCarry = new Int16Array(0);
+    this.userText = '';
+    this.agentText = '';
+    this.modelTurnActive = false;
+    this.pendingAction = null; // { type: 'transfer', target } | { type: 'hangup' }
+    this.pacer = null;
+    this.readyTimer = null;
+  }
+
+  get id() {
+    return ENGINE_ID;
+  }
+
+  start({ greeting } = {}) {
+    if (!this.config.apiKey) {
+      this._fail('missing API key');
+      return this;
+    }
+    const cs = this.callState;
+    this.client = new LiveClient({
+      apiKey: this.config.apiKey,
+      endpoint: this.config.endpoint,
+      WebSocketImpl: this.WebSocketImpl,
+      logger: this.logger,
+    });
+
+    this.client.on('ready', () => {
+      this.ready = true;
+      this.clearTimeoutImpl(this.readyTimer);
+      this.logger.log(`[RapidX ${cs.callId}] session ready`);
+      if (greeting) {
+        this.client.sendText(
+          `[The phone call has just connected.] Greet the caller now by saying exactly this, then wait for them: "${greeting}"`
+        );
+      }
+    });
+    this.client.on('audio', (pcm, rate) => this._enqueueModelAudio(pcm, rate));
+    this.client.on('inputTranscript', (t) => {
+      this.userText += t;
+    });
+    this.client.on('outputTranscript', (t) => {
+      if (this.userText.trim()) this._flushUser();
+      this.agentText += t;
+    });
+    this.client.on('interrupted', () => this._onInterrupted());
+    this.client.on('turnComplete', () => this._onTurnComplete());
+    this.client.on('toolCall', (calls) => this._onToolCalls(calls));
+    this.client.on('goAway', (timeLeft) => {
+      this.logger.warn(`[RapidX ${cs.callId}] backend goAway, timeLeft=${JSON.stringify(timeLeft)}`);
+    });
+    this.client.on('error', (err) => {
+      this.logger.error(`[RapidX ${cs.callId}] socket error: ${err.message}`);
+      if (!this.ready) this._fail(err.message);
+    });
+    this.client.on('close', ({ code, reason, expected }) => {
+      if (expected || this.closed) return;
+      // Read the close reason: 1011 can mean billing/quota, not only a bad request.
+      this._fail(`socket closed ${code}${reason ? `: ${reason}` : ''}`);
+    });
+
+    this.client.connect({
+      model: this.config.model,
+      voiceName: this.config.voiceName,
+      languageCode: this.config.languageCode,
+      silenceDurationMs: this.config.silenceDurationMs,
+      systemInstruction: buildSystemInstruction({
+        organizationName: cs.organizationName,
+        knowledgeContext: cs.knowledgeContext,
+        direction: cs.direction,
+      }),
+      tools: TOOL_DECLARATIONS,
+    });
+
+    this.readyTimer = this.setTimeoutImpl(() => {
+      if (!this.ready) this._fail('realtime session setup timed out');
+    }, READY_TIMEOUT_MS);
+    this.pacer = this.setIntervalImpl(() => this._tick(), 20);
+    return this;
+  }
+
+  /** Feed one RTP audio payload from the caller. */
+  pushCallerRtp(payload, payloadType) {
+    if (this.closed || !this.ready) return;
+    this.pushCallerPcm(decodeG711(payload, payloadType));
+  }
+
+  pushCallerPcm(pcm8k) {
+    if (this.closed || !this.ready) return;
+    this.client.sendAudio(upsample8kTo16k(pcm8k));
+  }
+
+  get isSpeaking() {
+    return this.queuedSamples > 0;
+  }
+
+  _enqueueModelAudio(pcm, rate) {
+    if (this.closed) return;
+    this.modelTurnActive = true;
+    const { pcm8k, carry } = downsampleTo8k(pcm, rate, this.downsampleCarry);
+    this.downsampleCarry = carry;
+    if (pcm8k.length) {
+      this.queue.push(pcm8k);
+      this.queuedSamples += pcm8k.length;
+      this.spokeAudio = true;
+    }
+  }
+
+  _takeFrame() {
+    const frame = new Int16Array(FRAME_SAMPLES);
+    let filled = 0;
+    while (filled < FRAME_SAMPLES && this.queue.length) {
+      const head = this.queue[0];
+      const n = Math.min(FRAME_SAMPLES - filled, head.length);
+      frame.set(head.subarray(0, n), filled);
+      filled += n;
+      if (n === head.length) this.queue.shift();
+      else this.queue[0] = head.subarray(n);
+    }
+    this.queuedSamples -= filled;
+    return filled === 0 ? null : frame; // a short final frame is zero-padded (silence)
+  }
+
+  _tick() {
+    if (this.closed) return;
+    const frame = this._takeFrame();
+    if (frame) {
+      this.sendFrame(encodeG711(frame, this.callState.codecPayloadType));
+      return;
+    }
+    if (this.pendingAction && !this.modelTurnActive) this._runPendingAction();
+  }
+
+  _onInterrupted() {
+    this.queue = [];
+    this.queuedSamples = 0;
+    this.downsampleCarry = new Int16Array(0);
+    if (this.agentText.trim()) this._flushAgent();
+  }
+
+  _onTurnComplete() {
+    this.modelTurnActive = false;
+    if (this.userText.trim()) this._flushUser();
+    if (this.agentText.trim()) this._flushAgent();
+  }
+
+  _flushUser() {
+    const text = this.userText.trim();
+    this.userText = '';
+    if (!text) return;
+    this.callState.history.push({ role: 'user', text });
+    this.logger.log(`[CALL ${this.callState.callId}] Caller (${this.callState.callerId}): ${text}`);
+  }
+
+  _flushAgent() {
+    let text = this.agentText.trim();
+    this.agentText = '';
+    if (!text) return;
+    const tag = TRANSFER_TAG.exec(text);
+    if (tag) {
+      text = text.replace(tag[0], '').trim();
+      if (!this.pendingAction) this.pendingAction = { type: 'transfer', target: tag[1].trim() };
+    }
+    if (!text) return;
+    this.callState.history.push({ role: 'agent', text });
+    this.logger.log(`[CALL ${this.callState.callId}] AI Reply: ${text}`);
+  }
+
+  _onToolCalls(calls) {
+    const responses = [];
+    for (const call of calls) {
+      const args = call.args || {};
+      if (call.name === 'transfer_call' && args.extension) {
+        this.pendingAction = { type: 'transfer', target: String(args.extension) };
+        responses.push({ id: call.id, name: call.name, response: { result: 'transfer started' } });
+      } else if (call.name === 'end_call') {
+        if (!this.pendingAction) this.pendingAction = { type: 'hangup' };
+        responses.push({ id: call.id, name: call.name, response: { result: 'call ending' } });
+      } else {
+        responses.push({ id: call.id, name: call.name, response: { error: 'unknown or invalid tool call' } });
+      }
+    }
+    if (responses.length) this.client.sendToolResponse(responses);
+    // Tool calls end the model's speech for this turn; act once queued audio has played out.
+    this.modelTurnActive = false;
+  }
+
+  _runPendingAction() {
+    const action = this.pendingAction;
+    this.pendingAction = null;
+    if (action.type === 'transfer') {
+      this.logger.log(`[RapidX ${this.callState.callId}] transfer -> ${action.target}`);
+      this.emit('transfer', action.target);
+      this.onTransfer(action.target);
+    } else if (action.type === 'hangup') {
+      this.logger.log(`[RapidX ${this.callState.callId}] agent ended call`);
+      this.emit('hangup');
+      this.onHangup();
+    }
+  }
+
+  _fail(reason) {
+    if (this.failed || this.closed) return;
+    this.failed = true;
+    this.logger.error(`[RapidX ${this.callState.callId}] engine failed: ${reason}`);
+    const spokeAudio = this.spokeAudio;
+    this.close();
+    this.emit('failed', { reason, spokeAudio });
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.clearIntervalImpl(this.pacer);
+    this.clearTimeoutImpl(this.readyTimer);
+    this._onTurnComplete();
+    this.queue = [];
+    this.queuedSamples = 0;
+    if (this.client) this.client.close();
+  }
+}
+
+function createRapidXSession(opts) {
+  return new RapidXSession(opts);
+}
+
+module.exports = {
+  ENGINE_ID,
+  DEFAULT_MODEL,
+  DEFAULT_VOICE,
+  TOOL_DECLARATIONS,
+  RapidXSession,
+  createRapidXSession,
+  readRapidXConfig,
+  buildSystemInstruction,
+};
