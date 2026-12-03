@@ -5,6 +5,7 @@ import { ACTIVATION_CODE_TTL_MS } from '@/lib/auth/activation-code';
 import { prisma } from '@/lib/db';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const PASSWORD_SETUP_TTL_MS = Math.max(ACTIVATION_CODE_TTL_MS, 60 * 60 * 1000);
 
 export async function POST(req: Request) {
   try {
@@ -38,7 +39,7 @@ export async function POST(req: Request) {
       pending.status !== 'APPROVED' ||
       pending.email.toLowerCase() !== email.toLowerCase() ||
       !pending.activationCodeVerifiedAt ||
-      pending.activationCodeVerifiedAt.getTime() < Date.now() - ACTIVATION_CODE_TTL_MS
+      pending.activationCodeVerifiedAt.getTime() < Date.now() - PASSWORD_SETUP_TTL_MS
     ) {
       return NextResponse.json(
         { error: 'Verify your 6-digit OTP before setting your password.' },
@@ -46,10 +47,40 @@ export async function POST(req: Request) {
       );
     }
 
-    // Colleague invite links directly to organizationId; org signup looks up org by companyName
-    const org = pending.organizationId
+    const isColleagueInvite = Boolean(
+      pending.invitedById || (pending.organizationId && pending.assignedRole !== Role.ORGANIZATION_ADMIN),
+    );
+    const cleanCompanyName = pending.companyName?.trim() || '';
+
+    // Colleague invite links directly to organizationId; org signup checks id, case-insensitive name, or provisions org
+    let org = pending.organizationId
       ? await prisma.organization.findUnique({ where: { id: pending.organizationId } })
-      : await prisma.organization.findFirst({ where: { name: pending.companyName } });
+      : null;
+
+    if (!org && cleanCompanyName) {
+      org = await prisma.organization.findFirst({
+        where: {
+          name: {
+            equals: cleanCompanyName,
+            mode: 'insensitive',
+          },
+        },
+      });
+    }
+
+    if (!org && !isColleagueInvite && !pending.organizationId) {
+      const fallbackOrgName =
+        cleanCompanyName ||
+        `${pending.firstName} ${pending.lastName}`.trim() ||
+        pending.email.split('@')[0] ||
+        'New Organization';
+      org = await prisma.organization.create({
+        data: {
+          name: fallbackOrgName,
+          isActive: true,
+        },
+      });
+    }
 
     if (!org) {
       return NextResponse.json({ error: 'Organization not found' }, { status: 400 });
@@ -114,7 +145,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Could not resolve Supabase user ID.' }, { status: 500 });
     }
 
-    const targetRole = pending.organizationId ? pending.assignedRole : Role.ORGANIZATION_ADMIN;
+    const targetRole = isColleagueInvite ? pending.assignedRole : Role.ORGANIZATION_ADMIN;
     const cleanPhone = pending.phone?.trim() || '';
     let safePhone: string | undefined;
     if (cleanPhone) {
@@ -133,8 +164,8 @@ export async function POST(req: Request) {
       organizationId: org.id,
       jobTitle: pending.jobTitle || null,
       department: pending.department || null,
-      allowedModules: pending.organizationId ? pending.allowedModules : [],
-      restrictModules: pending.organizationId ? pending.restrictModules : false,
+      allowedModules: isColleagueInvite ? pending.allowedModules : [],
+      restrictModules: isColleagueInvite ? pending.restrictModules : false,
       ...(safePhone ? { phone: safePhone } : {}),
     };
 
@@ -158,11 +189,12 @@ export async function POST(req: Request) {
       console.error('Failed to auto-confirm email:', dbErr);
     }
 
-    // Mark pending registration as completed so it can't be used again
+    // Mark pending registration as completed and permanently link its organization
     await prisma.pendingRegistration.update({
       where: { id: pendingId },
       data: {
         status: 'COMPLETED',
+        organizationId: org.id,
         activationCodeHash: null,
         activationCodeExpiresAt: null,
         activationCodeAttempts: 0,

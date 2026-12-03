@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
+import { Role } from '@prisma/client';
 import { ACTIVATION_CODE_TTL_MS } from '@/lib/auth/activation-code';
 import { prisma } from '@/lib/db';
+
+const PASSWORD_SETUP_TTL_MS = Math.max(ACTIVATION_CODE_TTL_MS, 60 * 60 * 1000);
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -20,6 +23,7 @@ export async function GET(req: Request) {
         department: true,
         assignedRole: true,
         organizationId: true,
+        invitedById: true,
         status: true,
         activationCodeVerifiedAt: true,
       },
@@ -40,7 +44,11 @@ export async function GET(req: Request) {
 
     const otpVerified = Boolean(
       pending.activationCodeVerifiedAt &&
-        pending.activationCodeVerifiedAt.getTime() >= Date.now() - ACTIVATION_CODE_TTL_MS,
+        pending.activationCodeVerifiedAt.getTime() >= Date.now() - PASSWORD_SETUP_TTL_MS,
+    );
+
+    const isColleagueInvite = Boolean(
+      pending.invitedById || (pending.organizationId && pending.assignedRole !== Role.ORGANIZATION_ADMIN),
     );
 
     return NextResponse.json({
@@ -52,7 +60,7 @@ export async function GET(req: Request) {
         jobTitle: pending.jobTitle,
         department: pending.department,
         assignedRole: pending.assignedRole,
-        isColleagueInvite: Boolean(pending.organizationId),
+        isColleagueInvite,
         otpVerified,
       },
     });

@@ -6,7 +6,7 @@ const { createUserMock, createClientMock, prismaMock } = vi.hoisted(() => ({
   createClientMock: vi.fn(),
   prismaMock: {
     pendingRegistration: { findUnique: vi.fn(), update: vi.fn() },
-    organization: { findUnique: vi.fn(), findFirst: vi.fn() },
+    organization: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
     user: { findUnique: vi.fn(), upsert: vi.fn() },
     $queryRaw: vi.fn(),
     $executeRaw: vi.fn(),
@@ -79,6 +79,59 @@ describe('/api/auth/activate', () => {
         create: expect.objectContaining({
           id: '11111111-1111-4111-8111-111111111111',
           organizationId: 'org-1',
+          role: Role.ORGANIZATION_ADMIN,
+        }),
+      }),
+    );
+  });
+
+  it('auto-provisions missing Organization for approved signup instead of failing with Organization not found', async () => {
+    prismaMock.pendingRegistration.findUnique.mockResolvedValue({
+      id: 'pending-roshan',
+      firstName: 'Roshan',
+      lastName: 'siwakoti',
+      email: 'roshansiwakoti39@gmail.com',
+      phone: '9862237606',
+      companyName: 'changunarayan Municipality',
+      jobTitle: 'it officer',
+      department: null,
+      status: 'APPROVED',
+      organizationId: null,
+      invitedById: null,
+      assignedRole: Role.ORGANIZATION_ADMIN,
+      allowedModules: [],
+      restrictModules: false,
+      activationCodeVerifiedAt: new Date(),
+    });
+    prismaMock.organization.findFirst.mockResolvedValue(null);
+    prismaMock.organization.create.mockResolvedValue({
+      id: 'org-created-1',
+      name: 'changunarayan Municipality',
+    });
+
+    const res = await POST(
+      new Request('http://localhost/api/auth/activate', {
+        method: 'POST',
+        body: JSON.stringify({
+          pendingId: 'pending-roshan',
+          email: 'roshansiwakoti39@gmail.com',
+          password: 'SecurePassword123',
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ success: true });
+    expect(prismaMock.organization.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        name: 'changunarayan Municipality',
+        isActive: true,
+      }),
+    });
+    expect(prismaMock.user.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          organizationId: 'org-created-1',
           role: Role.ORGANIZATION_ADMIN,
         }),
       }),

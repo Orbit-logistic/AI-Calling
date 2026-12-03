@@ -19,7 +19,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const finalCompanyName = companyName || pending.companyName;
+    const finalCompanyName = (companyName || pending.companyName || '').trim() || 'New Organization';
     const startingMinutes = parseInt(initialMinutes) || 0;
     const activation = createActivationCode(pending.id);
 
@@ -42,15 +42,25 @@ export async function POST(req: Request) {
       );
     }
 
-    // Create the Organization with settings
-    const org = await prisma.organization.create({
-      data: {
-        name: finalCompanyName,
-        isActive: true,
-        isOmnichannelActive: Boolean(isOmnichannelActive),
-        isCommerceActive: Boolean(isCommerceActive),
-        commerceMinutes: isCommerceActive ? 500 : 0
-      }
+    // Reuse an existing org with matching name (case-insensitive) or create a new Organization
+    let org = await prisma.organization.findFirst?.({
+      where: { name: { equals: finalCompanyName, mode: 'insensitive' } },
+    });
+    if (!org) {
+      org = await prisma.organization.create({
+        data: {
+          name: finalCompanyName,
+          isActive: true,
+          isOmnichannelActive: Boolean(isOmnichannelActive),
+          isCommerceActive: Boolean(isCommerceActive),
+          commerceMinutes: isCommerceActive ? 500 : 0
+        }
+      });
+    }
+
+    await prisma.pendingRegistration.update?.({
+      where: { id },
+      data: { organizationId: org.id },
     });
 
     // Preserve the visitor's chosen Pricing / Trial plan in WebhookEvent billing request log
