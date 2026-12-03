@@ -3,8 +3,8 @@ FROM node:20-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
-RUN npx prisma generate
 COPY . .
+RUN npx prisma generate
 RUN npm run build
 
 # Production stage: minimal image running `next start`
