@@ -17,27 +17,22 @@ export async function resolveVoicePipeline(organizationId: string) {
   const sttNode = orgNodes.find(n => n.nodeType === 'STT');
   const ttsNode = orgNodes.find(n => n.nodeType === 'TTS');
 
-  if (!llmNode || !sttNode || !ttsNode) {
+  const realtimeNode = orgNodes.find(n => n.nodeType === 'REALTIME');
+
+  if (!realtimeNode && (!llmNode || !sttNode || !ttsNode)) {
     throw new Error(`Incomplete AI Pipeline configured for Organization: ${organizationId}. Please contact Super Admin.`);
   }
 
   // Return the resolved pipeline connection details.
   // The actual voice engine (FreeSWITCH/Asterisk via WebRTC) will use these credentials.
+  const pick = (n: typeof llmNode) =>
+    n ? { provider: n.nodeName, baseUrl: n.baseUrl, modelId: n.modelId } : null;
+
   return {
-    llm: {
-      provider: llmNode.nodeName,
-      baseUrl: llmNode.baseUrl,
-      modelId: llmNode.modelId,
-    },
-    stt: {
-      provider: sttNode.nodeName,
-      baseUrl: sttNode.baseUrl,
-      modelId: sttNode.modelId,
-    },
-    tts: {
-      provider: ttsNode.nodeName,
-      baseUrl: ttsNode.baseUrl,
-      modelId: ttsNode.modelId,
-    }
+    // Set when the client has a Nexus engine assigned; the SIP gateway then runs calls on it.
+    realtime: pick(realtimeNode),
+    llm: pick(llmNode),
+    stt: pick(sttNode),
+    tts: pick(ttsNode),
   };
 }

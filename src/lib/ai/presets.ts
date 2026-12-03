@@ -85,11 +85,12 @@ export function resolveSelectValueForAssignedNode(
   globalNodes: SavedGlobalNodeSummary[]
 ): string {
   if (!assigned) return '';
-  const globalMatch = globalNodes.find(
-    (g) =>
-      g.category === assigned.nodeType &&
-      (g.providerName === assigned.nodeName || g.baseUrl === assigned.baseUrl)
-  );
+  // Prefer the node with the same name: several nodes of one type can share a base URL
+  // (every Nexus engine node uses the same internal address).
+  const sameType = globalNodes.filter((g) => g.category === assigned.nodeType);
+  const globalMatch =
+    sameType.find((g) => g.providerName === assigned.nodeName) ||
+    sameType.find((g) => g.baseUrl === assigned.baseUrl);
   if (globalMatch) return globalMatch.id;
 
   const presetMatch = AI_ENGINE_PRESETS.find(
@@ -101,6 +102,7 @@ export function resolveSelectValueForAssignedNode(
 }
 
 export function inferBotProviderFromAssignedNodes(nodes: AssignedOrgNodeSummary[]): string {
+  if (nodes.some((n) => n.nodeType === 'REALTIME')) return 'RAPIDX';
   const combined = nodes.map((n) => `${n.nodeName} ${n.baseUrl}`).join(' ').toLowerCase();
   if (combined.includes('dialogflow')) return 'DIALOGFLOW';
   if (combined.includes('googleapis.com') || combined.includes('google') || combined.includes('gemini')) {
