@@ -21,7 +21,7 @@ export default async function BillingConfigPage() {
             eventType: { in: ['BILLING_PLAN_REQUEST', 'PAYMENT_PAYPAL', 'PAYMENT_FONEPAY'] },
           },
           orderBy: { createdAt: 'desc' },
-          take: 8,
+          take: 20,
         },
       },
       orderBy: { createdAt: 'desc' },

@@ -10,7 +10,7 @@ import {
 } from '@/lib/billing/entitlements';
 
 interface UnlockBody {
-  action?: 'TOGGLE_MODULE' | 'SET_STRICT_LOCK' | 'APPROVE_REQUEST';
+  action?: 'TOGGLE_MODULE' | 'SET_STRICT_LOCK' | 'APPROVE_REQUEST' | 'REJECT_REQUEST';
   organizationId?: string;
   moduleSlug?: NexusModuleSlug;
   unlock?: boolean;
@@ -98,7 +98,9 @@ export async function POST(req: Request) {
           : NEXUS_MODULES.slice(0, 3).map((m) => m.slug);
 
       const minutesToAdd =
-        Number(body.addMinutes) || Number(payload.creditsMinutes) || 0;
+        body.addMinutes !== undefined && !Number.isNaN(Number(body.addMinutes))
+          ? Math.max(0, Number(body.addMinutes))
+          : Number(payload.creditsMinutes) || 0;
 
       await prisma.webhookEvent.update({
         where: { id: event.id },
@@ -148,6 +150,38 @@ export async function POST(req: Request) {
         },
       });
 
+      const updated = await getOrganizationEntitlements(organizationId);
+      return NextResponse.json({ success: true, entitlements: updated });
+    }
+
+    if (body.action === 'REJECT_REQUEST' && body.webhookEventId) {
+      const event = await prisma.webhookEvent.findUnique({
+        where: { id: body.webhookEventId },
+      });
+      if (!event || event.organizationId !== organizationId) {
+        return NextResponse.json({ error: 'Request record not found' }, { status: 404 });
+      }
+      const payload = (event.payload as Record<string, unknown>) || {};
+      await prisma.webhookEvent.update({
+        where: { id: event.id },
+        data: {
+          status: 'REJECTED',
+          responseCode: 403,
+          payload: {
+            ...payload,
+            rejectedBy: admin.email,
+            rejectedAt: new Date().toISOString(),
+          },
+        },
+      });
+      await prisma.superAdminAuditLog.create({
+        data: {
+          superAdminId: admin.id,
+          targetOrgId: organizationId,
+          action: 'REJECT_UNLOCK_REQUEST',
+          details: { webhookEventId: event.id },
+        },
+      });
       const updated = await getOrganizationEntitlements(organizationId);
       return NextResponse.json({ success: true, entitlements: updated });
     }

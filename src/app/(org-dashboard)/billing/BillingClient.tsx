@@ -348,24 +348,31 @@ export default function BillingClient({
 
   const handleRequestManualUnlock = async () => {
     setBusyAction('manual-req');
-    const res = await fetch('/api/org/billing/plan-request', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        planName: selectedNames,
-        suite: 'Custom Service Selection',
-        billingCycle: 'monthly',
-        country: currency === 'NPR' ? 'NP' : 'US',
-        currency,
-        priceLabel: currency === 'NPR' ? `रू ${selectedNpr.toLocaleString()}/mo` : `$${selectedUsd}/mo`,
-        selectedModules,
-      }),
-    });
-    const out = await res.json();
-    setBusyAction(null);
-    if (out.success) {
-      setPlanRequest(out.planRequest);
-      setToast(`Request sent to Super Admin for: ${selectedNames}.`);
+    setToast(null);
+    try {
+      const res = await fetch('/api/org/billing/plan-request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          planName: selectedNames,
+          suite: 'Custom Service Selection',
+          billingCycle: 'monthly',
+          country: currency === 'NPR' ? 'NP' : 'US',
+          currency,
+          priceLabel: currency === 'NPR' ? `रू ${selectedNpr.toLocaleString()}/mo` : `$${selectedUsd}/mo`,
+          creditsMinutes: selectedCredits,
+          selectedModules,
+        }),
+      });
+      const out = await res.json();
+      if (out.success) {
+        setPlanRequest(out.planRequest);
+        setToast(`Request sent to Super Admin for: ${selectedNames}. Super Admin will review and unlock these services.`);
+      } else {
+        setToast(out.error || 'Could not submit request to Super Admin.');
+      }
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -600,43 +607,32 @@ export default function BillingClient({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              disabled={busyAction !== null}
-              onClick={handleInitiateFonepay}
-              className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-rose-600 to-red-600 hover:opacity-95 text-white text-xs font-black inline-flex items-center gap-2 shadow-md disabled:opacity-60"
+              disabled
+              title="Online Fonepay payments are disabled until live setup. Send a request to Super Admin instead."
+              className="px-4 py-2.5 rounded-2xl bg-rose-100/80 border border-rose-200 text-rose-800/70 text-xs font-black inline-flex items-center gap-2 cursor-not-allowed opacity-75"
             >
               <QrCode className="w-4 h-4 shrink-0" />
-              <span>
-                {busyAction === 'fonepay'
-                  ? 'Generating QR...'
-                  : gateways?.fonepay.enabled
-                    ? 'Pay via Fonepay (Nepal रू)'
-                    : 'Fonepay Setup Pending'}
-              </span>
+              <span>Pay via Fonepay (Coming Soon)</span>
             </button>
 
             <button
               type="button"
-              disabled={busyAction !== null}
-              onClick={handlePayWithPayPal}
-              className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[#0070ba] to-[#003087] hover:opacity-95 text-white text-xs font-black inline-flex items-center gap-2 shadow-md disabled:opacity-60"
+              disabled
+              title="Online PayPal payments are disabled until live setup. Send a request to Super Admin instead."
+              className="px-4 py-2.5 rounded-2xl bg-sky-100/80 border border-sky-200 text-sky-900/70 text-xs font-black inline-flex items-center gap-2 cursor-not-allowed opacity-75"
             >
               <Globe2 className="w-4 h-4 shrink-0" />
-              <span>
-                {busyAction === 'paypal'
-                  ? 'Connecting PayPal...'
-                  : gateways?.paypal.enabled
-                    ? 'Pay via PayPal (Global USD)'
-                    : 'PayPal Setup Pending'}
-              </span>
+              <span>Pay via PayPal (Coming Soon)</span>
             </button>
 
             <button
               type="button"
               disabled={busyAction !== null}
               onClick={handleRequestManualUnlock}
-              className="px-4 py-2.5 rounded-2xl bg-white border border-purple-300 text-purple-900 hover:bg-purple-50 text-xs font-black"
+              className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-purple-700 to-violet-700 hover:opacity-95 text-white text-xs font-black inline-flex items-center gap-2 shadow-md disabled:opacity-60"
             >
-              {busyAction === 'manual-req' ? 'Sending...' : 'Request Admin Manual Unlock'}
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{busyAction === 'manual-req' ? 'Sending...' : 'Request Unlock from Super Admin'}</span>
             </button>
           </div>
         </div>

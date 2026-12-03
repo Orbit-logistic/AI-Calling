@@ -15,6 +15,7 @@ interface PlanRequestBody {
   country?: string;
   currency?: string;
   priceLabel?: string;
+  creditsMinutes?: number;
   selectedModules?: NexusModuleSlug[];
 }
 
@@ -100,6 +101,7 @@ export async function POST(req: Request) {
       country: body.country?.trim() || 'NP',
       currency: body.currency?.trim() || 'NPR',
       priceLabel: body.priceLabel?.trim() || '',
+      creditsMinutes: Number(body.creditsMinutes) > 0 ? Number(body.creditsMinutes) : 0,
       selectedModules: mappedModules,
       requestedByEmail: auth.user.email || '',
       requestedAt: new Date().toISOString(),

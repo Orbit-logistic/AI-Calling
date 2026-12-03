@@ -60,6 +60,15 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const auth = await requireOrganizationMember();
+    if (process.env.ENABLE_SELF_SERVICE_PAYMENTS !== 'true') {
+      return NextResponse.json(
+        {
+          error:
+            'Online self-checkout (Fonepay / PayPal) is currently disabled. Please click Request Unlock from Super Admin.',
+        },
+        { status: 403 }
+      );
+    }
     const body = (await req.json()) as CheckoutBody;
     const modules = sanitizeModules(body.modules);
     const planName =

@@ -12,12 +12,15 @@ import {
   Coins,
   CreditCard,
   Globe2,
+  Inbox,
   Lock,
   PlusCircle,
   QrCode,
   Save,
+  Search,
   ShieldCheck,
   Unlock,
+  XCircle,
 } from 'lucide-react';
 import type { NexusModuleDef, NexusModuleSlug } from '@/lib/billing/entitlements';
 
@@ -88,6 +91,97 @@ export default function BillingListClient({
 }) {
   const router = useRouter();
   const [expandedOrg, setExpandedOrg] = useState<string | null>(orgs[0]?.id || null);
+  const [orgSearch, setOrgSearch] = useState('');
+  const [requestFeedback, setRequestFeedback] = useState<string | null>(null);
+  const [requestBusyId, setRequestBusyId] = useState<string | null>(null);
+  const [requestModulesMap, setRequestModulesMap] = useState<Record<string, NexusModuleSlug[]>>({});
+  const [requestMinutesMap, setRequestMinutesMap] = useState<Record<string, string>>({});
+
+  const pendingRequests = orgs.flatMap((org) =>
+    (org.webhookEvents || [])
+      .filter((ev) => ev.status === 'PENDING')
+      .map((ev) => ({ org, ev }))
+  );
+
+  const getModulesForRequest = (evId: string, payload: Record<string, unknown>): NexusModuleSlug[] => {
+    if (requestModulesMap[evId]) return requestModulesMap[evId];
+    if (Array.isArray(payload.selectedModules)) {
+      return payload.selectedModules as NexusModuleSlug[];
+    }
+    return [];
+  };
+
+  const toggleRequestModule = (evId: string, payload: Record<string, unknown>, slug: NexusModuleSlug) => {
+    const current = getModulesForRequest(evId, payload);
+    const next = current.includes(slug) ? current.filter((s) => s !== slug) : [...current, slug];
+    setRequestModulesMap((prev) => ({ ...prev, [evId]: next }));
+  };
+
+  const handleGlobalApproveRequest = async (
+    orgId: string,
+    evId: string,
+    payload: Record<string, unknown>
+  ) => {
+    const selected = getModulesForRequest(evId, payload);
+    if (selected.length === 0) {
+      setRequestFeedback('Select at least one feature/module before approving.');
+      return;
+    }
+    const minsStr = requestMinutesMap[evId];
+    const addMinutes =
+      minsStr !== undefined ? Math.max(0, Number(minsStr) || 0) : Number(payload.creditsMinutes) || 0;
+
+    setRequestBusyId(evId);
+    setRequestFeedback(null);
+    try {
+      const res = await fetch('/api/admin/billing/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'APPROVE_REQUEST',
+          organizationId: orgId,
+          webhookEventId: evId,
+          modules: selected,
+          addMinutes,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setRequestFeedback(data.error || 'Could not approve request.');
+        return;
+      }
+      setRequestFeedback(`Approved & unlocked ${selected.length} feature(s)!`);
+      router.refresh();
+    } finally {
+      setRequestBusyId(null);
+    }
+  };
+
+  const handleGlobalRejectRequest = async (orgId: string, evId: string) => {
+    setRequestBusyId(evId);
+    setRequestFeedback(null);
+    try {
+      const res = await fetch('/api/admin/billing/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'REJECT_REQUEST',
+          organizationId: orgId,
+          webhookEventId: evId,
+        }),
+      });
+      if (res.ok) {
+        setRequestFeedback('Request marked as rejected.');
+        router.refresh();
+      }
+    } finally {
+      setRequestBusyId(null);
+    }
+  };
+
+  const filteredOrgs = orgs.filter((o) =>
+    o.name.toLowerCase().includes(orgSearch.trim().toLowerCase())
+  );
 
   // Gateway settings state
   const [ppEnabled, setPpEnabled] = useState(initialGateways.paypal.enabled);
@@ -147,6 +241,142 @@ export default function BillingListClient({
 
   return (
     <div className="space-y-8">
+      {/* Top-Level Pending Feature Unlock Requests Queue */}
+      <div className="crystal-glass-box rounded-3xl p-6 space-y-4 border-2 border-purple-400/40">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-purple-900/10 pb-3.5">
+          <div>
+            <h2 className="text-lg font-black text-[#1e1b4b] flex items-center gap-2">
+              <Inbox className="w-5 h-5 text-purple-700" />
+              Pending Feature Unlock Requests ({pendingRequests.length})
+            </h2>
+            <p className="text-xs font-medium text-purple-950/70 mt-0.5">
+              Organizations requesting feature unlocks appear here. Pick exact modules to unlock and click Approve.
+            </p>
+          </div>
+          {pendingRequests.length > 0 && (
+            <span className="px-3 py-1 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-xs font-black">
+              {pendingRequests.length} Awaiting Super Admin
+            </span>
+          )}
+        </div>
+
+        {requestFeedback && (
+          <div className="rounded-xl bg-purple-50 border border-purple-200 px-4 py-2.5 text-xs font-bold text-purple-900 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{requestFeedback}</span>
+          </div>
+        )}
+
+        {pendingRequests.length === 0 ? (
+          <div className="rounded-2xl bg-white/70 border border-purple-100 p-6 text-center text-xs font-semibold text-purple-950/65">
+            No pending unlock requests right now. Use the Organization cards below to manually toggle any organization&apos;s features anytime.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {pendingRequests.map(({ org, ev }) => {
+              const pl = (ev.payload as Record<string, unknown>) || {};
+              const pickedMods = getModulesForRequest(ev.id, pl);
+              const defaultMins =
+                requestMinutesMap[ev.id] !== undefined
+                  ? requestMinutesMap[ev.id]
+                  : String(Number(pl.creditsMinutes) || 0);
+              return (
+                <div
+                  key={ev.id}
+                  className="rounded-2xl bg-white/90 border border-purple-200 p-5 space-y-4 shadow-sm"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-base font-black text-[#1e1b4b]">{org.name}</span>
+                        <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-black">
+                          PENDING APPROVAL
+                        </span>
+                      </div>
+                      <div className="text-xs font-bold text-purple-900 mt-0.5">
+                        Requested: {String(pl.planName || ev.eventType)}{' '}
+                        {pl.priceLabel ? `(${String(pl.priceLabel)})` : ''}
+                      </div>
+                      <div className="text-[11px] font-medium text-purple-950/65 mt-0.5">
+                        {pl.requestedByEmail ? `By: ${String(pl.requestedByEmail)} • ` : ''}
+                        {new Date(ev.createdAt).toLocaleString()}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <label className="text-[11px] font-bold text-purple-950/75 flex items-center gap-1.5">
+                        <span>Add Minutes:</span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={defaultMins}
+                          onChange={(e) =>
+                            setRequestMinutesMap((prev) => ({ ...prev, [ev.id]: e.target.value }))
+                          }
+                          className="w-24 rounded-lg border border-purple-200 bg-white px-2.5 py-1.5 text-xs font-bold text-[#1e1b4b]"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Feature checkboxes Super Admin can tailor before approving */}
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-purple-950/65">
+                      Select Features to Unlock for {org.name}:
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {modulesCatalog.map((mod) => {
+                        const checked = pickedMods.includes(mod.slug);
+                        return (
+                          <label
+                            key={mod.slug}
+                            className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                              checked
+                                ? 'bg-purple-50 border-purple-500 text-[#1e1b4b]'
+                                : 'bg-white border-purple-100 text-purple-950/65'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleRequestModule(ev.id, pl, mod.slug)}
+                              className="accent-purple-700 w-3.5 h-3.5"
+                            />
+                            <span className="truncate">{mod.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={requestBusyId === ev.id}
+                      onClick={() => handleGlobalRejectRequest(org.id, ev.id)}
+                      className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-black inline-flex items-center gap-1.5"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      Reject
+                    </button>
+                    <Button
+                      type="button"
+                      disabled={requestBusyId === ev.id}
+                      onClick={() => handleGlobalApproveRequest(org.id, ev.id, pl)}
+                      className="bg-gradient-to-r from-purple-700 to-violet-700 text-white text-xs font-black px-5 py-2 rounded-xl shadow-md"
+                    >
+                      {requestBusyId === ev.id
+                        ? 'Unlocking...'
+                        : `Approve & Unlock (${pickedMods.length})`}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Payment Gateways Configuration Panel (PayPal Outside Nepal + Fonepay Inside Nepal) */}
       <form
         onSubmit={handleSaveGateways}
@@ -351,7 +581,22 @@ export default function BillingListClient({
 
       {/* Organizations List: Payment Requests, Packages & Manual Service Lock/Unlock */}
       <div className="space-y-4">
-        {orgs.map((org) => {
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-lg font-black text-[#1e1b4b]">
+            Organizations Feature Access &amp; Billing ({filteredOrgs.length})
+          </h2>
+          <div className="relative w-full sm:w-72">
+            <Search className="w-4 h-4 text-purple-700/60 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={orgSearch}
+              onChange={(e) => setOrgSearch(e.target.value)}
+              placeholder="Search organization..."
+              className="w-full rounded-xl border border-purple-200 bg-white/90 pl-9 pr-3 py-2 text-xs font-semibold text-[#1e1b4b] outline-none focus:ring-2 focus:ring-purple-500/30"
+            />
+          </div>
+        </div>
+        {filteredOrgs.map((org) => {
           const pendingCount = (org.webhookEvents || []).filter((e) => e.status === 'PENDING').length;
           return (
             <div

@@ -1,10 +1,10 @@
 export const dynamic = "force-dynamic";
 import { requireSuperAdmin } from "@/lib/authorization";
-import { PrismaClient } from "@prisma/client";
+import { getOrganizationEntitlements, NEXUS_MODULES } from "@/lib/billing/entitlements";
+import { prisma } from "@/lib/db";
 import AdjustBalanceClient from "./AdjustBalanceClient";
+import OrgEntitlementsClient from "./OrgEntitlementsClient";
 import { Database, Phone, Link2, UserCircle } from "lucide-react";
-
-const prisma = new PrismaClient();
 
 export default async function OrgDetailPage(props: { params: Promise<{ id: string }> }) {
   await requireSuperAdmin();
@@ -23,14 +23,16 @@ export default async function OrgDetailPage(props: { params: Promise<{ id: strin
 
   if (!org) return <div>Org not found</div>;
 
-  const sipMappings = await prisma.phoneNumberMapping.findMany({
-    where: { organizationId: org.id }
-  });
-
-  const clientDetails = await prisma.pendingRegistration.findFirst({
-    where: { companyName: org.name, status: { in: ["COMPLETED", "APPROVED"] } },
-    orderBy: { createdAt: "desc" }
-  });
+  const [sipMappings, clientDetails, entitlements] = await Promise.all([
+    prisma.phoneNumberMapping.findMany({
+      where: { organizationId: org.id },
+    }),
+    prisma.pendingRegistration.findFirst({
+      where: { companyName: org.name, status: { in: ["COMPLETED", "APPROVED"] } },
+      orderBy: { createdAt: "desc" },
+    }),
+    getOrganizationEntitlements(org.id),
+  ]);
 
   return (
     <div className="p-8 space-y-8">
@@ -120,6 +122,12 @@ export default async function OrgDetailPage(props: { params: Promise<{ id: strin
           )}
         </div>
       </div>
+
+      <OrgEntitlementsClient
+        organizationId={org.id}
+        initialEntitlements={entitlements}
+        modulesCatalog={NEXUS_MODULES}
+      />
     </div>
   );
 }

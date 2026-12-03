@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -11,9 +11,7 @@ import {
   Lock,
   QrCode,
   Sparkles,
-  X,
 } from 'lucide-react';
-import { Button } from '@/components/Button';
 import { SocialChannelIconsRow } from '@/components/public/SocialChannelIcons';
 import type { NexusModuleSlug } from '@/lib/billing/entitlements';
 
@@ -363,38 +361,9 @@ export function InDashboardPackageUpgrade({
     pkgDef.tiers.find((t) => t.popular) || pkgDef.tiers[0]
   );
 
-  const [gateways, setGateways] = useState<{
-    paypal: { enabled: boolean; mode: string; paypalEmailOrLink: string };
-    fonepay: { enabled: boolean; mode: string; autoVerifySandbox: boolean; merchantName: string };
-  } | null>(null);
-
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-
-  const [fonepayModal, setFonepayModal] = useState<{
-    prn: string;
-    totalNpr: number;
-    merchantCode: string;
-    merchantName: string;
-    bankDetails: string;
-    autoVerifySandbox: boolean;
-  } | null>(null);
-  const [fonepayRef, setFonepayRef] = useState('');
-
-  const [paypalDirectModal, setPaypalDirectModal] = useState<{
-    paypalEmailOrLink: string;
-    totalUsd: number;
-  } | null>(null);
-  const [paypalRef, setPaypalRef] = useState('');
-
-  useEffect(() => {
-    fetch('/api/org/payments/checkout')
-      .then((r) => r.json())
-      .then((gw) => {
-        if (gw?.paypal) setGateways(gw);
-      })
-      .catch(() => {});
-  }, []);
+  const [requestedTierName, setRequestedTierName] = useState<string | null>(null);
 
   const country = COUNTRIES.find((c) => c.code === countryCode) || COUNTRIES[0];
 
@@ -417,141 +386,35 @@ export function InDashboardPackageUpgrade({
     return `${country.symbol}${val.toLocaleString()}`;
   };
 
-  const handlePayFonepay = async () => {
-    const amountNpr = getNprForTier(selectedTier) || 3500;
-    setBusy('fonepay');
-    setToast(null);
-    try {
-      const res = await fetch('/api/org/payments/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'FONEPAY_INITIATE',
-          modules: [moduleSlug],
-          planName: `${selectedTier.name} (${billingCycle})`,
-          amountNpr,
-          creditsMinutes: selectedTier.minutesIncluded,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setToast(data.error || 'Fonepay is not enabled yet. Super Admin can enable it in /admin/billing or click Request Manual Activation below.');
-        return;
-      }
-      setFonepayModal(data);
-      setFonepayRef(data.autoVerifySandbox ? data.prn : '');
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handleConfirmFonepay = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!fonepayModal) return;
-    setBusy('fonepay-verify');
-    const res = await fetch('/api/org/payments/checkout', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'FONEPAY_VERIFY',
-        modules: [moduleSlug],
-        planName: `${selectedTier.name} (${billingCycle})`,
-        amountNpr: fonepayModal.totalNpr,
-        creditsMinutes: selectedTier.minutesIncluded,
-        prn: fonepayModal.prn,
-        transactionRef: fonepayRef.trim() || fonepayModal.prn,
-      }),
-    });
-    const out = await res.json();
-    setBusy(null);
-    setFonepayModal(null);
-    if (out.autoUnlocked) {
-      window.location.reload();
-    } else if (out.pendingApproval) {
-      setToast('Fonepay payment reference submitted! Super Admin will verify and unlock this service.');
-    } else {
-      setToast(out.error || 'Verification failed.');
-    }
-  };
-
-  const handlePayPayPal = async () => {
-    const amountUsd = getUsdForTier(selectedTier) || 49;
-    setBusy('paypal');
-    setToast(null);
-    try {
-      const res = await fetch('/api/org/payments/checkout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'PAYPAL_CREATE_ORDER',
-          modules: [moduleSlug],
-          planName: `${selectedTier.name} (${billingCycle})`,
-          amountUsd,
-          creditsMinutes: selectedTier.minutesIncluded,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setToast(data.error || 'PayPal is not enabled yet. Super Admin can enable it in /admin/billing or click Request Manual Activation below.');
-        return;
-      }
-      if (data.mode === 'API_ORDER' && data.approvalUrl) {
-        window.location.href = data.approvalUrl;
-        return;
-      }
-      setPaypalDirectModal({
-        paypalEmailOrLink: data.paypalEmailOrLink || 'Contact Admin',
-        totalUsd: data.totalUsd || amountUsd,
-      });
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handleConfirmPayPalRef = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!paypalRef.trim()) return;
-    setBusy('paypal-ref');
-    const amountUsd = getUsdForTier(selectedTier) || 49;
-    const res = await fetch('/api/org/payments/checkout', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'PAYPAL_MANUAL_REF',
-        modules: [moduleSlug],
-        planName: `${selectedTier.name} (${billingCycle})`,
-        amountUsd,
-        creditsMinutes: selectedTier.minutesIncluded,
-        transactionRef: paypalRef.trim(),
-      }),
-    });
-    const out = await res.json();
-    setBusy(null);
-    setPaypalDirectModal(null);
-    if (out.success) {
-      setToast('PayPal transaction reference sent to Super Admin for verification & unlock.');
-    }
-  };
-
   const handleManualRequest = async () => {
     setBusy('manual');
-    const res = await fetch('/api/org/billing/plan-request', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        planName: `${selectedTier.name} (${moduleTitle})`,
-        suite: pkgDef.heading,
-        billingCycle,
-        country: country.code,
-        currency: country.currency,
-        priceLabel: `${formatTierPrice(selectedTier)}/mo`,
-        selectedModules: [moduleSlug],
-      }),
-    });
-    const out = await res.json();
-    setBusy(null);
-    if (out.success) {
-      setToast(`Request for ${selectedTier.name} (${moduleTitle}) sent to Super Admin! They can approve and unlock it manually in /admin/billing.`);
+    setToast(null);
+    try {
+      const res = await fetch('/api/org/billing/plan-request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          planName: `${selectedTier.name} (${moduleTitle})`,
+          suite: pkgDef.heading,
+          billingCycle,
+          country: country.code,
+          currency: country.currency,
+          priceLabel: `${formatTierPrice(selectedTier)}/mo`,
+          creditsMinutes: selectedTier.minutesIncluded,
+          selectedModules: [moduleSlug],
+        }),
+      });
+      const out = await res.json();
+      if (!res.ok || !out.success) {
+        setToast(out.error || 'Could not send unlock request. Please try again.');
+        return;
+      }
+      setRequestedTierName(selectedTier.name);
+      setToast(`Request sent to Super Admin for ${selectedTier.name} (${moduleTitle})! Super Admin can now review and unlock this feature for your organization.`);
+    } catch {
+      setToast('Network error while sending request to Super Admin.');
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -633,7 +496,7 @@ export function InDashboardPackageUpgrade({
           <div className="space-y-1.5 min-w-0">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-700/10 border border-purple-500/20 text-[11px] font-black uppercase tracking-wider text-purple-800">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>Instant Service Activation Checkout</span>
+              <span>Super Admin Unlock Request</span>
             </div>
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <h2 className="text-xl sm:text-2xl font-black text-[#1e1b4b] tracking-tight">
@@ -659,7 +522,7 @@ export function InDashboardPackageUpgrade({
 
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <p className="text-xs font-semibold text-purple-950/75">
-            Instant auto-unlock immediately upon Fonepay or PayPal verification, or send a manual activation request to Super Admin.
+            Online Fonepay &amp; PayPal self-checkout is currently disabled. Send an unlock request below for Super Admin approval.
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -667,32 +530,22 @@ export function InDashboardPackageUpgrade({
               <>
                 <button
                   type="button"
-                  disabled={busy !== null}
-                  onClick={handlePayFonepay}
-                  className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-rose-600 to-red-600 hover:opacity-95 text-white text-xs font-black inline-flex items-center gap-2 shadow-md transition-all disabled:opacity-60"
+                  disabled
+                  title="Online Fonepay payments are disabled until live setup. Request Super Admin unlock instead."
+                  className="px-4 py-2.5 rounded-2xl bg-rose-100/80 border border-rose-200 text-rose-800/70 text-xs font-black inline-flex items-center gap-2 cursor-not-allowed opacity-75"
                 >
                   <QrCode className="w-4 h-4 shrink-0" />
-                  <span>
-                    {busy === 'fonepay'
-                      ? 'Opening Fonepay...'
-                      : gateways?.fonepay.enabled
-                        ? `Pay with Fonepay (रू ${(getNprForTier(selectedTier) || 0).toLocaleString()})`
-                        : 'Pay with Fonepay (Nepal रू)'}
-                  </span>
+                  <span>Pay with Fonepay (Coming Soon)</span>
                 </button>
 
                 <button
                   type="button"
-                  disabled={busy !== null}
-                  onClick={handlePayPayPal}
-                  className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[#0070ba] to-[#003087] hover:opacity-95 text-white text-xs font-black inline-flex items-center gap-2 shadow-md transition-all disabled:opacity-60"
+                  disabled
+                  title="Online PayPal payments are disabled until live setup. Request Super Admin unlock instead."
+                  className="px-4 py-2.5 rounded-2xl bg-sky-100/80 border border-sky-200 text-sky-900/70 text-xs font-black inline-flex items-center gap-2 cursor-not-allowed opacity-75"
                 >
                   <CreditCard className="w-4 h-4 shrink-0" />
-                  <span>
-                    {busy === 'paypal'
-                      ? 'Connecting PayPal...'
-                      : `Pay with PayPal ($${getUsdForTier(selectedTier)} USD)`}
-                  </span>
+                  <span>Pay with PayPal (Coming Soon)</span>
                 </button>
               </>
             )}
@@ -701,9 +554,16 @@ export function InDashboardPackageUpgrade({
               type="button"
               disabled={busy !== null}
               onClick={handleManualRequest}
-              className="px-4 py-2.5 rounded-2xl bg-white border border-purple-300 text-purple-900 hover:bg-purple-50 text-xs font-black transition-all disabled:opacity-60"
+              className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-purple-700 to-violet-700 hover:opacity-95 text-white text-xs font-black inline-flex items-center gap-2 shadow-md transition-all disabled:opacity-60"
             >
-              {busy === 'manual' ? 'Sending...' : 'Request Super Admin Manual Unlock'}
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>
+                {busy === 'manual'
+                  ? 'Sending Request...'
+                  : requestedTierName === selectedTier.name
+                    ? 'Request Sent to Super Admin ✓'
+                    : 'Request Unlock from Super Admin'}
+              </span>
             </button>
           </div>
         </div>
@@ -775,108 +635,6 @@ export function InDashboardPackageUpgrade({
         })}
       </div>
 
-      {/* Fonepay Modal */}
-      {fonepayModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140e36]/60 backdrop-blur-sm">
-          <form
-            onSubmit={handleConfirmFonepay}
-            className="crystal-glass-box rounded-3xl w-full max-w-md overflow-hidden shadow-2xl border border-white bg-white"
-          >
-            <div className="p-5 border-b flex justify-between items-center bg-rose-50">
-              <h3 className="text-base font-black text-rose-900 flex items-center gap-2">
-                <QrCode className="w-5 h-5 text-rose-600" /> Fonepay Payment — Unlock {moduleTitle}
-              </h3>
-              <button type="button" onClick={() => setFonepayModal(null)}>
-                <X className="w-5 h-5 text-rose-900" />
-              </button>
-            </div>
-            <div className="p-6 space-y-4 text-xs">
-              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-1 text-center">
-                <div className="font-black text-sm text-[#1e1b4b]">{fonepayModal.merchantName}</div>
-                <div className="text-2xl font-black text-rose-700">
-                  रू {fonepayModal.totalNpr.toLocaleString()} NPR
-                </div>
-                <div className="text-[11px] font-bold text-slate-600">
-                  PRN: {fonepayModal.prn} • PID: {fonepayModal.merchantCode || 'NEXUS'}
-                </div>
-                {fonepayModal.bankDetails && (
-                  <div className="pt-2 border-t border-slate-200 text-[11px] font-semibold text-slate-700">
-                    {fonepayModal.bankDetails}
-                  </div>
-                )}
-              </div>
-              <div>
-                <label className="block font-black text-[#1e1b4b] mb-1">
-                  Fonepay Trace / Transaction Reference
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={fonepayRef}
-                  onChange={(e) => setFonepayRef(e.target.value)}
-                  className="w-full rounded-xl border border-purple-300 px-3.5 py-2.5 font-semibold"
-                />
-              </div>
-            </div>
-            <div className="p-5 border-t bg-slate-50 flex gap-3">
-              <Button type="button" onClick={() => setFonepayModal(null)} className="flex-1 bg-white border border-slate-300 text-slate-700 font-bold">
-                Cancel
-              </Button>
-              <Button type="submit" disabled={busy === 'fonepay-verify'} className="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-black">
-                {busy === 'fonepay-verify' ? 'Unlocking...' : 'Verify & Unlock Now'}
-              </Button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* PayPal Direct Reference Modal */}
-      {paypalDirectModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140e36]/60 backdrop-blur-sm">
-          <form
-            onSubmit={handleConfirmPayPalRef}
-            className="crystal-glass-box rounded-3xl w-full max-w-md overflow-hidden shadow-2xl border border-white bg-white"
-          >
-            <div className="p-5 border-b flex justify-between items-center bg-sky-50">
-              <h3 className="text-base font-black text-sky-900 flex items-center gap-2">
-                <Globe2 className="w-5 h-5 text-sky-700" /> PayPal Payment — Unlock {moduleTitle}
-              </h3>
-              <button type="button" onClick={() => setPaypalDirectModal(null)}>
-                <X className="w-5 h-5 text-sky-900" />
-              </button>
-            </div>
-            <div className="p-6 space-y-4 text-xs">
-              <div className="rounded-2xl bg-slate-50 border p-4 text-center space-y-1">
-                <div className="font-bold text-slate-600">PayPal Account / Link:</div>
-                <div className="text-sm font-black text-[#0070ba] break-all">
-                  {paypalDirectModal.paypalEmailOrLink}
-                </div>
-                <div className="text-2xl font-black text-[#1e1b4b] pt-1">
-                  ${paypalDirectModal.totalUsd.toFixed(2)} USD
-                </div>
-              </div>
-              <div>
-                <label className="block font-black text-[#1e1b4b] mb-1">PayPal Transaction ID</label>
-                <input
-                  type="text"
-                  required
-                  value={paypalRef}
-                  onChange={(e) => setPaypalRef(e.target.value)}
-                  className="w-full rounded-xl border border-purple-300 px-3.5 py-2.5 font-semibold"
-                />
-              </div>
-            </div>
-            <div className="p-5 border-t bg-slate-50 flex gap-3">
-              <Button type="button" onClick={() => setPaypalDirectModal(null)} className="flex-1 bg-white border border-slate-300 text-slate-700 font-bold">
-                Cancel
-              </Button>
-              <Button type="submit" disabled={busy === 'paypal-ref'} className="flex-1 bg-[#0070ba] text-white font-black">
-                {busy === 'paypal-ref' ? 'Submitting...' : 'Submit Reference'}
-              </Button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 }
