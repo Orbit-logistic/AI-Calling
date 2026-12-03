@@ -1,6 +1,6 @@
 import { getCurrentUser } from '@/lib/authorization';
 import { PrismaClient } from '@prisma/client';
-import IntegrationsClient from './IntegrationsClient';
+import OmnichannelIntegrationsClient from '@/components/OmnichannelIntegrationsClient';
 
 const prisma = new PrismaClient();
 export const dynamic = 'force-dynamic';
@@ -39,7 +39,7 @@ export default async function OmnichannelIntegrationsPage() {
         </div>
       </div>
 
-      <IntegrationsClient isActive={org.isOmnichannelActive} />
+      <OmnichannelIntegrationsClient />
     </div>
   );
 }
