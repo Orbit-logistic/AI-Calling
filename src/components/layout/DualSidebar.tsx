@@ -12,15 +12,11 @@ import {
   CreditCard,
   MessageSquare,
   Database,
-  LogOut,
-  UserCircle,
   Workflow,
   Zap,
   Lock,
   UserPlus,
 } from 'lucide-react';
-import { createClient } from '@/utils/supabase/client';
-import { UserProfileModal } from '@/components/profile/UserProfileModal';
 
 const MAIN_MODULES = [
   { id: 'dashboard', icon: BarChart3, label: 'Dashboard', href: '/capabilities/dashboard' },
@@ -31,6 +27,7 @@ const MAIN_MODULES = [
     icon: Users,
     label: 'Customer CRM',
     subItems: [
+      { label: 'Dashboard', href: '/capabilities/customer-crm?view=dashboard' },
       { label: 'Activity', href: '/capabilities/customer-crm?view=activity' },
       { label: 'Reminder', href: '/capabilities/customer-crm?view=reminder' },
       { label: 'Stay in Touch', href: '/capabilities/customer-crm?view=stay-in-touch' },
@@ -125,7 +122,6 @@ function DualSidebarInner({ role }: { role?: string }) {
 
   const [manualModuleId, setManualModuleId] = useState<string | null>(null);
   const [prevPathname, setPrevPathname] = useState(fullPath);
-  const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isOpenMobile, setIsOpenMobile] = useState(false);
   const [unlockedModules, setUnlockedModules] = useState<string[] | null>(null);
 
@@ -176,13 +172,6 @@ function DualSidebarInner({ role }: { role?: string }) {
   const activeModule =
     (manualModuleId ? visibleModules.find((m) => m.id === manualModuleId) : null) || matchedModule;
 
-  const handleSignOut = async () => {
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push('/login');
-    router.refresh();
-  };
-
   const handleModuleClick = (module: (typeof MAIN_MODULES)[number]) => {
     setManualModuleId(module.id);
     if (!module.subItems && module.href) {
@@ -216,12 +205,12 @@ function DualSidebarInner({ role }: { role?: string }) {
       )}
 
       <div
-        className={`fixed md:relative top-0 left-0 h-screen glass-sidebar-purple text-white font-sans shrink-0 z-50 flex transition-transform duration-300 ${
+        className={`fixed md:relative top-0 left-0 h-dvh glass-sidebar-purple text-white font-sans shrink-0 z-50 flex transition-transform duration-300 ${
           isOpenMobile ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         } pt-16 md:pt-0`}
       >
         {/* Primary Icon Rail */}
-        <div className="w-16 flex flex-col items-center py-4 bg-transparent border-r border-white/15 z-20">
+        <div className="w-16 h-full min-h-0 flex flex-col items-center py-4 bg-transparent border-r border-white/15 z-20 overflow-hidden">
           <Link
             href="/capabilities/dashboard"
             prefetch={false}
@@ -233,7 +222,7 @@ function DualSidebarInner({ role }: { role?: string }) {
             Nx
           </Link>
 
-          <div className="flex-1 w-full flex flex-col items-center gap-2 mt-4 md:mt-0">
+          <div className="flex-1 min-h-0 w-full flex flex-col items-center gap-2 mt-4 md:mt-0 overflow-y-auto">
             {visibleModules.map((module) => {
               const Icon = module.icon;
               const isActive = activeModule.id === module.id;
@@ -277,23 +266,6 @@ function DualSidebarInner({ role }: { role?: string }) {
                 </button>
               );
             })}
-          </div>
-
-          <div className="w-full flex flex-col items-center gap-2 mt-auto">
-            <button
-              onClick={() => setIsProfileOpen(true)}
-              aria-label="User Profile"
-              className="w-10 h-10 flex items-center justify-center rounded-xl text-purple-100/80 hover:text-white hover:bg-white/15 transition-colors"
-            >
-              <UserCircle className="w-5 h-5" />
-            </button>
-            <button
-              onClick={handleSignOut}
-              aria-label="Sign Out"
-              className="w-10 h-10 flex items-center justify-center rounded-xl text-rose-200 hover:text-white hover:bg-rose-500/30 transition-colors"
-            >
-              <LogOut className="w-5 h-5" />
-            </button>
           </div>
         </div>
 
@@ -355,10 +327,6 @@ function DualSidebarInner({ role }: { role?: string }) {
           )}
         </AnimatePresence>
       </div>
-
-      {isProfileOpen && (
-        <UserProfileModal isOpen={isProfileOpen} onClose={() => setIsProfileOpen(false)} />
-      )}
     </>
   );
 }

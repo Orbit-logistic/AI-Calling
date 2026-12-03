@@ -2,11 +2,13 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
+import { useRouter } from 'next/navigation';
 import {
   Briefcase,
   Building2,
   Camera,
   CheckCircle2,
+  LogOut,
   Mail,
   Moon,
   Phone,
@@ -20,19 +22,86 @@ import { useTheme } from '@/components/ThemeProvider';
 import { createClient } from '@/utils/supabase/client';
 import { Button } from '@/components/Button';
 
+export interface ProfileSummaryUpdate {
+  name?: string;
+  avatarUrl?: string;
+  jobTitle?: string;
+  department?: string;
+  role?: string;
+}
+
+async function compressAvatarImage(file: File): Promise<File> {
+  if (file.size <= 250 * 1024 || typeof document === 'undefined') {
+    return file;
+  }
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new window.Image();
+    img.onload = () => {
+      try {
+        const maxDim = 512;
+        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+        const width = Math.max(1, Math.round((img.width || maxDim) * scale));
+        const height = Math.max(1, Math.round((img.height || maxDim) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => {
+            if (!blob || blob.size >= file.size) {
+              resolve(file);
+              return;
+            }
+            const baseName = file.name.replace(/\.[^.]+$/, '') || 'avatar';
+            resolve(new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' }));
+          },
+          'image/jpeg',
+          0.85,
+        );
+      } catch {
+        resolve(file);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+    img.src = objectUrl;
+  });
+}
+
+function broadcastProfileUpdate(detail: ProfileSummaryUpdate) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<ProfileSummaryUpdate>('nexus:profile-updated', { detail }));
+  }
+}
+
 export function UserProfileModal({
   isOpen,
   onClose,
+  onUpdated,
 }: {
   isOpen: boolean;
   onClose: () => void;
+  onUpdated?: (profile: ProfileSummaryUpdate) => void;
 }) {
+  const router = useRouter();
   const { theme, setTheme } = useTheme();
   const [loading, setLoading] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [fetching, setFetching] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
+  const [originalEmail, setOriginalEmail] = useState('');
   const [formData, setFormData] = useState({
     name: '',
     email: '',
@@ -61,14 +130,16 @@ export function UserProfileModal({
         if (!active) return;
         const sbUser = authData?.user;
         const meta = sbUser?.user_metadata || {};
+        const loadedEmail = dbProfile?.email || sbUser?.email || '';
+        setOriginalEmail(loadedEmail);
         setFeedback(null);
         setFormData({
           name: dbProfile?.name || meta.name || '',
-          email: dbProfile?.email || sbUser?.email || '',
+          email: loadedEmail,
           phone: dbProfile?.phone || meta.phone || '',
           avatarUrl: dbProfile?.avatarUrl || meta.avatarUrl || '',
-          jobTitle: meta.jobTitle || '',
-          department: meta.department || '',
+          jobTitle: dbProfile?.jobTitle || meta.jobTitle || '',
+          department: dbProfile?.department || meta.department || '',
         });
         setUserRole(dbProfile?.role || '');
         setOrgName(dbProfile?.organization?.name || 'Unassigned');
@@ -93,22 +164,42 @@ export function UserProfileModal({
     setUploadingPhoto(true);
     setFeedback(null);
     try {
+      const preparedFile = await compressAvatarImage(file);
       const fd = new FormData();
-      fd.append('file', file);
+      fd.append('file', preparedFile);
       const res = await fetch('/api/user/profile', {
         method: 'POST',
         body: fd,
       });
-      const out = (await res.json()) as { success?: boolean; avatarUrl?: string; error?: string };
+      const rawText = await res.text();
+      let out: { success?: boolean; avatarUrl?: string; error?: string } = {};
+      try {
+        out = JSON.parse(rawText);
+      } catch {
+        out = {
+          error:
+            res.status === 413
+              ? 'Image file is too large. Please try a smaller photo.'
+              : `Upload failed (${res.status}). Please try again.`,
+        };
+      }
       if (!res.ok || !out.avatarUrl) {
         setFeedback({ type: 'err', text: out.error || 'Failed to upload photo.' });
         return;
       }
       setFormData((prev) => ({ ...prev, avatarUrl: out.avatarUrl || prev.avatarUrl }));
-      await supabase.auth.updateUser({
+      void supabase.auth.updateUser({
         data: { avatarUrl: out.avatarUrl },
       });
+      const updateDetail: ProfileSummaryUpdate = { avatarUrl: out.avatarUrl };
+      onUpdated?.(updateDetail);
+      broadcastProfileUpdate(updateDetail);
       setFeedback({ type: 'ok', text: 'Profile photo uploaded & saved!' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to upload photo.',
+      });
     } finally {
       setUploadingPhoto(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -121,8 +212,29 @@ export function UserProfileModal({
     setFeedback(null);
 
     try {
-      const { error } = await supabase.auth.updateUser({
-        email: formData.email,
+      const dbRes = await fetch('/api/user/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: formData.name,
+          phone: formData.phone,
+          avatarUrl: formData.avatarUrl,
+          jobTitle: formData.jobTitle,
+          department: formData.department,
+        }),
+      });
+      if (!dbRes.ok) {
+        const errData = (await dbRes.json().catch(() => ({}))) as { error?: string };
+        setFeedback({ type: 'err', text: errData.error || 'Failed to save profile to database.' });
+        return;
+      }
+
+      const emailChanged =
+        formData.email.trim() &&
+        formData.email.trim().toLowerCase() !== originalEmail.trim().toLowerCase();
+
+      const { error: sbErr } = await supabase.auth.updateUser({
+        ...(emailChanged ? { email: formData.email.trim() } : {}),
         data: {
           name: formData.name,
           phone: formData.phone,
@@ -131,32 +243,38 @@ export function UserProfileModal({
           department: formData.department,
         },
       });
-
-      if (error) {
-        setFeedback({ type: 'err', text: 'Error updating profile: ' + error.message });
+      if (sbErr && emailChanged) {
+        setFeedback({ type: 'err', text: 'Saved locally, but email update failed: ' + sbErr.message });
         return;
       }
 
-      const dbRes = await fetch('/api/user/profile', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: formData.name,
-          phone: formData.phone,
-          avatarUrl: formData.avatarUrl,
-        }),
-      });
-      if (!dbRes.ok) {
-        setFeedback({ type: 'err', text: 'Failed to save profile to database.' });
-        return;
-      }
-
+      const updateDetail: ProfileSummaryUpdate = {
+        name: formData.name,
+        avatarUrl: formData.avatarUrl,
+        jobTitle: formData.jobTitle,
+        department: formData.department,
+        role: userRole,
+      };
+      onUpdated?.(updateDetail);
+      broadcastProfileUpdate(updateDetail);
       setFeedback({ type: 'ok', text: 'Profile updated successfully!' });
       setTimeout(() => {
         onClose();
       }, 700);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setSigningOut(true);
+    try {
+      await supabase.auth.signOut();
+      onClose();
+      router.push('/login');
+      router.refresh();
+    } finally {
+      setSigningOut(false);
     }
   };
 
@@ -371,21 +489,33 @@ export function UserProfileModal({
                 </div>
               </div>
 
-              <div className="flex justify-end gap-3 pt-1">
-                <Button
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <button
                   type="button"
-                  onClick={onClose}
-                  className="bg-white/85 border border-purple-200 hover:bg-purple-50 text-purple-900 font-black text-xs px-5 rounded-2xl"
+                  disabled={signingOut}
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-black text-xs transition-colors"
                 >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={loading || uploadingPhoto}
-                  className="bg-gradient-to-r from-purple-700 to-violet-700 hover:opacity-95 text-white font-black text-xs px-6 rounded-2xl shadow-lg"
-                >
-                  {loading ? 'Saving...' : 'Save Profile Changes'}
-                </Button>
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{signingOut ? 'Signing Out...' : 'Sign Out'}</span>
+                </button>
+
+                <div className="flex items-center gap-3">
+                  <Button
+                    type="button"
+                    onClick={onClose}
+                    className="bg-white/85 border border-purple-200 hover:bg-purple-50 text-purple-900 font-black text-xs px-5 rounded-2xl"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={loading || uploadingPhoto}
+                    className="bg-gradient-to-r from-purple-700 to-violet-700 hover:opacity-95 text-white font-black text-xs px-6 rounded-2xl shadow-lg"
+                  >
+                    {loading ? 'Saving...' : 'Save Profile Changes'}
+                  </Button>
+                </div>
               </div>
             </form>
           </div>

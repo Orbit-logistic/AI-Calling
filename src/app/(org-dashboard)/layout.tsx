@@ -41,10 +41,19 @@ export default async function OrgDashboardLayout({ children }: { children: React
         <DualSidebar role={user.role} />
 
         <div className="flex-1 flex flex-col relative overflow-hidden">
-          <HeaderCreditBar />
+          <HeaderCreditBar
+            initialUser={{
+              name: user.name,
+              email: user.email,
+              avatarUrl: user.avatarUrl,
+              role: user.role,
+              jobTitle: user.jobTitle,
+              department: user.department,
+            }}
+          />
 
           {/* Main Content Area */}
-          <main className="glass-theme-shell flex-1 overflow-y-auto p-4 pt-20 md:p-6 lg:p-8 relative z-10 flex flex-col justify-between">
+          <main className="glass-theme-shell flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 relative z-10 flex flex-col justify-between">
             <div className="max-w-7xl mx-auto w-full flex-1">
               {children}
             </div>

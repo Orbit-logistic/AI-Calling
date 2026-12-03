@@ -165,7 +165,7 @@ export const Sidebar = ({ role }: { role?: string }) => {
           </Link>
         </div>
 
-        <div className="flex-1 overflow-y-auto py-6 custom-scrollbar">
+        <div className="flex-1 min-h-0 overflow-y-auto py-6 custom-scrollbar">
           <div className="px-4 space-y-8">
             {sections.map((section, idx) => (
               <div key={idx}>
@@ -204,7 +204,7 @@ export const Sidebar = ({ role }: { role?: string }) => {
         </div>
 
         {/* Profile & Logout Footer */}
-        <div className="p-4 border-t border-white/15 mt-auto">
+        <div className="p-4 border-t border-white/15 mt-auto shrink-0">
           <div className="space-y-1">
             <button
               onClick={() => setIsProfileOpen(true)}

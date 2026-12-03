@@ -24,6 +24,8 @@ export async function GET() {
       name: dbUser.name || '',
       phone: dbUser.phone || '',
       avatarUrl: dbUser.avatarUrl || '',
+      jobTitle: dbUser.jobTitle || '',
+      department: dbUser.department || '',
       role: dbUser.role,
       organization: org,
     });
@@ -62,7 +64,7 @@ export async function POST(req: Request) {
       const buffer = Buffer.from(await file.arrayBuffer());
       await writeFile(path.join(uploadDir, fileName), buffer);
 
-      const avatarUrl = `/uploads/avatars/${fileName}`;
+      const avatarUrl = `/api/user/avatar/${fileName}`;
       await prisma.user.update({
         where: { id: dbUser.id },
         data: { avatarUrl },
@@ -75,6 +77,8 @@ export async function POST(req: Request) {
       name?: string;
       phone?: string;
       avatarUrl?: string;
+      jobTitle?: string;
+      department?: string;
     };
 
     const updatedUser = await prisma.user.update({
@@ -83,6 +87,8 @@ export async function POST(req: Request) {
         ...(data.name !== undefined ? { name: data.name } : {}),
         ...(data.phone !== undefined ? { phone: data.phone } : {}),
         ...(data.avatarUrl !== undefined ? { avatarUrl: data.avatarUrl } : {}),
+        ...(data.jobTitle !== undefined ? { jobTitle: data.jobTitle } : {}),
+        ...(data.department !== undefined ? { department: data.department } : {}),
       },
     });
 
