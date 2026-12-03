@@ -134,9 +134,9 @@ model BillingConfig {
   id                     String        @id @default(cuid())
   currency               String        @default("NPR")
   billingPolicy          BillingPolicy @default(PER_MINUTE_ROUNDED_UP)
-  aiCallRatePerMinute    Float         @default(5)
+  aiCallRatePerMinute    Float         @default(8)
   providerCostPerMinute  Float         @default(0)
-  customerPricePerMinute Float         @default(5)
+  customerPricePerMinute Float         @default(8)
   grossMargin            Float         @default(0)
   createdAt              DateTime      @default(now())
   updatedAt              DateTime      @updatedAt

@@ -4,30 +4,32 @@ import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
-async function getBillingSummaryHandler(req: Request) {
+async function getBillingSummaryHandler() {
   // STRICT TENANT ISOLATION
   const organizationId = await requireOrganizationAdmin();
 
-  const balance = await prisma.organizationBalance.findUnique({
-    where: { organizationId }
-  });
-
-  const activeAssignments = await prisma.packageAssignment.findMany({
-    where: { organizationId, status: 'ACTIVE' },
-    orderBy: { purchasedAt: 'desc' }
-  });
-
-  const recentUsage = await prisma.usageRecord.findMany({
-    where: { organizationId },
-    orderBy: { createdAt: 'desc' },
-    take: 10,
-    include: { call: true }
-  });
+  const [balance, activeAssignments, recentUsage, billingConfig] = await Promise.all([
+    prisma.organizationBalance.findUnique({
+      where: { organizationId },
+    }),
+    prisma.packageAssignment.findMany({
+      where: { organizationId, status: 'ACTIVE' },
+      orderBy: { purchasedAt: 'desc' },
+    }),
+    prisma.usageRecord.findMany({
+      where: { organizationId },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+      include: { call: true },
+    }),
+    prisma.billingConfig.findFirst(),
+  ]);
 
   return NextResponse.json({
     remainingMinutes: balance?.remainingMinutes || 0,
+    ratePerMinute: billingConfig?.customerPricePerMinute || 8,
     activeAssignments,
-    recentUsage
+    recentUsage,
   });
 }
 

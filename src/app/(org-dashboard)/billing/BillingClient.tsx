@@ -16,6 +16,7 @@ import {
   Unlock,
   Wallet,
   X,
+  Zap,
 } from 'lucide-react';
 import { Button } from '@/components/Button';
 import type { NexusModuleDef, NexusModuleSlug } from '@/lib/billing/entitlements';
@@ -90,8 +91,6 @@ export default function BillingClient({
   recentTransactions: BillingTxInfo[];
 }) {
   const [showTopUp, setShowTopUp] = useState(false);
-  const [topUpAmount, setTopUpAmount] = useState('5000');
-  const [recharging, setRecharging] = useState(false);
 
   const [currency, setCurrency] = useState<'NPR' | 'USD'>('NPR');
   const [planRequest, setPlanRequest] = useState<PlanRequestState | null>(null);
@@ -103,6 +102,7 @@ export default function BillingClient({
   }>({ strictLock: false, unlockedModules: [] });
   const [gateways, setGateways] = useState<GatewayStatus | null>(null);
   const [commerceMinutes, setCommerceMinutes] = useState<number>(0);
+  const [ratePerMinute, setRatePerMinute] = useState<number>(8);
 
   const [selectedModules, setSelectedModules] = useState<NexusModuleSlug[]>(['ai_pbx']);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -136,6 +136,7 @@ export default function BillingClient({
     if (planRes.modulesCatalog) setModulesCatalog(planRes.modulesCatalog);
     if (planRes.entitlements) setEntitlements(planRes.entitlements);
     if (planRes.org?.commerceMinutes !== undefined) setCommerceMinutes(planRes.org.commerceMinutes);
+    if (planRes.ratePerMinute) setRatePerMinute(Number(planRes.ratePerMinute));
     if (gwRes.paypal) setGateways(gwRes);
   };
 
@@ -156,6 +157,7 @@ export default function BillingClient({
           if (planRes.modulesCatalog) setModulesCatalog(planRes.modulesCatalog);
           if (planRes.entitlements) setEntitlements(planRes.entitlements);
           if (planRes.org?.commerceMinutes !== undefined) setCommerceMinutes(planRes.org.commerceMinutes);
+          if (planRes.ratePerMinute) setRatePerMinute(Number(planRes.ratePerMinute));
           if (gwRes.paypal) setGateways(gwRes);
           if (unlockParam) setSelectedModules([unlockParam]);
         })
@@ -376,25 +378,6 @@ export default function BillingClient({
     }
   };
 
-  const handleTopUpCredits = async () => {
-    setRecharging(true);
-    try {
-      const res = await fetch('/api/org/payments/recharge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount: Number(topUpAmount) || 5000 }),
-      });
-      const out = await res.json();
-      if (out.success) {
-        setCommerceMinutes(out.newBalance);
-        setToast(`Added messaging credits. Updated Text/WhatsApp balance: ${out.newBalance.toLocaleString()}.`);
-      }
-    } finally {
-      setRecharging(false);
-      setShowTopUp(false);
-    }
-  };
-
   return (
     <div className="space-y-6 pb-8 text-[#1e1b4b] dark:text-slate-200">
       {/* Header */}
@@ -402,13 +385,13 @@ export default function BillingClient({
         <div>
           <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-purple-700/12 border border-purple-500/25 text-xs font-extrabold uppercase tracking-wider text-purple-900 dark:text-purple-200 mb-2">
             <Wallet className="w-3.5 h-3.5" />
-            Subscription, Fonepay &amp; PayPal Checkout
+            Subscription &amp; Service Unlocks
           </span>
           <h1 className="text-2xl sm:text-3xl font-black text-[#1e1b4b] dark:text-white">
-            Billing, Gateways &amp; Service Unlocks
+            Billing &amp; Super Admin Unlocks
           </h1>
           <p className="text-xs sm:text-sm font-medium text-purple-950/70 dark:text-purple-200/75 mt-1">
-            Pay with <strong>Fonepay (Nepal NPR)</strong> or <strong>PayPal (Outside Nepal USD)</strong> to unlock the exact services your team needs.
+            Calls and messages are billed at <strong>Rs {ratePerMinute}/min</strong>. Select the services your team needs and send an unlock request to Super Admin.
           </p>
         </div>
 
@@ -438,14 +421,25 @@ export default function BillingClient({
       {/* Balance + Active Plan Row */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <div className="crystal-glass-box rounded-3xl p-6 space-y-3">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-purple-950/65">
-            Available Voice Balance
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-purple-950/65">
+              Available Voice &amp; Message Balance
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full bg-purple-700/10 border border-purple-400/25 text-[10px] font-black text-purple-800">
+              Rs {ratePerMinute}/min
+            </span>
           </div>
           <div className="text-4xl font-black text-[#1e1b4b]">
             {remainingMinutes.toLocaleString()} <span className="text-lg font-bold text-purple-700">min</span>
           </div>
+          <div className="text-[11px] font-bold text-purple-900/75">
+            Voice Value: Rs {(remainingMinutes * ratePerMinute).toLocaleString()} (@ Rs {ratePerMinute}/min)
+          </div>
           <div className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4" /> Messaging Credits: {commerceMinutes.toLocaleString()}
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>
+              Messaging Balance: {commerceMinutes.toLocaleString()} min (Rs {(commerceMinutes * ratePerMinute).toLocaleString()})
+            </span>
           </div>
         </div>
 
@@ -841,56 +835,39 @@ export default function BillingClient({
         </div>
       )}
 
-      {/* Quick Top Up Modal */}
+      {/* Top Up Not Available Modal (matching HeaderCreditBar) */}
       {showTopUp && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140e36]/55 backdrop-blur-sm">
-          <div className="crystal-glass-box rounded-3xl w-full max-w-md overflow-hidden shadow-2xl border border-white bg-white">
-            <div className="p-5 border-b border-purple-900/10 flex justify-between items-center bg-white/60">
-              <h3 className="text-base font-black text-[#1e1b4b] flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-purple-700" /> Top Up Messaging Credits
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="billing-top-up-unavailable-title"
+            className="glass-frosted-card rounded-3xl w-full max-w-md overflow-hidden"
+          >
+            <div className="p-6 border-b border-purple-900/10 dark:border-white/10 flex justify-between items-center bg-white/35 dark:bg-slate-800/30">
+              <h3 id="billing-top-up-unavailable-title" className="text-lg font-bold text-[#1e1b4b] dark:text-white flex items-center gap-2">
+                <Zap className="w-5 h-5 text-purple-700 dark:text-purple-400" /> Top Up Not Available
               </h3>
-              <button type="button" onClick={() => setShowTopUp(false)}>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setShowTopUp(false)}
+                className="text-purple-900/60 hover:text-purple-950 dark:text-slate-400 dark:hover:text-white transition-colors"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="p-6 space-y-5">
-              <div className="grid grid-cols-3 gap-3">
-                {['2500', '5000', '10000'].map((amt) => (
-                  <button
-                    key={amt}
-                    type="button"
-                    onClick={() => setTopUpAmount(amt)}
-                    className={`py-2.5 rounded-xl font-black text-xs border ${
-                      topUpAmount === amt
-                        ? 'bg-purple-700 border-purple-700 text-white'
-                        : 'bg-white border-purple-200 text-[#1e1b4b]'
-                    }`}
-                  >
-                    रू {Number(amt).toLocaleString()}
-                  </button>
-                ))}
-              </div>
-              <input
-                type="number"
-                value={topUpAmount}
-                onChange={(e) => setTopUpAmount(e.target.value)}
-                className="w-full bg-white border border-purple-300 rounded-xl px-4 py-2.5 text-sm font-bold text-[#1e1b4b]"
-              />
-            </div>
-            <div className="p-5 border-t border-purple-900/10 bg-white/60 flex gap-3">
-              <Button
+              <p className="text-sm leading-relaxed text-purple-950/75 dark:text-slate-300">
+                Credit top-ups are currently unavailable. No credits will be added. Please contact support for assistance.
+              </p>
+              <button
+                type="button"
                 onClick={() => setShowTopUp(false)}
-                className="flex-1 bg-white border border-purple-300 text-purple-900 font-bold"
+                className="w-full py-3 rounded-xl bg-purple-700 hover:bg-purple-600 text-white font-bold text-sm transition-colors"
               >
-                Cancel
-              </Button>
-              <Button
-                disabled={recharging}
-                onClick={handleTopUpCredits}
-                className="flex-1 bg-gradient-to-r from-purple-700 to-violet-700 text-white font-black"
-              >
-                {recharging ? 'Processing...' : 'Confirm Credit Add'}
-              </Button>
+                Close
+              </button>
             </div>
           </div>
         </div>

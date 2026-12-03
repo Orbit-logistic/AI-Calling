@@ -100,7 +100,7 @@ export default async function SuperAdminOverview() {
             </h3>
           </div>
           <div className="text-3xl font-black text-[#1e1b4b]">
-            Rs. {billingConfig?.customerPricePerMinute || 5}
+            Rs. {billingConfig?.customerPricePerMinute || 8}
             <span className="text-sm text-purple-950/60 font-semibold">/min</span>
           </div>
         </div>

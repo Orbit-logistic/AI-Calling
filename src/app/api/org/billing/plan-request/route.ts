@@ -49,11 +49,13 @@ export async function GET() {
         select: { id: true, name: true, minutes: true, ratePerMinute: true, calculatedPrice: true },
       }),
       getOrganizationEntitlements(auth.organizationId),
+      prisma.billingConfig.findFirst(),
     ]);
 
     return NextResponse.json({
       org,
       remainingMinutes: balance?.remainingMinutes ?? 0,
+      ratePerMinute: billingConfig?.customerPricePerMinute || 8,
       activeAssignment,
       planRequest: latestEvent
         ? {

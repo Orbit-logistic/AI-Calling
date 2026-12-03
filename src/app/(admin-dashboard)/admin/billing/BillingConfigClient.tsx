@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 
 export default function BillingConfigClient({ initialConfig }: { initialConfig: { customerPricePerMinute?: number } | null }) {
   const router = useRouter();
-  const [rate, setRate] = useState(initialConfig?.customerPricePerMinute || 5);
+  const [rate, setRate] = useState(initialConfig?.customerPricePerMinute || 8);
   const [msg, setMsg] = useState('');
 
   const handleSave = async () => {
@@ -25,7 +25,7 @@ export default function BillingConfigClient({ initialConfig }: { initialConfig: 
   return (
     <div className="bg-white p-6 shadow rounded border space-y-4">
       <div>
-        <label className="block mb-1 text-sm font-medium">Default Platform Rate (Rs. / minute)</label>
+        <label className="block mb-1 text-sm font-medium">Default Call &amp; Message Rate (Rs. / minute)</label>
         <input type="number" step="0.1" value={rate} onChange={e => setRate(Number(e.target.value))} className="w-full border p-2 rounded" />
       </div>
       <p className="text-sm text-gray-500">Note: Changing this does not affect historical package purchases.</p>

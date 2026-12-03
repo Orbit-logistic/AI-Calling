@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient, UsageType, Channel } from '@prisma/client';
+import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
@@ -18,59 +18,67 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
-    const org = await prisma.organization.findUnique({
-      where: { id: organizationId },
-      include: { organizationBalance: true }
-    });
+    const [org, billingConfig] = await Promise.all([
+      prisma.organization.findUnique({
+        where: { id: organizationId },
+        include: { organizationBalance: true },
+      }),
+      prisma.billingConfig.findFirst(),
+    ]);
 
     if (!org || !org.organizationBalance) {
       return NextResponse.json({ error: 'Organization or balance not found' }, { status: 404 });
     }
 
-    let rateApplied = 0;
-    let totalDeductedNpr = 0;
+    const perMinuteRateNpr = billingConfig?.customerPricePerMinute || 8.0;
+    const rateApplied = perMinuteRateNpr;
     let minutesToDeduct = 0;
+    let totalDeductedNpr = 0;
+    let deductFromCommerce = false;
 
     if (type === 'VOICE_CALL') {
-      rateApplied = 5.00; // NPR 5 per minute
-      minutesToDeduct = Math.ceil((durationSeconds || 0) / 60);
+      minutesToDeduct = Math.max(1, Math.ceil((Number(durationSeconds) || 0) / 60));
       totalDeductedNpr = minutesToDeduct * rateApplied;
-    } else if (type === 'TEXT_MESSAGE') {
-      rateApplied = 0.50; // NPR 0.50 per msg
-      // We don't deduct "minutes" for text messages in this model, just tracking the NPR.
-      // But we can map NPR back to minutes equivalence if needed, or maintain a separate wallet.
-      // Let's deduct from commerceMinutes or a shared wallet. 
-      // For this spec: "Remaining Minutes (NPR 5/min), and Remaining Text Messages (NPR 0.50/msg)"
-      // We will deduct equivalent minutes. 1 minute = 5 NPR. So 1 text msg = 0.1 minutes.
-      // Since remainingMinutes is Int, we round up the minute equivalence
-      minutesToDeduct = Math.ceil((messageCount || 1) * 0.1);
-      totalDeductedNpr = (messageCount || 1) * rateApplied;
-    } else if (type === 'MEDIA_MESSAGE') {
-      rateApplied = 1.50; // NPR 1.50 per image
-      minutesToDeduct = Math.ceil((messageCount || 1) * 0.3); // 1.50 / 5.00
-      totalDeductedNpr = (messageCount || 1) * rateApplied;
+    } else if (type === 'TEXT_MESSAGE' || type === 'MEDIA_MESSAGE') {
+      // Call and Message are billed uniformly at NPR 8 / min (or configured platform rate)
+      const msgUnits = Number(durationSeconds) > 0
+        ? Math.ceil(Number(durationSeconds) / 60)
+        : Math.max(1, Number(messageCount) || 1);
+      minutesToDeduct = msgUnits;
+      totalDeductedNpr = minutesToDeduct * rateApplied;
+      deductFromCommerce = (org.commerceMinutes || 0) >= minutesToDeduct;
+    } else {
+      return NextResponse.json({ error: 'Unsupported usage type' }, { status: 400 });
     }
 
     // Check if enough balance exists
-    const currentMins = org.organizationBalance.remainingMinutes;
-    if (currentMins < minutesToDeduct) {
+    const availableUnits = deductFromCommerce
+      ? org.commerceMinutes
+      : org.organizationBalance.remainingMinutes;
+
+    if (availableUnits < minutesToDeduct) {
       // Auto-freeze logic
       await prisma.organization.update({
         where: { id: org.id },
         data: {
           isOmnichannelActive: false,
-          isCommerceActive: false
-        }
+          isCommerceActive: false,
+        },
       });
       return NextResponse.json({ error: 'Insufficient balance. Modules frozen.' }, { status: 402 });
     }
 
     // Perform deduction
     await prisma.$transaction([
-      prisma.organizationBalance.update({
-        where: { organizationId: org.id },
-        data: { remainingMinutes: { decrement: minutesToDeduct } }
-      }),
+      deductFromCommerce
+        ? prisma.organization.update({
+            where: { id: org.id },
+            data: { commerceMinutes: { decrement: minutesToDeduct } },
+          })
+        : prisma.organizationBalance.update({
+            where: { organizationId: org.id },
+            data: { remainingMinutes: { decrement: minutesToDeduct } },
+          }),
       prisma.organizationUsageLog.create({
         data: {
           organizationId: org.id,
@@ -79,9 +87,9 @@ export async function POST(req: Request) {
           durationSeconds,
           messageCount,
           rateApplied,
-          totalDeductedNpr
-        }
-      })
+          totalDeductedNpr,
+        },
+      }),
     ]);
 
     return NextResponse.json({ 
@@ -90,7 +98,7 @@ export async function POST(req: Request) {
       deductedNpr: totalDeductedNpr 
     });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Billing Deduct Error:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }

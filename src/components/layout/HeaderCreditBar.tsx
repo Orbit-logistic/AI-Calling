@@ -42,6 +42,7 @@ export const HeaderCreditBar = ({ initialUser }: { initialUser?: HeaderUserInfo 
     remainingMinutes: 0,
     walletBalanceNpr: 0,
     commerceMinutes: 0,
+    ratePerMinute: 8,
   });
   const [profile, setProfile] = useState<HeaderUserInfo>(() => initialUser || {});
 
@@ -58,6 +59,7 @@ export const HeaderCreditBar = ({ initialUser }: { initialUser?: HeaderUserInfo 
           walletBalanceNpr: 0,
           remainingMinutes: billingData.remainingMinutes || 0,
           commerceMinutes: statusData.commerceMinutes || 0,
+          ratePerMinute: Number(billingData.ratePerMinute) || 8,
         });
         if (profileData && !profileData.error) {
           setProfile((prev) => ({
@@ -130,26 +132,38 @@ export const HeaderCreditBar = ({ initialUser }: { initialUser?: HeaderUserInfo 
         {/* Credits/Top Up positioned beside (above Call Flow actions), User Profile + Category at top-right corner */}
         <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
           <div className="hidden md:flex items-center gap-3.5 bg-white/70 dark:bg-slate-900/60 border border-white/80 dark:border-white/15 rounded-2xl px-3.5 py-1.5 h-10 shadow-sm">
-            <div className="flex items-center gap-2 border-r border-purple-900/10 dark:border-white/10 pr-3.5">
+            <div
+              title={`Voice Balance: ${balance.remainingMinutes.toLocaleString()} min (Rs ${(balance.remainingMinutes * balance.ratePerMinute).toLocaleString()} @ Rs ${balance.ratePerMinute}/min)`}
+              className="flex items-center gap-2 border-r border-purple-900/10 dark:border-white/10 pr-3.5"
+            >
               <PhoneCall className="w-4 h-4 text-purple-700 dark:text-purple-300" />
               <div className="flex flex-col">
                 <span className="text-[10px] text-purple-950/65 dark:text-slate-400 font-bold uppercase leading-tight">
-                  Voice Min
+                  Voice Min • Rs {balance.ratePerMinute}/m
                 </span>
                 <span className="text-sm font-black text-[#1e1b4b] dark:text-white leading-tight">
-                  {balance.remainingMinutes.toLocaleString()}
+                  {balance.remainingMinutes.toLocaleString()}{' '}
+                  <span className="text-[10px] font-bold text-purple-700 dark:text-purple-300">
+                    (Rs {(balance.remainingMinutes * balance.ratePerMinute).toLocaleString()})
+                  </span>
                 </span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div
+              title={`Message Balance: ${balance.commerceMinutes.toLocaleString()} min (Rs ${(balance.commerceMinutes * balance.ratePerMinute).toLocaleString()} @ Rs ${balance.ratePerMinute}/min)`}
+              className="flex items-center gap-2"
+            >
               <MessageSquare className="w-4 h-4 text-sky-600 dark:text-sky-300" />
               <div className="flex flex-col">
                 <span className="text-[10px] text-purple-950/65 dark:text-slate-400 font-bold uppercase leading-tight">
-                  Texts / WhatsApp
+                  Message Min • Rs {balance.ratePerMinute}/m
                 </span>
                 <span className="text-sm font-black text-[#1e1b4b] dark:text-white leading-tight">
-                  ~{balance.commerceMinutes.toLocaleString()}
+                  {balance.commerceMinutes.toLocaleString()}{' '}
+                  <span className="text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                    (Rs {(balance.commerceMinutes * balance.ratePerMinute).toLocaleString()})
+                  </span>
                 </span>
               </div>
             </div>

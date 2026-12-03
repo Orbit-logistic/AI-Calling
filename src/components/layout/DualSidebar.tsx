@@ -222,7 +222,7 @@ function DualSidebarInner({ role }: { role?: string }) {
             Nx
           </Link>
 
-          <div className="flex-1 min-h-0 w-full flex flex-col items-center gap-2 mt-4 md:mt-0 overflow-y-auto">
+          <div className="flex-1 min-h-0 w-full flex flex-col items-center gap-2 mt-4 md:mt-0 overflow-y-auto overflow-x-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
             {visibleModules.map((module) => {
               const Icon = module.icon;
               const isActive = activeModule.id === module.id;
@@ -237,7 +237,8 @@ function DualSidebarInner({ role }: { role?: string }) {
                   key={module.id}
                   onClick={() => handleModuleClick(module)}
                   aria-label={module.label}
-                  className={`w-10 h-10 flex items-center justify-center rounded-xl transition-all duration-200 relative group ${
+                  title={`${module.label}${isModuleLocked ? ' (Upgrade)' : ''}`}
+                  className={`w-10 h-10 shrink-0 flex items-center justify-center rounded-xl transition-all duration-200 relative group ${
                     isActive
                       ? 'bg-white/22 text-white border border-white/35 shadow-[0_4px_14px_rgba(15,10,40,0.28)]'
                       : 'text-purple-100/75 hover:text-white hover:bg-white/12'
@@ -259,10 +260,6 @@ function DualSidebarInner({ role }: { role?: string }) {
                       className="absolute left-0 w-1 h-6 bg-white rounded-r-full shadow-[0_0_8px_rgba(255,255,255,0.85)]"
                     />
                   )}
-
-                  <div className="absolute left-14 px-2.5 py-1 bg-[#2e1065]/95 border border-white/20 text-white text-xs font-medium rounded-lg opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity whitespace-nowrap z-50 shadow-lg">
-                    {module.label} {isModuleLocked ? ' (Upgrade)' : ''}
-                  </div>
                 </button>
               );
             })}
@@ -278,7 +275,7 @@ function DualSidebarInner({ role }: { role?: string }) {
               animate={{ width: 196, opacity: 1 }}
               exit={{ width: 0, opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="flex flex-col z-10 relative overflow-hidden overflow-y-auto bg-white/5 border-l border-white/10"
+              className="flex flex-col z-10 relative overflow-y-auto overflow-x-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden bg-white/5 border-l border-white/10"
             >
               <div className="p-6 shrink-0 w-48">
                 <h2 className="text-xs font-extrabold text-purple-100/90 tracking-widest uppercase">

@@ -165,7 +165,7 @@ export const Sidebar = ({ role }: { role?: string }) => {
           </Link>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto py-6 custom-scrollbar">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-6 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
           <div className="px-4 space-y-8">
             {sections.map((section, idx) => (
               <div key={idx}>
