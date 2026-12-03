@@ -91,7 +91,7 @@ jobs:
             sudo docker run -d \
               --name voice-ai-saas \
               --restart unless-stopped \
-              -p 3000:3000 \
+              --network host \
               $IMAGE:${TAG}
 
             echo "Deployed $IMAGE:${TAG}"
