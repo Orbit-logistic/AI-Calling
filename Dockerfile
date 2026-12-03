@@ -1,9 +1,9 @@
 # Build stage: install deps, generate prisma client, build Next.js
 FROM node:20-alpine AS builder
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci
+# Copy source before dependencies so prisma generate (postinstall) can find the schema
 COPY . .
+RUN npm ci
 RUN npx prisma generate
 RUN npm run build
 
