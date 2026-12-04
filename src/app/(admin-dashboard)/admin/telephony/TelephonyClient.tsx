@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Button } from '@/components/Button';
 import {
   Plus, Server, Phone, Lock, X, Eye, EyeOff, Info, Activity,
-  Building2, Trash2, Cpu, CheckCircle2, AlertTriangle, Upload, KeyRound
+  Building2, Trash2, Cpu, CheckCircle2, AlertTriangle, Upload, KeyRound, Pencil
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import {
@@ -63,11 +63,13 @@ interface SipTrunk {
   peerMonitoring?: boolean;
   connectionMode?: string | null;
   techPrefix?: string | null;
+  maxConcurrentCalls?: number;
   host: string;
   port: number;
   username?: string | null;
   didsJson?: unknown;
   hasCredentials?: boolean;
+  hasPassword?: boolean;
 }
 
 function isGoogleNode(node: GlobalNode): boolean {
@@ -130,32 +132,20 @@ interface GatewayInfo {
   rtpRange: string;
 }
 
-export function TelephonyClient({
-  initialTrunks,
-  organizations,
-  globalNodes = [],
-  orgAiNodes = [],
-  gatewayInfo = { sipIp: '127.0.0.1', sipPort: 5060, rtpRange: '10000-20000' },
-}: {
-  initialTrunks: SipTrunk[];
-  organizations: Organization[];
-  globalNodes?: GlobalNode[];
-  orgAiNodes?: OrgAiNode[];
-  gatewayInfo?: GatewayInfo;
-}) {
-  const [trunks, setTrunks] = useState<SipTrunk[]>(initialTrunks);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [testingConn, setTestingConn] = useState(false);
-  const [connResult, setConnResult] = useState<{
-    success?: boolean;
-    gatewayOnline?: boolean;
-    resolvedIp?: string | null;
-    message?: string;
-  } | null>(null);
-  const router = useRouter();
+function getDidNumbers(value: unknown): string {
+  if (Array.isArray(value)) return value.map(String).join(', ');
+  if (typeof value !== 'string' || !value) return '';
 
-  const [formData, setFormData] = useState({
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.map(String).join(', ') : value;
+  } catch {
+    return value;
+  }
+}
+
+function getEmptyFormData() {
+  return {
     organizationId: '',
     botProvider: '',
     aiEngineNodeId: '',
@@ -177,7 +167,37 @@ export function TelephonyClient({
     connectionMode: 'SIP_REGISTER_MODE',
     techPrefix: '45454',
     googleCredentialsJson: '',
-  });
+  };
+}
+
+export function TelephonyClient({
+  initialTrunks,
+  organizations,
+  globalNodes = [],
+  orgAiNodes = [],
+  gatewayInfo = { sipIp: '127.0.0.1', sipPort: 5060, rtpRange: '10000-20000' },
+}: {
+  initialTrunks: SipTrunk[];
+  organizations: Organization[];
+  globalNodes?: GlobalNode[];
+  orgAiNodes?: OrgAiNode[];
+  gatewayInfo?: GatewayInfo;
+}) {
+  const [trunks, setTrunks] = useState<SipTrunk[]>(initialTrunks);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingTrunk, setEditingTrunk] = useState<SipTrunk | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [testingConn, setTestingConn] = useState(false);
+  const [connResult, setConnResult] = useState<{
+    success?: boolean;
+    gatewayOnline?: boolean;
+    resolvedIp?: string | null;
+    message?: string;
+  } | null>(null);
+  const router = useRouter();
+
+  const [formData, setFormData] = useState(getEmptyFormData);
 
   const [showPassword, setShowPassword] = useState(false);
   const [orgSyncNote, setOrgSyncNote] = useState<string | null>(null);
@@ -395,17 +415,23 @@ export function TelephonyClient({
     setLoading(true);
     try {
       const res = await fetch('/api/admin/providers/telephony', {
-        method: 'POST',
+        method: editingTrunk ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({ ...formData, id: editingTrunk?.id }),
       });
       if (res.ok) {
         const result = await res.json();
         const orgObj = organizations.find((o) => o.id === formData.organizationId);
         if (result.trunk) {
-          setTrunks((prev) => [{ ...result.trunk, organization: orgObj || null }, ...prev]);
+          const savedTrunk = { ...result.trunk, organization: orgObj || null };
+          setTrunks((prev) =>
+            editingTrunk
+              ? prev.map((trunk) => (trunk.id === editingTrunk.id ? savedTrunk : trunk))
+              : [savedTrunk, ...prev]
+          );
         }
         setIsModalOpen(false);
+        setEditingTrunk(null);
         router.refresh();
       } else {
         const err = await res.json().catch(() => ({ error: 'Failed to save SIP Trunk' }));
@@ -421,6 +447,7 @@ export function TelephonyClient({
 
   const handleDelete = async (id: string) => {
     if (!confirm('Are you sure you want to delete this SIP Trunk?')) return;
+    setDeletingId(id);
     try {
       const res = await fetch(`/api/admin/providers/telephony?id=${id}`, {
         method: 'DELETE',
@@ -428,10 +455,59 @@ export function TelephonyClient({
       if (res.ok) {
         setTrunks((prev) => prev.filter((t) => t.id !== id));
         router.refresh();
+      } else {
+        const err = await res.json().catch(() => ({ error: 'Failed to delete SIP Trunk' }));
+        alert('Error: ' + err.error);
       }
     } catch {
-      alert('Failed to delete');
+      alert('Failed to delete SIP Trunk. Please try again.');
+    } finally {
+      setDeletingId(null);
     }
+  };
+
+  const openCreateModal = () => {
+    setEditingTrunk(null);
+    setFormData(getEmptyFormData());
+    setCurrentOrgAssignedNodes([]);
+    setCredentialsMeta(null);
+    setOrgSyncNote(null);
+    setConnResult(null);
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (trunk: SipTrunk) => {
+    setEditingTrunk(trunk);
+    setCurrentOrgAssignedNodes(
+      orgAiNodes.filter((node) => node.organizationId === trunk.organizationId)
+    );
+    setFormData({
+      ...getEmptyFormData(),
+      organizationId: trunk.organizationId,
+      botProvider: trunk.botProvider || 'CUSTOM',
+      aiEngineNodeId: trunk.aiEngineNodeId || '',
+      sttNodeId: trunk.sttNodeId || '',
+      ttsNodeId: trunk.ttsNodeId || '',
+      providerLabel: trunk.providerLabel,
+      host: trunk.host,
+      port: String(trunk.port),
+      username: trunk.username || '',
+      didNumbers: getDidNumbers(trunk.didsJson),
+      maxConcurrentCalls: String(trunk.maxConcurrentCalls || 10),
+      inboundExtension: trunk.inboundExtension || '',
+      audioCodec: trunk.audioCodec || 'PCMU',
+      status: trunk.status || 'ACTIVE',
+      peerMonitoring: Boolean(trunk.peerMonitoring),
+      connectionMode:
+        trunk.connectionMode === 'IP_TO_IP_TRUNK' || trunk.connectionMode === 'IP_TO_IP_TRUNK_MODE'
+          ? 'IP_TO_IP_TRUNK_MODE'
+          : 'SIP_REGISTER_MODE',
+      techPrefix: trunk.techPrefix || '45454',
+    });
+    setCredentialsMeta(null);
+    setOrgSyncNote(null);
+    setConnResult(null);
+    setIsModalOpen(true);
   };
 
   const handleTestConnectivity = async () => {
@@ -475,131 +551,166 @@ export function TelephonyClient({
 
   return (
     <div className="h-full flex flex-col gap-6 text-slate-700 dark:text-slate-300">
-      <div className="flex justify-between items-center mb-2">
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-5 mb-2">
         <div>
-          <h1 className="text-3xl font-black text-slate-900 dark:text-white flex items-center gap-2">
-            <Phone className="w-8 h-8 text-indigo-600 dark:text-indigo-400" /> Organization SIP Trunks
-          </h1>
-          <p className="text-slate-500 dark:text-slate-400 mt-1">
-            Map SIP trunks to specific organizations and connect them directly with your Global AI Nodes.
+          <div className="flex items-center gap-3">
+            <div className="rounded-2xl bg-indigo-100 dark:bg-indigo-500/15 p-3">
+              <Phone className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
+            </div>
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white">
+                Organization SIP Trunks
+              </h1>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                Manage organization connections, routing, and AI configuration.
+              </p>
+            </div>
+          </div>
+          <p className="mt-4 ml-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+            {trunks.length} {trunks.length === 1 ? 'trunk' : 'trunks'} configured
           </p>
         </div>
         <Button
-          onClick={() => setIsModalOpen(true)}
-          className="bg-indigo-600 hover:bg-indigo-500 text-white gap-2 font-bold rounded-xl px-5 shadow-[0_0_15px_rgba(79,70,229,0.3)]"
+          onClick={openCreateModal}
+          className="bg-indigo-600 hover:bg-indigo-500 text-white gap-2 font-bold rounded-xl px-5 py-3 shadow-[0_0_15px_rgba(79,70,229,0.3)] self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" /> Add SIP Trunk
         </Button>
       </div>
 
-      <div className="bg-white dark:bg-slate-900/50 border border-gray-200 dark:border-white/10 rounded-2xl overflow-hidden flex flex-col flex-1 shadow-sm">
-        <table className="w-full text-left text-sm text-slate-700 dark:text-slate-300">
-          <thead className="bg-gray-50 dark:bg-slate-950/50 border-b border-gray-200 dark:border-white/10 uppercase text-[10px] font-bold text-slate-500 tracking-wider">
+      <div className="bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-white/10 rounded-2xl overflow-hidden flex flex-col flex-1 shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[980px] text-left text-sm text-slate-700 dark:text-slate-300">
+          <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-white/10 uppercase text-[10px] font-bold text-slate-500 tracking-wider">
             <tr>
-              <th className="p-5">Organization</th>
-              <th className="p-5">Trunk Name</th>
-              <th className="p-5">Bot &amp; AI Nodes</th>
-              <th className="p-5">Host / Ext</th>
-              <th className="p-5">DIDs</th>
-              <th className="p-5 text-right">Actions</th>
+              <th className="px-5 py-4">Organization / Trunk</th>
+              <th className="px-5 py-4">AI Configuration</th>
+              <th className="px-5 py-4">Connection Details</th>
+              <th className="px-5 py-4">DID Numbers</th>
+              <th className="px-5 py-4">Status</th>
+              <th className="px-5 py-4 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100 dark:divide-white/5">
+          <tbody className="divide-y divide-slate-100 dark:divide-white/5">
             {trunks.map((trunk) => {
               const sttLabel = getNodeName(trunk.sttNodeId);
               const ttsLabel = getNodeName(trunk.ttsNodeId);
               const llmLabel = getNodeName(trunk.aiEngineNodeId);
+              const isIpTrunk =
+                trunk.connectionMode === 'IP_TO_IP_TRUNK_MODE' || trunk.connectionMode === 'IP_TO_IP_TRUNK';
 
               return (
-                <tr key={trunk.id} className="hover:bg-gray-50 dark:hover:bg-slate-800/30 transition-colors">
-                  <td className="p-5 font-bold text-indigo-600 dark:text-indigo-300">
-                    <div className="flex items-center gap-2">
-                      <Building2 className="w-4 h-4" />
-                      {trunk.organization?.name || 'Unknown'}
+                <tr key={trunk.id} className="group hover:bg-indigo-50/40 dark:hover:bg-indigo-500/[0.04] transition-colors">
+                  <td className="px-5 py-5">
+                    <div className="flex items-start gap-3">
+                      <div className="mt-0.5 rounded-xl bg-indigo-100 dark:bg-indigo-500/15 p-2">
+                        <Building2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-indigo-700 dark:text-indigo-300">
+                          {trunk.organization?.name || 'Unknown organization'}
+                        </div>
+                        <div className="mt-1 text-base font-bold text-slate-900 dark:text-white">
+                          {trunk.providerLabel}
+                        </div>
+                        <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                          {isIpTrunk ? 'IP-to-IP trunk' : 'SIP registration'}
+                          {trunk.username ? ` · ${trunk.username}` : ''}
+                        </div>
+                      </div>
                     </div>
                   </td>
-                  <td className="p-5 font-bold text-slate-900 dark:text-white">{trunk.providerLabel}</td>
-                  <td className="p-5">
-                    <div className="flex flex-col gap-1">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-600 dark:text-purple-400">
-                        <Cpu className="w-3.5 h-3.5" />
-                        {getBotProviderLabel(trunk.botProvider)}
-                      </span>
-                      {(sttLabel || ttsLabel || llmLabel) && (
-                        <div className="flex flex-wrap gap-1">
-                          {sttLabel && (
-                            <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                              STT: {sttLabel}
-                            </span>
-                          )}
-                          {ttsLabel && (
-                            <span className="text-[10px] px-2 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                              TTS: {ttsLabel}
-                            </span>
-                          )}
-                          {llmLabel && (
-                            <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
-                              LLM: {llmLabel}
-                            </span>
-                          )}
-                          {trunk.hasCredentials && (
-                            <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-                              Credentials Linked
-                            </span>
-                          )}
-                        </div>
+                  <td className="px-5 py-5">
+                    <div className="flex items-center gap-2 font-semibold text-purple-700 dark:text-purple-300">
+                      <Cpu className="w-4 h-4 shrink-0" />
+                      {getBotProviderLabel(trunk.botProvider)}
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {sttLabel && (
+                        <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
+                          <span className="font-semibold">STT</span> · {sttLabel}
+                        </span>
+                      )}
+                      {ttsLabel && (
+                        <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-300">
+                          <span className="font-semibold">TTS</span> · {ttsLabel}
+                        </span>
+                      )}
+                      {llmLabel && (
+                        <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] text-indigo-700 dark:border-indigo-500/20 dark:bg-indigo-500/10 dark:text-indigo-300">
+                          <span className="font-semibold">LLM</span> · {llmLabel}
+                        </span>
+                      )}
+                      {trunk.hasCredentials && (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
+                          <Lock className="w-3 h-3" /> Credentials
+                        </span>
                       )}
                     </div>
                   </td>
-                  <td className="p-5 font-mono text-emerald-600 dark:text-emerald-400">
-                    <div>
+                  <td className="px-5 py-5">
+                    <div className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">
                       {trunk.host}:{trunk.port}
                     </div>
-                    <div className="text-[11px] text-slate-500">
-                      {trunk.connectionMode === 'IP_TO_IP_TRUNK_MODE' || trunk.connectionMode === 'IP_TO_IP_TRUNK'
-                        ? 'IP-to-IP Trunk Mode'
-                        : 'SIP Register Mode'}
-                      {trunk.inboundExtension ? ` • Ext: ${trunk.inboundExtension} (${trunk.audioCodec || 'PCMU'})` : ''}
+                    <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      {trunk.inboundExtension
+                        ? `Extension ${trunk.inboundExtension} · ${trunk.audioCodec || 'PCMU'}`
+                        : `Channel limit · ${trunk.maxConcurrentCalls || 10}`}
                     </div>
                   </td>
-                  <td className="p-5 font-mono">
-                    {trunk.didsJson
-                      ? (() => {
-                          try {
-                            return Array.isArray(trunk.didsJson)
-                              ? trunk.didsJson.join(', ')
-                              : typeof trunk.didsJson === 'string'
-                                ? trunk.didsJson.startsWith('[')
-                                  ? JSON.parse(trunk.didsJson).join(', ')
-                                  : trunk.didsJson
-                                : '';
-                          } catch {
-                            return String(trunk.didsJson);
-                          }
-                        })()
-                      : ''}
+                  <td className="px-5 py-5">
+                    <div className="max-w-[220px] truncate font-mono text-xs text-slate-700 dark:text-slate-300" title={getDidNumbers(trunk.didsJson)}>
+                      {getDidNumbers(trunk.didsJson) || <span className="font-sans text-slate-400">No DIDs assigned</span>}
+                    </div>
                   </td>
-                  <td className="p-5 text-right">
-                    <button
-                      onClick={() => handleDelete(trunk.id)}
-                      className="text-red-500 hover:text-red-400 p-1"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                  <td className="px-5 py-5">
+                    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                      trunk.status === 'ACTIVE'
+                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                    }`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${trunk.status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                      {trunk.status === 'ACTIVE' ? 'Active' : trunk.status || 'Unknown'}
+                    </span>
+                  </td>
+                  <td className="px-5 py-5 text-right">
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(trunk)}
+                        aria-label={`Edit ${trunk.providerLabel}`}
+                        className="rounded-lg border border-slate-200 p-2 text-slate-500 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-white/10 dark:hover:border-indigo-500/30 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-300"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(trunk.id)}
+                        disabled={deletingId === trunk.id}
+                        aria-label={`Delete ${trunk.providerLabel}`}
+                        className="rounded-lg border border-slate-200 p-2 text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:border-white/10 dark:hover:border-red-500/30 dark:hover:bg-red-500/10 dark:hover:text-red-300"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );
             })}
             {trunks.length === 0 && (
               <tr>
-                <td colSpan={6} className="p-8 text-center text-slate-500">
-                  <Server className="w-12 h-12 text-slate-400 dark:text-slate-700 mx-auto mb-3" />
-                  No SIP Trunks configured.
+                <td colSpan={6} className="p-12 text-center">
+                  <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 dark:bg-indigo-500/10">
+                    <Server className="w-7 h-7 text-indigo-500" />
+                  </div>
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">No SIP trunks configured</p>
+                  <p className="mt-1 text-sm text-slate-500">Add a trunk to connect an organization to your voice gateway.</p>
                 </td>
               </tr>
             )}
           </tbody>
-        </table>
+          </table>
+        </div>
       </div>
 
       {isModalOpen && (
@@ -611,7 +722,8 @@ export function TelephonyClient({
           >
             <div className="p-6 border-b border-slate-200 dark:border-white/10 flex justify-between items-center bg-gray-50 dark:bg-slate-900/90 z-10 shrink-0">
               <h2 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Phone className="w-6 h-6 text-indigo-600 dark:text-indigo-400" /> Add SIP Trunk
+                <Phone className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
+                {editingTrunk ? 'Edit SIP Trunk' : 'Add SIP Trunk'}
               </h2>
               <button
                 type="button"
@@ -888,7 +1000,11 @@ export function TelephonyClient({
                         setFormData({ ...formData, googleCredentialsJson: e.target.value });
                         parseCredentialsPreview(e.target.value);
                       }}
-                      placeholder='Paste Google Service Account JSON ({"type":"service_account","project_id":"...","private_key":"...","client_email":"..."}) or API Key'
+                      placeholder={
+                        editingTrunk
+                          ? 'Leave blank to keep saved credentials, or paste a replacement API key / Google Service Account JSON.'
+                          : 'Paste Google Service Account JSON ({"type":"service_account","project_id":"...","private_key":"...","client_email":"..."}) or API Key'
+                      }
                       className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
                     />
 
@@ -1064,16 +1180,17 @@ export function TelephonyClient({
                       </div>
                       <div>
                         <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-2 uppercase tracking-wider">
-                          Auth Password *
+                          Auth Password {editingTrunk ? '(optional)' : '*'}
                         </label>
                         <div className="relative">
                           <input
-                            required
+                            required={!editingTrunk || !editingTrunk.hasPassword}
                             type={showPassword ? 'text' : 'password'}
                             name="sip-auth-password"
                             autoComplete="new-password"
                             value={formData.password}
                             onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                            placeholder={editingTrunk ? 'Leave blank to keep current password' : ''}
                             className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl pl-4 pr-10 py-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-indigo-500"
                           />
                           <button
@@ -1261,7 +1378,7 @@ export function TelephonyClient({
                 disabled={loading}
                 className="bg-blue-600 hover:bg-blue-500 text-white font-bold px-8 py-2 rounded-xl shadow-[0_0_15px_rgba(37,99,235,0.4)]"
               >
-                {loading ? 'Creating...' : 'Create SIP Trunk'}
+                {loading ? (editingTrunk ? 'Saving...' : 'Creating...') : (editingTrunk ? 'Save Changes' : 'Create SIP Trunk')}
               </Button>
             </div>
           </form>

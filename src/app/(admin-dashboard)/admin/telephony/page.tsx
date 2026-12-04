@@ -51,6 +51,7 @@ export default async function TelephonyConfigPage() {
     username: t.username,
     didsJson: t.didsJson,
     hasCredentials: Boolean(t.encryptedCredentialsJson),
+    hasPassword: Boolean(t.encryptedPassword),
   }));
 
   const globalNodesRaw = await prisma.aIEngineConfig.findMany({

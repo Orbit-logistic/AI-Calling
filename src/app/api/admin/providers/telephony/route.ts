@@ -44,6 +44,92 @@ async function resolveOrCreateNodeId(
   return created.id;
 }
 
+async function syncSelectedNodes(
+  organizationId: string,
+  nodeIds: Array<string | null>,
+  encryptedCreds: string | null
+) {
+  const selectedNodeIds = nodeIds.filter((id): id is string => Boolean(id));
+  if (selectedNodeIds.length === 0) return;
+
+  const globalNodes = await prisma.aIEngineConfig.findMany({
+    where: { id: { in: selectedNodeIds } },
+  });
+
+  if (globalNodes.length === 0) return;
+
+  const categoriesToReplace = globalNodes.map((node) => node.category);
+  await prisma.organizationAiNode.deleteMany({
+    where: {
+      organizationId,
+      nodeType: { in: categoriesToReplace },
+    },
+  });
+
+  await prisma.organizationAiNode.createMany({
+    data: globalNodes.map((node) => {
+      const isGoogle = `${node.providerName} ${node.baseUrl}`.toLowerCase().includes('google') ||
+        `${node.providerName} ${node.baseUrl}`.toLowerCase().includes('gemini') ||
+        `${node.providerName} ${node.baseUrl}`.toLowerCase().includes('dialogflow');
+      return {
+        organizationId,
+        nodeType: node.category,
+        nodeName: node.providerName,
+        baseUrl: node.baseUrl,
+        encryptedAuthToken: (isGoogle && encryptedCreds) ? encryptedCreds : (node.apiKey || encryptedCreds || null),
+        modelId: node.modelId,
+      };
+    }),
+  });
+}
+
+async function getSelectedNodeIds(organizationId: string, data: {
+  aiEngineNodeId?: string;
+  sttNodeId?: string;
+  ttsNodeId?: string;
+}) {
+  const [assignedNodes, globalNodes] = await Promise.all([
+    prisma.organizationAiNode.findMany({
+      where: { organizationId },
+      select: { nodeType: true, nodeName: true, baseUrl: true, modelId: true },
+    }),
+    prisma.aIEngineConfig.findMany({
+      where: { category: { in: ['LLM', 'STT', 'TTS'] } },
+      select: { id: true, category: true, providerName: true, baseUrl: true, modelId: true },
+    }),
+  ]);
+  const selectedNodes = resolveSipNodeSelections(
+    {
+      llm: data.aiEngineNodeId,
+      stt: data.sttNodeId,
+      tts: data.ttsNodeId,
+    },
+    assignedNodes,
+    globalNodes
+  );
+  const requestedByType = {
+    LLM: data.aiEngineNodeId,
+    STT: data.sttNodeId,
+    TTS: data.ttsNodeId,
+  };
+  const selectedByType = {
+    LLM: selectedNodes.llm,
+    STT: selectedNodes.stt,
+    TTS: selectedNodes.tts,
+  };
+  const unresolvedAssignments = (['LLM', 'STT', 'TTS'] as const).filter(
+    (nodeType) =>
+      !(typeof requestedByType[nodeType] === 'string' && requestedByType[nodeType]?.trim()) &&
+      assignedNodes.some((node) => node.nodeType === nodeType) &&
+      !selectedByType[nodeType]
+  );
+
+  return {
+    nodeIds: [selectedNodes.llm, selectedNodes.stt, selectedNodes.tts] as const,
+    unresolvedAssignments,
+  };
+}
+
 async function createSipTrunk(request: Request) {
   await requireSuperAdmin();
   try {
@@ -77,41 +163,7 @@ async function createSipTrunk(request: Request) {
       return NextResponse.json({ error: 'Auth username is required for SIP Register Mode' }, { status: 400 });
     }
 
-    const [assignedNodes, globalNodes] = await Promise.all([
-      prisma.organizationAiNode.findMany({
-        where: { organizationId: data.organizationId },
-        select: { nodeType: true, nodeName: true, baseUrl: true, modelId: true },
-      }),
-      prisma.aIEngineConfig.findMany({
-        where: { category: { in: ['LLM', 'STT', 'TTS'] } },
-        select: { id: true, category: true, providerName: true, baseUrl: true, modelId: true },
-      }),
-    ]);
-    const selectedNodes = resolveSipNodeSelections(
-      {
-        llm: data.aiEngineNodeId,
-        stt: data.sttNodeId,
-        tts: data.ttsNodeId,
-      },
-      assignedNodes,
-      globalNodes
-    );
-    const requestedByType = {
-      LLM: data.aiEngineNodeId,
-      STT: data.sttNodeId,
-      TTS: data.ttsNodeId,
-    };
-    const selectedByType = {
-      LLM: selectedNodes.llm,
-      STT: selectedNodes.stt,
-      TTS: selectedNodes.tts,
-    };
-    const unresolvedAssignments = (['LLM', 'STT', 'TTS'] as const).filter(
-      (nodeType) =>
-        !(typeof requestedByType[nodeType] === 'string' && requestedByType[nodeType].trim()) &&
-        assignedNodes.some((node) => node.nodeType === nodeType) &&
-        !selectedByType[nodeType]
-    );
+    const { nodeIds, unresolvedAssignments } = await getSelectedNodeIds(data.organizationId, data);
     if (unresolvedAssignments.length > 0) {
       return NextResponse.json(
         {
@@ -122,9 +174,9 @@ async function createSipTrunk(request: Request) {
     }
 
     const [resolvedLlmNodeId, resolvedSttNodeId, resolvedTtsNodeId] = await Promise.all([
-      resolveOrCreateNodeId(selectedNodes.llm, encryptedCreds),
-      resolveOrCreateNodeId(selectedNodes.stt, encryptedCreds),
-      resolveOrCreateNodeId(selectedNodes.tts, encryptedCreds),
+      resolveOrCreateNodeId(nodeIds[0], encryptedCreds),
+      resolveOrCreateNodeId(nodeIds[1], encryptedCreds),
+      resolveOrCreateNodeId(nodeIds[2], encryptedCreds),
     ]);
 
     const trunk = await prisma.organizationSipTrunk.create({
@@ -160,42 +212,11 @@ async function createSipTrunk(request: Request) {
     });
 
     // Sync selected Global AI Nodes (STT / TTS / LLM) to this Organization's AI pipeline
-    const selectedNodeIds = [resolvedLlmNodeId, resolvedSttNodeId, resolvedTtsNodeId].filter(
-      (id): id is string => Boolean(id)
+    await syncSelectedNodes(
+      data.organizationId,
+      [resolvedLlmNodeId, resolvedSttNodeId, resolvedTtsNodeId],
+      encryptedCreds
     );
-
-    if (selectedNodeIds.length > 0) {
-      const globalNodes = await prisma.aIEngineConfig.findMany({
-        where: { id: { in: selectedNodeIds } },
-      });
-
-      if (globalNodes.length > 0) {
-        const categoriesToReplace = globalNodes.map((n) => n.category);
-        await prisma.organizationAiNode.deleteMany({
-          where: {
-            organizationId: data.organizationId,
-            nodeType: { in: categoriesToReplace },
-          },
-        });
-
-        await prisma.organizationAiNode.createMany({
-          data: globalNodes.map((n) => {
-            const isGoogle = `${n.providerName} ${n.baseUrl}`.toLowerCase().includes('google') ||
-              `${n.providerName} ${n.baseUrl}`.toLowerCase().includes('gemini') ||
-              `${n.providerName} ${n.baseUrl}`.toLowerCase().includes('dialogflow');
-            return {
-              organizationId: data.organizationId,
-              nodeType: n.category,
-              nodeName: n.providerName,
-              baseUrl: n.baseUrl,
-              // Prefer explicit Bot Credentials if uploaded for Google Cloud/Dialogflow, else Global Node's API key
-              encryptedAuthToken: (isGoogle && encryptedCreds) ? encryptedCreds : (n.apiKey || encryptedCreds || null),
-              modelId: n.modelId,
-            };
-          }),
-        });
-      }
-    }
 
     return NextResponse.json({
       success: true,
@@ -219,11 +240,145 @@ async function createSipTrunk(request: Request) {
         username: trunk.username,
         didsJson: trunk.didsJson,
         hasCredentials: Boolean(trunk.encryptedCredentialsJson),
+        hasPassword: Boolean(trunk.encryptedPassword),
       },
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Error saving SIP Trunk';
     console.error('Error saving SIP Trunk:', error);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+async function updateSipTrunk(request: Request) {
+  await requireSuperAdmin();
+  try {
+    const data = await request.json();
+    if (!data.id) {
+      return NextResponse.json({ error: 'SIP Trunk ID is required' }, { status: 400 });
+    }
+    if (!data.organizationId) {
+      return NextResponse.json({ error: 'Organization is required' }, { status: 400 });
+    }
+
+    const existing = await prisma.organizationSipTrunk.findUnique({
+      where: { id: String(data.id) },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'SIP Trunk not found' }, { status: 404 });
+    }
+
+    const rawCreds = typeof data.googleCredentialsJson === 'string' ? data.googleCredentialsJson.trim() : '';
+    if (rawCreds.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(rawCreds);
+        if (!parsed.client_email || !parsed.private_key) {
+          return NextResponse.json(
+            { error: 'Google Service Account JSON must include client_email and private_key' },
+            { status: 400 }
+          );
+        }
+      } catch {
+        return NextResponse.json({ error: 'Invalid Google Credentials JSON format' }, { status: 400 });
+      }
+    }
+
+    const encryptedCreds = rawCreds ? encryptSecret(rawCreds) : existing.encryptedCredentialsJson;
+    const isIpTrunk =
+      data.connectionMode === 'IP_TO_IP_TRUNK_MODE' || data.connectionMode === 'IP_TO_IP_TRUNK';
+    const connectionMode = isIpTrunk ? 'IP_TO_IP_TRUNK_MODE' : 'SIP_REGISTER_MODE';
+    if (connectionMode === 'SIP_REGISTER_MODE' && !data.username) {
+      return NextResponse.json({ error: 'Auth username is required for SIP Register Mode' }, { status: 400 });
+    }
+    if (connectionMode === 'SIP_REGISTER_MODE' && !data.password && !existing.encryptedPassword) {
+      return NextResponse.json({ error: 'Auth password is required for SIP Register Mode' }, { status: 400 });
+    }
+
+    const { nodeIds, unresolvedAssignments } = await getSelectedNodeIds(data.organizationId, data);
+    if (unresolvedAssignments.length > 0) {
+      return NextResponse.json(
+        {
+          error: `Could not match the organization's assigned ${unresolvedAssignments.join(', ')} node(s) to the Global Node Catalog. Reassign the AI pipeline and try again.`,
+        },
+        { status: 409 }
+      );
+    }
+
+    const [resolvedLlmNodeId, resolvedSttNodeId, resolvedTtsNodeId] = await Promise.all([
+      resolveOrCreateNodeId(nodeIds[0], encryptedCreds),
+      resolveOrCreateNodeId(nodeIds[1], encryptedCreds),
+      resolveOrCreateNodeId(nodeIds[2], encryptedCreds),
+    ]);
+
+    const trunk = await prisma.organizationSipTrunk.update({
+      where: { id: existing.id },
+      data: {
+        organizationId: data.organizationId,
+        providerLabel: data.providerLabel,
+        botProvider: data.botProvider || null,
+        aiEngineNodeId: resolvedLlmNodeId,
+        sttNodeId: resolvedSttNodeId,
+        ttsNodeId: resolvedTtsNodeId,
+        inboundExtension: data.inboundExtension || null,
+        audioCodec: data.audioCodec || 'PCMU',
+        maxConcurrentCalls: parseInt(data.maxConcurrentCalls, 10) || 10,
+        techPrefix: data.techPrefix ? String(data.techPrefix).trim() : '45454',
+        status: data.status || existing.status,
+        peerMonitoring: Boolean(data.peerMonitoring),
+        connectionMode,
+        encryptedCredentialsJson: encryptedCreds,
+        host: data.host,
+        port: parseInt(data.port, 10) || 5060,
+        username: connectionMode === 'SIP_REGISTER_MODE' ? String(data.username || '') : null,
+        encryptedPassword:
+          connectionMode === 'SIP_REGISTER_MODE'
+            ? data.password
+              ? encryptSecret(String(data.password))
+              : existing.encryptedPassword
+            : null,
+        didsJson: JSON.stringify(
+          String(data.didNumbers || '')
+            .split(',')
+            .map((number: string) => number.trim())
+            .filter(Boolean)
+        ),
+      },
+    });
+
+    await syncSelectedNodes(
+      data.organizationId,
+      [resolvedLlmNodeId, resolvedSttNodeId, resolvedTtsNodeId],
+      encryptedCreds
+    );
+
+    return NextResponse.json({
+      success: true,
+      trunk: {
+        id: trunk.id,
+        organizationId: trunk.organizationId,
+        providerLabel: trunk.providerLabel,
+        botProvider: trunk.botProvider,
+        aiEngineNodeId: trunk.aiEngineNodeId,
+        sttNodeId: trunk.sttNodeId,
+        ttsNodeId: trunk.ttsNodeId,
+        inboundExtension: trunk.inboundExtension,
+        audioCodec: trunk.audioCodec,
+        maxConcurrentCalls: trunk.maxConcurrentCalls,
+        techPrefix: trunk.techPrefix,
+        status: trunk.status,
+        peerMonitoring: trunk.peerMonitoring,
+        connectionMode: trunk.connectionMode,
+        host: trunk.host,
+        port: trunk.port,
+        username: trunk.username,
+        didsJson: trunk.didsJson,
+        hasCredentials: Boolean(trunk.encryptedCredentialsJson),
+        hasPassword: Boolean(trunk.encryptedPassword),
+      },
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Error updating SIP Trunk';
+    console.error('Error updating SIP Trunk:', error);
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
@@ -247,4 +402,5 @@ async function deleteSipTrunk(request: Request) {
 }
 
 export const POST = withAuth(createSipTrunk);
+export const PUT = withAuth(updateSipTrunk);
 export const DELETE = withAuth(deleteSipTrunk);
