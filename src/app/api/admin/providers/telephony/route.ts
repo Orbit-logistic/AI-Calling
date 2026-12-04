@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { requireSuperAdmin, withAuth } from '@/lib/authorization';
 import { encryptSecret } from '@/lib/encryption';
 import { getPresetByKey } from '@/lib/ai/presets';
+import { resolveSipNodeSelections } from '@/lib/telephony/sip-node-selection';
 
 async function resolveOrCreateNodeId(
   rawNodeId: string | null | undefined,
@@ -76,10 +77,54 @@ async function createSipTrunk(request: Request) {
       return NextResponse.json({ error: 'Auth username is required for SIP Register Mode' }, { status: 400 });
     }
 
+    const [assignedNodes, globalNodes] = await Promise.all([
+      prisma.organizationAiNode.findMany({
+        where: { organizationId: data.organizationId },
+        select: { nodeType: true, nodeName: true, baseUrl: true, modelId: true },
+      }),
+      prisma.aIEngineConfig.findMany({
+        where: { category: { in: ['LLM', 'STT', 'TTS'] } },
+        select: { id: true, category: true, providerName: true, baseUrl: true, modelId: true },
+      }),
+    ]);
+    const selectedNodes = resolveSipNodeSelections(
+      {
+        llm: data.aiEngineNodeId,
+        stt: data.sttNodeId,
+        tts: data.ttsNodeId,
+      },
+      assignedNodes,
+      globalNodes
+    );
+    const requestedByType = {
+      LLM: data.aiEngineNodeId,
+      STT: data.sttNodeId,
+      TTS: data.ttsNodeId,
+    };
+    const selectedByType = {
+      LLM: selectedNodes.llm,
+      STT: selectedNodes.stt,
+      TTS: selectedNodes.tts,
+    };
+    const unresolvedAssignments = (['LLM', 'STT', 'TTS'] as const).filter(
+      (nodeType) =>
+        !(typeof requestedByType[nodeType] === 'string' && requestedByType[nodeType].trim()) &&
+        assignedNodes.some((node) => node.nodeType === nodeType) &&
+        !selectedByType[nodeType]
+    );
+    if (unresolvedAssignments.length > 0) {
+      return NextResponse.json(
+        {
+          error: `Could not match the organization's assigned ${unresolvedAssignments.join(', ')} node(s) to the Global Node Catalog. Reassign the AI pipeline and try again.`,
+        },
+        { status: 409 }
+      );
+    }
+
     const [resolvedLlmNodeId, resolvedSttNodeId, resolvedTtsNodeId] = await Promise.all([
-      resolveOrCreateNodeId(data.aiEngineNodeId, encryptedCreds),
-      resolveOrCreateNodeId(data.sttNodeId, encryptedCreds),
-      resolveOrCreateNodeId(data.ttsNodeId, encryptedCreds),
+      resolveOrCreateNodeId(selectedNodes.llm, encryptedCreds),
+      resolveOrCreateNodeId(selectedNodes.stt, encryptedCreds),
+      resolveOrCreateNodeId(selectedNodes.tts, encryptedCreds),
     ]);
 
     const trunk = await prisma.organizationSipTrunk.create({

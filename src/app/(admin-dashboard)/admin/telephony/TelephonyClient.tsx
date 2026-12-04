@@ -16,6 +16,7 @@ import {
   inferBotProviderFromAssignedNodes,
   resolveSelectValueForAssignedNode,
 } from '@/lib/ai/presets';
+import { getSelectableGlobalNodes } from '@/lib/telephony/sip-node-selection';
 import {
   REALTIME_BOT_PROVIDER,
   REALTIME_ENGINE_LABEL,
@@ -154,10 +155,6 @@ export function TelephonyClient({
   } | null>(null);
   const router = useRouter();
 
-  const sttNodes = globalNodes.filter((n) => n.category === 'STT');
-  const ttsNodes = globalNodes.filter((n) => n.category === 'TTS');
-  const llmNodes = globalNodes.filter((n) => n.category === 'LLM');
-
   const [formData, setFormData] = useState({
     organizationId: '',
     botProvider: '',
@@ -184,12 +181,19 @@ export function TelephonyClient({
 
   const [showPassword, setShowPassword] = useState(false);
   const [orgSyncNote, setOrgSyncNote] = useState<string | null>(null);
+  const [currentOrgAssignedNodes, setCurrentOrgAssignedNodes] = useState<AssignedOrgNodeSummary[]>([]);
   const [credentialsMeta, setCredentialsMeta] = useState<{
     fileName?: string;
     email?: string;
     projectId?: string;
     error?: string;
   } | null>(null);
+
+  const selectableNodes = (category: 'STT' | 'TTS' | 'LLM') =>
+    getSelectableGlobalNodes(category, globalNodes, currentOrgAssignedNodes);
+  const sttNodes = selectableNodes('STT');
+  const ttsNodes = selectableNodes('TTS');
+  const llmNodes = selectableNodes('LLM');
 
   const parseCredentialsPreview = (raw: string, fileName?: string) => {
     const trimmed = raw.trim();
@@ -233,6 +237,7 @@ export function TelephonyClient({
   };
 
   const applyAssignedPipelineForOrg = (orgId: string, assigned: AssignedOrgNodeSummary[]) => {
+    setCurrentOrgAssignedNodes(assigned);
     const sttVal = resolveSelectValueForAssignedNode(
       assigned.find((a) => a.nodeType === 'STT'),
       globalNodes
@@ -271,6 +276,7 @@ export function TelephonyClient({
   const handleOrgChange = async (orgId: string) => {
     if (!orgId) {
       setOrgSyncNote(null);
+      setCurrentOrgAssignedNodes([]);
       setFormData((prev) => ({
         ...prev,
         organizationId: '',
@@ -284,6 +290,7 @@ export function TelephonyClient({
 
     // 1. Immediate pre-fill from server-rendered prop
     const initialAssigned = orgAiNodes.filter((n) => n.organizationId === orgId);
+    setCurrentOrgAssignedNodes(initialAssigned);
     setFormData((prev) => ({
       ...prev,
       organizationId: orgId,
@@ -335,9 +342,21 @@ export function TelephonyClient({
     setFormData((prev) => ({
       ...prev,
       botProvider: provider,
-      sttNodeId: pickMatching('STT', sttNodes, prev.sttNodeId),
-      ttsNodeId: pickMatching('TTS', ttsNodes, prev.ttsNodeId),
-      aiEngineNodeId: pickMatching('LLM', llmNodes, prev.aiEngineNodeId),
+      sttNodeId:
+        resolveSelectValueForAssignedNode(
+          currentOrgAssignedNodes.find((node) => node.nodeType === 'STT'),
+          globalNodes
+        ) || pickMatching('STT', sttNodes, prev.sttNodeId),
+      ttsNodeId:
+        resolveSelectValueForAssignedNode(
+          currentOrgAssignedNodes.find((node) => node.nodeType === 'TTS'),
+          globalNodes
+        ) || pickMatching('TTS', ttsNodes, prev.ttsNodeId),
+      aiEngineNodeId:
+        resolveSelectValueForAssignedNode(
+          currentOrgAssignedNodes.find((node) => node.nodeType === 'LLM'),
+          globalNodes
+        ) || pickMatching('LLM', llmNodes, prev.aiEngineNodeId),
     }));
   };
 

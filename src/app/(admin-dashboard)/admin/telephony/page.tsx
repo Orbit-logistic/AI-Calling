@@ -54,7 +54,6 @@ export default async function TelephonyConfigPage() {
   }));
 
   const globalNodesRaw = await prisma.aIEngineConfig.findMany({
-    where: { status: 'ACTIVE' },
     orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
     select: {
       id: true,
