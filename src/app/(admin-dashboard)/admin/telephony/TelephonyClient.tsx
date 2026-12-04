@@ -606,6 +606,7 @@ export function TelephonyClient({
         <div className="fixed inset-0 bg-gray-900/50 dark:bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <form
             onSubmit={handleSubmit}
+            autoComplete="off"
             className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-2xl w-full max-w-6xl max-h-[90vh] overflow-hidden shadow-2xl flex flex-col"
           >
             <div className="p-6 border-b border-slate-200 dark:border-white/10 flex justify-between items-center bg-gray-50 dark:bg-slate-900/90 z-10 shrink-0">
@@ -1053,6 +1054,9 @@ export function TelephonyClient({
                         </label>
                         <input
                           required
+                          name="sip-auth-username"
+                          autoComplete="off"
+                          placeholder="demo@nexusaicall.com"
                           value={formData.username}
                           onChange={(e) => setFormData({ ...formData, username: e.target.value })}
                           className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl px-4 py-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-indigo-500"
@@ -1066,6 +1070,8 @@ export function TelephonyClient({
                           <input
                             required
                             type={showPassword ? 'text' : 'password'}
+                            name="sip-auth-password"
+                            autoComplete="new-password"
                             value={formData.password}
                             onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                             className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-xl pl-4 pr-10 py-3 text-slate-900 dark:text-white font-mono focus:outline-none focus:border-indigo-500"
