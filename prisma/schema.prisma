@@ -774,6 +774,7 @@ model OrganizationSipTrunk {
   audioCodec               String?      @default("PCMU")
   maxConcurrentCalls       Int          @default(10)
   techPrefix               String?      @default("45454")
+  rtpPortRange             String?      @default("10000-20000")
   status                   String       @default("ACTIVE")
   peerMonitoring           Boolean      @default(false)
   connectionMode           String       @default("SIP_REGISTER_MODE")

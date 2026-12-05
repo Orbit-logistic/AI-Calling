@@ -5,6 +5,8 @@ import { encryptSecret } from '@/lib/encryption';
 import { getPresetByKey } from '@/lib/ai/presets';
 import { resolveSipNodeSelections } from '@/lib/telephony/sip-node-selection';
 import { summarizeCredentialsPlaintext } from '@/lib/telephony/credentials-summary';
+import { normalizeRtpRange } from '@/lib/telephony/gateway-config';
+import { checkTrunkConnectivity, notifySipGatewayRegister } from '@/lib/telephony/sip-probe';
 
 async function resolveOrCreateNodeId(
   rawNodeId: string | null | undefined,
@@ -192,6 +194,7 @@ async function createSipTrunk(request: Request) {
         audioCodec: data.audioCodec || 'PCMU',
         maxConcurrentCalls: parseInt(data.maxConcurrentCalls, 10) || 10,
         techPrefix: data.techPrefix ? String(data.techPrefix).trim() : '45454',
+        rtpPortRange: normalizeRtpRange(data.rtpPortRange),
         status: data.status || 'ACTIVE',
         peerMonitoring: Boolean(data.peerMonitoring),
         connectionMode,
@@ -218,6 +221,7 @@ async function createSipTrunk(request: Request) {
       [resolvedLlmNodeId, resolvedSttNodeId, resolvedTtsNodeId],
       encryptedCreds
     );
+    await notifySipGatewayRegister();
 
     return NextResponse.json({
       success: true,
@@ -233,6 +237,7 @@ async function createSipTrunk(request: Request) {
         audioCodec: trunk.audioCodec,
         maxConcurrentCalls: trunk.maxConcurrentCalls,
         techPrefix: trunk.techPrefix,
+        rtpPortRange: trunk.rtpPortRange,
         status: trunk.status,
         peerMonitoring: trunk.peerMonitoring,
         connectionMode: trunk.connectionMode,
@@ -325,6 +330,7 @@ async function updateSipTrunk(request: Request) {
         audioCodec: data.audioCodec || 'PCMU',
         maxConcurrentCalls: parseInt(data.maxConcurrentCalls, 10) || 10,
         techPrefix: data.techPrefix ? String(data.techPrefix).trim() : '45454',
+        rtpPortRange: normalizeRtpRange(data.rtpPortRange ?? existing.rtpPortRange),
         status: data.status || existing.status,
         peerMonitoring: Boolean(data.peerMonitoring),
         connectionMode,
@@ -352,6 +358,7 @@ async function updateSipTrunk(request: Request) {
       [resolvedLlmNodeId, resolvedSttNodeId, resolvedTtsNodeId],
       encryptedCreds
     );
+    await notifySipGatewayRegister();
 
     return NextResponse.json({
       success: true,
@@ -367,6 +374,7 @@ async function updateSipTrunk(request: Request) {
         audioCodec: trunk.audioCodec,
         maxConcurrentCalls: trunk.maxConcurrentCalls,
         techPrefix: trunk.techPrefix,
+        rtpPortRange: trunk.rtpPortRange,
         status: trunk.status,
         peerMonitoring: trunk.peerMonitoring,
         connectionMode: trunk.connectionMode,
@@ -445,6 +453,54 @@ async function deleteSipTrunk(request: Request) {
   }
 }
 
+async function toggleSipTrunkConnection(request: Request) {
+  await requireSuperAdmin();
+  try {
+    const body = (await request.json()) as { id?: string; connect?: boolean };
+    const id = typeof body.id === 'string' ? body.id.trim() : '';
+    if (!id) {
+      return NextResponse.json({ error: 'SIP Trunk ID is required' }, { status: 400 });
+    }
+
+    const existing = await prisma.organizationSipTrunk.findUnique({ where: { id } });
+    if (!existing) {
+      return NextResponse.json({ error: 'SIP Trunk not found' }, { status: 404 });
+    }
+
+    const nextStatus = body.connect === false ? 'INACTIVE' : 'ACTIVE';
+    const trunk = await prisma.organizationSipTrunk.update({
+      where: { id },
+      data: { status: nextStatus },
+    });
+
+    await notifySipGatewayRegister();
+
+    const connectivity =
+      nextStatus === 'ACTIVE'
+        ? await checkTrunkConnectivity(trunk.host, trunk.port)
+        : {
+            success: false,
+            gatewayOnline: true,
+            sipReachable: false,
+            message: 'Trunk disconnected by administrator.',
+          };
+
+    return NextResponse.json({
+      success: true,
+      trunk: {
+        id: trunk.id,
+        status: trunk.status,
+      },
+      connectivity,
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to toggle SIP Trunk connection';
+    console.error('Error toggling SIP Trunk connection:', error);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
 export const POST = withAuth(createSipTrunk);
 export const PUT = withAuth(updateSipTrunk);
+export const PATCH = withAuth(toggleSipTrunkConnection);
 export const DELETE = withAuth(deleteSipTrunk);

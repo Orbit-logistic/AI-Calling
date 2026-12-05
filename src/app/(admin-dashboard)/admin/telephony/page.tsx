@@ -4,6 +4,7 @@ import { requireSuperAdmin } from '@/lib/authorization';
 import { prisma } from '@/lib/db';
 import { decryptSecret } from '@/lib/encryption';
 import { summarizeCredentialsPlaintext, type CredentialsSummary } from '@/lib/telephony/credentials-summary';
+import { DEFAULT_RTP_RANGE, normalizeRtpRange, pickPreferredGatewayIp } from '@/lib/telephony/gateway-config';
 import { TelephonyClient } from './TelephonyClient';
 
 function safeCredentialsSummary(encryptedValue?: string | null): CredentialsSummary | null {
@@ -16,16 +17,7 @@ function safeCredentialsSummary(encryptedValue?: string | null): CredentialsSumm
 }
 
 function getGatewayIp(): string {
-  if (process.env.SIP_PUBLIC_IP) return process.env.SIP_PUBLIC_IP;
-  const interfaces = os.networkInterfaces();
-  for (const name of Object.keys(interfaces)) {
-    for (const iface of interfaces[name] || []) {
-      if (iface.family === 'IPv4' && !iface.internal) {
-        return iface.address;
-      }
-    }
-  }
-  return '127.0.0.1';
+  return pickPreferredGatewayIp(os.networkInterfaces(), process.env.SIP_PUBLIC_IP);
 }
 
 export default async function TelephonyConfigPage() {
@@ -57,6 +49,7 @@ export default async function TelephonyConfigPage() {
     peerMonitoring: t.peerMonitoring,
     connectionMode: t.connectionMode,
     techPrefix: t.techPrefix || '45454',
+    rtpPortRange: normalizeRtpRange(t.rtpPortRange || DEFAULT_RTP_RANGE),
     host: t.host,
     port: t.port,
     username: t.username,
@@ -93,7 +86,9 @@ export default async function TelephonyConfigPage() {
   const gatewayInfo = {
     sipIp: getGatewayIp(),
     sipPort: parseInt(process.env.SIP_PORT || '5060', 10),
-    rtpRange: `${process.env.RTP_START_PORT || '10000'}-20000`,
+    rtpRange: process.env.RTP_START_PORT && process.env.RTP_END_PORT
+      ? `${process.env.RTP_START_PORT}-${process.env.RTP_END_PORT}`
+      : `${process.env.RTP_START_PORT || '10000'}-20000`,
   };
 
   return (

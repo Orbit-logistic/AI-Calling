@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { prismaMock, requireSuperAdminMock, encryptSecretMock } = vi.hoisted(() => ({
+const {
+  prismaMock,
+  requireSuperAdminMock,
+  encryptSecretMock,
+  checkTrunkConnectivityMock,
+  notifySipGatewayRegisterMock,
+} = vi.hoisted(() => ({
   prismaMock: {
     organizationSipTrunk: {
       findUnique: vi.fn(),
@@ -19,6 +25,8 @@ const { prismaMock, requireSuperAdminMock, encryptSecretMock } = vi.hoisted(() =
   },
   requireSuperAdminMock: vi.fn(),
   encryptSecretMock: vi.fn((value: string) => `encrypted:${value}`),
+  checkTrunkConnectivityMock: vi.fn(),
+  notifySipGatewayRegisterMock: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({ prisma: prismaMock }));
@@ -27,6 +35,10 @@ vi.mock('@/lib/authorization', () => ({
   withAuth: (handler: unknown) => handler,
 }));
 vi.mock('@/lib/encryption', () => ({ encryptSecret: encryptSecretMock }));
+vi.mock('@/lib/telephony/sip-probe', () => ({
+  checkTrunkConnectivity: checkTrunkConnectivityMock,
+  notifySipGatewayRegister: notifySipGatewayRegisterMock,
+}));
 vi.mock('next/server', () => ({
   NextResponse: {
     json: (body: unknown, init?: ResponseInit) =>
@@ -37,7 +49,7 @@ vi.mock('next/server', () => ({
   },
 }));
 
-import { PUT } from '../src/app/api/admin/providers/telephony/route';
+import { PUT, PATCH } from '../src/app/api/admin/providers/telephony/route';
 
 const existingTrunk = {
   id: 'trunk-1',
@@ -130,5 +142,42 @@ describe('admin SIP trunk update', () => {
 
     expect(response.status).toBe(400);
     expect(prismaMock.organizationSipTrunk.update).not.toHaveBeenCalled();
+  });
+
+  it('toggles SIP trunk connection status via PATCH and checks PABX connectivity when connecting', async () => {
+    checkTrunkConnectivityMock.mockResolvedValue({
+      success: true,
+      gatewayOnline: true,
+      sipReachable: true,
+      message: 'SIP OPTIONS OK',
+    });
+
+    const connectRes = await PATCH(
+      new Request('http://localhost/api/admin/providers/telephony', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: existingTrunk.id, connect: true }),
+      })
+    );
+    expect(connectRes.status).toBe(200);
+    expect(prismaMock.organizationSipTrunk.update).toHaveBeenCalledWith({
+      where: { id: existingTrunk.id },
+      data: { status: 'ACTIVE' },
+    });
+    expect(notifySipGatewayRegisterMock).toHaveBeenCalled();
+    expect(checkTrunkConnectivityMock).toHaveBeenCalledWith(existingTrunk.host, existingTrunk.port);
+
+    const disconnectRes = await PATCH(
+      new Request('http://localhost/api/admin/providers/telephony', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: existingTrunk.id, connect: false }),
+      })
+    );
+    expect(disconnectRes.status).toBe(200);
+    expect(prismaMock.organizationSipTrunk.update).toHaveBeenCalledWith({
+      where: { id: existingTrunk.id },
+      data: { status: 'INACTIVE' },
+    });
   });
 });

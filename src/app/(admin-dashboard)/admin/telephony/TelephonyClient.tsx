@@ -1,11 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/Button';
 import {
   Plus, Server, Phone, Lock, X, Eye, EyeOff, Info, Activity,
-  Building2, Trash2, Cpu, CheckCircle2, AlertTriangle, Upload, KeyRound, Pencil
+  Building2, Trash2, Cpu, CheckCircle2, AlertTriangle, Upload, KeyRound, Pencil, Power
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import {
@@ -18,6 +18,11 @@ import {
 } from '@/lib/ai/presets';
 import { getSelectableGlobalNodes } from '@/lib/telephony/sip-node-selection';
 import type { CredentialsSummary } from '@/lib/telephony/credentials-summary';
+import {
+  DEFAULT_RTP_RANGE,
+  RTP_PORT_PRESETS,
+  normalizeRtpRange,
+} from '@/lib/telephony/gateway-config';
 import {
   REALTIME_BOT_PROVIDER,
   REALTIME_ENGINE_LABEL,
@@ -64,6 +69,7 @@ interface SipTrunk {
   peerMonitoring?: boolean;
   connectionMode?: string | null;
   techPrefix?: string | null;
+  rtpPortRange?: string | null;
   maxConcurrentCalls?: number;
   host: string;
   port: number;
@@ -181,6 +187,7 @@ function getEmptyFormData() {
     peerMonitoring: false,
     connectionMode: 'SIP_REGISTER_MODE',
     techPrefix: '45454',
+    rtpPortRange: DEFAULT_RTP_RANGE,
     googleCredentialsJson: '',
   };
 }
@@ -203,6 +210,10 @@ export function TelephonyClient({
   const [editingTrunk, setEditingTrunk] = useState<SipTrunk | null>(null);
   const [loading, setLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [liveStatusById, setLiveStatusById] = useState<
+    Record<string, { gatewayOnline: boolean; sipReachable: boolean; message: string }>
+  >({});
   const [trunkPendingDelete, setTrunkPendingDelete] = useState<SipTrunk | null>(null);
   const [deleteConfirmationName, setDeleteConfirmationName] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
@@ -233,6 +244,87 @@ export function TelephonyClient({
   const sttNodes = selectableNodes('STT');
   const ttsNodes = selectableNodes('TTS');
   const llmNodes = selectableNodes('LLM');
+
+  useEffect(() => {
+    let active = true;
+    const probeActiveTrunks = async () => {
+      const activeTrunks = initialTrunks.filter((t) => t.status === 'ACTIVE' && t.host);
+      await Promise.all(
+        activeTrunks.map(async (trunk) => {
+          try {
+            const res = await fetch('/api/admin/telephony/test-connection', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ host: trunk.host, port: trunk.port }),
+            });
+            if (!res.ok) return;
+            const data = (await res.json()) as {
+              gatewayOnline?: boolean;
+              sipProbe?: { reachable?: boolean };
+              message?: string;
+            };
+            if (!active) return;
+            setLiveStatusById((prev) => ({
+              ...prev,
+              [trunk.id]: {
+                gatewayOnline: Boolean(data.gatewayOnline),
+                sipReachable: Boolean(data.sipProbe?.reachable),
+                message: data.message || '',
+              },
+            }));
+          } catch {
+            // Ignore transient check failure
+          }
+        })
+      );
+    };
+    void probeActiveTrunks();
+    return () => {
+      active = false;
+    };
+  }, [initialTrunks]);
+
+  const handleToggleConnection = async (trunk: SipTrunk, shouldConnect: boolean) => {
+    setTogglingId(trunk.id);
+    try {
+      const res = await fetch('/api/admin/providers/telephony', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: trunk.id, connect: shouldConnect }),
+      });
+      const data = (await res.json()) as {
+        trunk?: { id: string; status: string };
+        connectivity?: { gatewayOnline?: boolean; sipReachable?: boolean; message?: string };
+        error?: string;
+      };
+      if (!res.ok) {
+        alert(data.error || 'Failed to update IP-PABX connection state');
+        return;
+      }
+      if (data.trunk) {
+        setTrunks((prev) =>
+          prev.map((item) =>
+            item.id === trunk.id ? { ...item, status: data.trunk!.status } : item
+          )
+        );
+      }
+      if (data.connectivity) {
+        setLiveStatusById((prev) => ({
+          ...prev,
+          [trunk.id]: {
+            gatewayOnline: Boolean(data.connectivity?.gatewayOnline),
+            sipReachable: Boolean(data.connectivity?.sipReachable),
+            message: data.connectivity?.message || '',
+          },
+        }));
+      }
+      router.refresh();
+    } catch {
+      alert('Network error while toggling SIP trunk connection.');
+    } finally {
+      setTogglingId(null);
+    }
+  };
 
   const parseCredentialsPreview = (raw: string, fileName?: string) => {
     const trimmed = raw.trim();
@@ -582,6 +674,7 @@ export function TelephonyClient({
           ? 'IP_TO_IP_TRUNK_MODE'
           : 'SIP_REGISTER_MODE',
       techPrefix: trunk.techPrefix || '45454',
+      rtpPortRange: normalizeRtpRange(trunk.rtpPortRange || gatewayInfo.rtpRange),
     });
     setCredentialsMeta(null);
     setOrgSyncNote(null);
@@ -708,6 +801,58 @@ export function TelephonyClient({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  {(() => {
+                    const live = liveStatusById[trunk.id];
+                    const isTrunkActive = trunk.status === 'ACTIVE';
+                    const isLiveConnected =
+                      isTrunkActive && (!live || (live.gatewayOnline && live.sipReachable));
+                    const isBusy = togglingId === trunk.id;
+
+                    return (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleToggleConnection(trunk, !isLiveConnected)}
+                        aria-label={
+                          isLiveConnected
+                            ? `Disconnect ${trunk.providerLabel}`
+                            : `Connect ${trunk.providerLabel}`
+                        }
+                        title={
+                          live?.message ||
+                          (isLiveConnected
+                            ? 'Connected to IP-PABX — click to disconnect'
+                            : 'Not connected — click to connect to IP-PABX')
+                        }
+                        className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold text-white transition-all disabled:opacity-60 ${
+                          isLiveConnected
+                            ? 'bg-gradient-to-b from-emerald-400 via-emerald-500 to-green-600 border border-emerald-400 shadow-[0_6px_18px_rgba(16,185,129,0.45),inset_0_1px_0_rgba(255,255,255,0.45)] hover:brightness-105'
+                            : 'bg-gradient-to-b from-rose-400 via-red-500 to-red-600 border border-red-400 shadow-[0_6px_18px_rgba(239,68,68,0.45),inset_0_1px_0_rgba(255,255,255,0.4)] hover:brightness-105'
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            isLiveConnected
+                              ? 'bg-white shadow-[0_0_8px_rgba(255,255,255,0.95)] animate-pulse'
+                              : 'bg-white/90'
+                          }`}
+                        />
+                        <Power className="h-3.5 w-3.5" />
+                        <span>
+                          {isBusy
+                            ? isLiveConnected
+                              ? 'Disconnecting...'
+                              : 'Connecting...'
+                            : isLiveConnected
+                            ? 'Connected · Disconnect'
+                            : isTrunkActive
+                            ? 'Not Connected · Connect'
+                            : 'Disconnected · Connect'}
+                        </span>
+                      </button>
+                    );
+                  })()}
+
                   <button
                     type="button"
                     onClick={() => openEditModal(trunk)}
@@ -729,6 +874,15 @@ export function TelephonyClient({
                   </button>
                 </div>
               </div>
+
+              {liveStatusById[trunk.id]?.message &&
+                trunk.status === 'ACTIVE' &&
+                !(liveStatusById[trunk.id].gatewayOnline && liveStatusById[trunk.id].sipReachable) && (
+                  <div className="border-b border-rose-200 bg-rose-50/90 px-6 py-2.5 text-xs font-medium text-rose-700 flex items-center gap-2 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>{liveStatusById[trunk.id].message}</span>
+                  </div>
+                )}
 
               {/* Card Body: 3 Clear Info Boxes */}
               <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2 lg:grid-cols-3">
@@ -825,6 +979,14 @@ export function TelephonyClient({
                         <div className="mt-0.5 font-mono font-bold text-blue-600 dark:text-blue-400">
                           {trunk.techPrefix || '45454'}
                         </div>
+                      </div>
+                      <div className="col-span-2 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-white/10 dark:bg-slate-900/70 flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          RTP Ports
+                        </span>
+                        <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-100">
+                          UDP {trunk.rtpPortRange || gatewayInfo.rtpRange || DEFAULT_RTP_RANGE}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -1635,32 +1797,34 @@ export function TelephonyClient({
               {/* Right Column: Whitelist & Tech Prefix */}
               <div className="w-full lg:w-96 space-y-6">
                 {/* Whitelist Configuration */}
-                <div className="bg-indigo-600 rounded-xl overflow-hidden shadow-lg border border-indigo-500">
-                  <div className="p-4 bg-indigo-700/50 flex items-center gap-3 border-b border-indigo-500/50">
+                <div className="rounded-xl overflow-hidden shadow-lg border border-indigo-500 bg-white dark:bg-slate-900">
+                  <div className="p-4 bg-indigo-600 flex items-center gap-3 border-b border-indigo-500/50">
                     <Lock className="w-5 h-5 text-white" />
                     <div>
                       <h3 className="font-bold text-white">Whitelist Configuration</h3>
-                      <p className="text-indigo-200 text-xs">Real IP, Ports &amp; Firewall Whitelist</p>
+                      <p className="text-indigo-100 text-xs">Real IP, Ports &amp; Firewall Whitelist</p>
                     </div>
                   </div>
-                  <div className="p-4 bg-white dark:bg-slate-900 space-y-4">
+                  <div className="no-glass-scope p-4 bg-white dark:bg-slate-900 space-y-4">
                     <div>
                       <label className="text-[10px] uppercase font-bold text-slate-500 mb-1 block">
                         Our SIP Gateway Endpoints (Allow on PABX)
                       </label>
-                      <div className="bg-gray-50 dark:bg-slate-950 rounded-lg p-3 text-xs text-slate-700 dark:text-slate-300 font-mono border border-slate-200 dark:border-white/5 space-y-2">
-                        <div className="flex justify-between items-center">
-                          <span className="text-slate-900 dark:text-white">{gatewayInfo.sipIp}</span>
-                          <span className="text-slate-500">SIP Signaling (UDP/TCP)</span>
+                      <div className="bg-slate-50 dark:bg-slate-950 rounded-lg p-3 text-xs text-slate-800 dark:text-slate-200 font-mono border border-slate-200 dark:border-white/10 space-y-2">
+                        <div className="flex justify-between items-center gap-2">
+                          <span className="font-bold text-slate-900 dark:text-white">{gatewayInfo.sipIp}</span>
+                          <span className="text-slate-500 dark:text-slate-400">SIP Signaling (UDP/TCP)</span>
                         </div>
-                        <div className="flex justify-between items-center">
-                          <span className="text-slate-900 dark:text-white">UDP {gatewayInfo.rtpRange}</span>
-                          <span className="text-slate-500">RTP Voice Media</span>
+                        <div className="flex justify-between items-center gap-2">
+                          <span className="font-bold text-slate-900 dark:text-white">
+                            UDP {formData.rtpPortRange || gatewayInfo.rtpRange}
+                          </span>
+                          <span className="text-slate-500 dark:text-slate-400">RTP Voice Media</span>
                         </div>
                         {formData.host && (
-                          <div className="flex justify-between items-center border-t border-slate-200 dark:border-white/10 pt-2">
-                            <span className="text-emerald-600 dark:text-emerald-400">{formData.host}</span>
-                            <span className="text-slate-500">Trusted PABX Host</span>
+                          <div className="flex justify-between items-center gap-2 border-t border-slate-200 dark:border-white/10 pt-2">
+                            <span className="font-bold text-emerald-700 dark:text-emerald-400">{formData.host}</span>
+                            <span className="text-slate-500 dark:text-slate-400">Trusted PABX Host</span>
                           </div>
                         )}
                       </div>
@@ -1668,20 +1832,59 @@ export function TelephonyClient({
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <label className="text-[10px] uppercase font-bold text-slate-500 mb-1 block">SIP Port</label>
-                        <div className="bg-gray-50 dark:bg-slate-950 rounded-lg p-2.5 text-sm text-slate-900 dark:text-white font-mono border border-slate-200 dark:border-white/5">
+                        <div className="bg-slate-50 dark:bg-slate-950 rounded-lg p-2.5 text-sm text-slate-900 dark:text-white font-mono border border-slate-200 dark:border-white/10">
                           {gatewayInfo.sipPort} (UDP)
                         </div>
                       </div>
                       <div>
-                        <label className="text-[10px] uppercase font-bold text-slate-500 mb-1 block">RTP Ports</label>
-                        <div className="bg-gray-50 dark:bg-slate-950 rounded-lg p-2.5 text-sm text-slate-900 dark:text-white font-mono border border-slate-200 dark:border-white/5">
-                          {gatewayInfo.rtpRange}
-                        </div>
+                        <label
+                          htmlFor="rtp-port-range-select"
+                          className="text-[10px] uppercase font-bold text-slate-500 mb-1 block"
+                        >
+                          RTP Ports
+                        </label>
+                        <select
+                          id="rtp-port-range-select"
+                          value={
+                            RTP_PORT_PRESETS.some((p) => p.value === formData.rtpPortRange)
+                              ? formData.rtpPortRange
+                              : 'CUSTOM'
+                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === 'CUSTOM') {
+                              setFormData({ ...formData, rtpPortRange: '23060-23069' });
+                            } else {
+                              setFormData({ ...formData, rtpPortRange: val });
+                            }
+                          }}
+                          className="w-full bg-slate-50 dark:bg-slate-950 rounded-lg p-2.5 text-xs font-bold text-slate-900 dark:text-white font-mono border border-slate-200 dark:border-white/10 focus:outline-none focus:border-indigo-500"
+                        >
+                          {RTP_PORT_PRESETS.map((preset) => (
+                            <option key={preset.value} value={preset.value}>
+                              {preset.label}
+                            </option>
+                          ))}
+                          <option value="CUSTOM">Custom Range...</option>
+                        </select>
                       </div>
                     </div>
+                    {!RTP_PORT_PRESETS.some((p) => p.value === formData.rtpPortRange) && (
+                      <div>
+                        <label className="text-[10px] uppercase font-bold text-slate-500 mb-1 block">
+                          Custom RTP Port Range (start-end)
+                        </label>
+                        <input
+                          value={formData.rtpPortRange}
+                          onChange={(e) => setFormData({ ...formData, rtpPortRange: e.target.value })}
+                          placeholder="23060-23069"
+                          className="w-full bg-slate-50 dark:bg-slate-950 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white font-mono border border-slate-200 dark:border-white/10 focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                    )}
                     <div>
                       <label className="text-[10px] uppercase font-bold text-slate-500 mb-1 block">Target URI (Put in PABX)</label>
-                      <div className="bg-gray-50 dark:bg-slate-950 rounded-lg p-3 text-sm text-slate-900 dark:text-white font-mono border border-slate-200 dark:border-white/5 break-all">
+                      <div className="bg-slate-50 dark:bg-slate-950 rounded-lg p-3 text-sm text-slate-900 dark:text-white font-mono border border-slate-200 dark:border-white/10 break-all">
                         {gatewayInfo.sipIp}:{gatewayInfo.sipPort}
                       </div>
                     </div>
@@ -1712,12 +1915,12 @@ export function TelephonyClient({
                 </div>
 
                 {/* Tech Prefix */}
-                <div className="bg-blue-600 rounded-xl overflow-hidden shadow-lg border border-blue-500">
-                  <div className="p-4 bg-blue-700/50 flex items-center gap-3 border-b border-blue-500/50">
+                <div className="rounded-xl overflow-hidden shadow-lg border border-blue-500 bg-white dark:bg-slate-900">
+                  <div className="p-4 bg-blue-600 flex items-center gap-3 border-b border-blue-500/50">
                     <Server className="w-5 h-5 text-white" />
                     <h3 className="font-bold text-white">Tech Prefix</h3>
                   </div>
-                  <div className="p-4 bg-white dark:bg-slate-900 space-y-3">
+                  <div className="no-glass-scope p-4 bg-white dark:bg-slate-900 space-y-3">
                     <div>
                       <label className="text-[10px] uppercase font-bold text-slate-500 mb-1 block">
                         Prefix Code (Nepal +977)

@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type os from 'os';
 import { TelephonyClient } from '@/app/(admin-dashboard)/admin/telephony/TelephonyClient';
 import { summarizeCredentialsPlaintext } from '@/lib/telephony/credentials-summary';
+import { normalizeRtpRange, pickPreferredGatewayIp } from '@/lib/telephony/gateway-config';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
@@ -55,6 +57,7 @@ describe('Admin > Telephony Box-type SIP trunk cards', () => {
             audioCodec: 'PCMU',
             maxConcurrentCalls: 15,
             techPrefix: '45454',
+            rtpPortRange: '23060-23069',
             status: 'ACTIVE',
             peerMonitoring: true,
             connectionMode: 'SIP_REGISTER_MODE',
@@ -83,6 +86,9 @@ describe('Admin > Telephony Box-type SIP trunk cards', () => {
     expect(html).toContain('PCMU');
     expect(html).toContain('15 calls');
     expect(html).toContain('45454');
+    expect(html).toContain('UDP 23060-23069');
+    expect(html).toContain('Connected · Disconnect');
+    expect(html).toContain('aria-label="Disconnect changunaryan"');
     expect(html).toContain('+97715000001');
     expect(html).toContain('+97715000002');
     expect(html).toContain('Google Cloud Speech-to-Text (STT)');
@@ -111,5 +117,21 @@ describe('Admin > Telephony Box-type SIP trunk cards', () => {
       projectId: 'command0524',
     });
     expect(JSON.stringify(summary)).not.toContain('SECRET_KEY_MATERIAL');
+  });
+
+  it('normalizes RTP port ranges including 23060-23069 and prefers public IPv4 over 10.42.0.0', () => {
+    expect(normalizeRtpRange('23060-23069')).toBe('23060-23069');
+    expect(normalizeRtpRange('invalid')).toBe('10000-20000');
+
+    const picked = pickPreferredGatewayIp({
+      cni0: [
+        { address: '10.42.0.0', netmask: '255.255.255.0', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false, cidr: '10.42.0.0/24' },
+      ],
+      eth0: [
+        { address: '103.118.182.114', netmask: '255.255.255.0', family: 'IPv4', mac: '00:00:00:00:00:01', internal: false, cidr: '103.118.182.114/24' },
+      ],
+    } as NodeJS.Dict<os.NetworkInterfaceInfo[]>);
+
+    expect(picked).toBe('103.118.182.114');
   });
 });

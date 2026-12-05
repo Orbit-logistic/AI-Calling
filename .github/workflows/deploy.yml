@@ -82,8 +82,16 @@ jobs:
               pm2 restart voice-ai-web --update-env
             else
               pm2 start npm --name voice-ai-web -- run start
-              pm2 save
             fi
+
+            if pm2 describe nexus-sip-gateway >/dev/null 2>&1; then
+              pm2 restart nexus-sip-gateway --update-env
+            elif pm2 describe sip-gateway >/dev/null 2>&1; then
+              pm2 restart sip-gateway --update-env
+            else
+              pm2 start sip-gateway.js --name nexus-sip-gateway
+            fi
+            pm2 save
 
             sleep 3
             status_code="$(curl -sS -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/ || echo "000")"
@@ -92,3 +100,5 @@ jobs:
               pm2 logs voice-ai-web --lines 40 --nostream || true
               exit 1
             fi
+            echo "SIP gateway health:"
+            curl -sS http://127.0.0.1:5061/health || echo "SIP gateway health check unavailable"

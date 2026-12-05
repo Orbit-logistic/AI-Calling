@@ -16,20 +16,79 @@ const prisma = new PrismaClient();
 const SIP_PORT = parseInt(process.env.SIP_PORT || '5060', 10);
 const SIP_CONTROL_PORT = parseInt(process.env.SIP_CONTROL_PORT || '5061', 10);
 const RTP_START_PORT = parseInt(process.env.RTP_START_PORT || '10000', 10);
+const RTP_END_PORT = parseInt(process.env.RTP_END_PORT || '20000', 10);
 const APP_BASE_URL = process.env.APP_BASE_URL || 'http://127.0.0.1:3000';
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || '12345678901234567890123456789012';
 
+function isPrivateOrVirtualIpv4(ip) {
+  return (
+    ip.startsWith('10.') ||
+    ip.startsWith('127.') ||
+    ip.startsWith('169.254.') ||
+    ip.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip)
+  );
+}
+
 function getLocalIpAddress() {
-  if (process.env.SIP_PUBLIC_IP) return process.env.SIP_PUBLIC_IP;
+  if (process.env.SIP_PUBLIC_IP) return process.env.SIP_PUBLIC_IP.trim();
   const interfaces = os.networkInterfaces();
+  let privateCandidate = null;
+  let fallbackCandidate = null;
   for (const name of Object.keys(interfaces)) {
+    const virtual = /^(lo|docker|cni|flannel|veth|br-|virbr|kube|wg|tailscale|tun|tap)/i.test(name);
     for (const iface of interfaces[name] || []) {
-      if (iface.family === 'IPv4' && !iface.internal) {
+      if (iface.family !== 'IPv4' || iface.internal) continue;
+      if (!virtual && !isPrivateOrVirtualIpv4(iface.address)) {
         return iface.address;
       }
+      if (!virtual && !privateCandidate) privateCandidate = iface.address;
+      if (!fallbackCandidate) fallbackCandidate = iface.address;
     }
   }
-  return '127.0.0.1';
+  return privateCandidate || fallbackCandidate || '127.0.0.1';
+}
+
+function parseTrunkRtpRange(trunk) {
+  const match = String(trunk?.rtpPortRange || '').trim().match(/^(\d{4,5})\s*-\s*(\d{4,5})$/);
+  if (match) {
+    const start = parseInt(match[1], 10);
+    const end = parseInt(match[2], 10);
+    if (!Number.isNaN(start) && !Number.isNaN(end) && start >= 1024 && end <= 65535 && end - start >= 1) {
+      return { start, end };
+    }
+  }
+  const fallbackEnd = RTP_END_PORT > RTP_START_PORT ? RTP_END_PORT : RTP_START_PORT + 10000;
+  return { start: RTP_START_PORT, end: fallbackEnd };
+}
+
+function allocateRtpPort(trunk) {
+  const { start, end } = parseTrunkRtpRange(trunk);
+  const evenStart = start % 2 === 0 ? start : start + 1;
+  const totalSlots = Math.max(1, Math.floor((end - evenStart) / 2) + 1);
+  const inUse = new Set();
+  for (const c of activeCalls.values()) {
+    if (c.rtpPort) inUse.add(c.rtpPort);
+    if (c.supervisorRtpPort) inUse.add(c.supervisorRtpPort);
+  }
+  for (const p of pendingOutboundCalls.values()) {
+    if (p.rtpPort) inUse.add(p.rtpPort);
+  }
+  for (const s of pendingSupervisorLegs.values()) {
+    if (s.rtpPort) inUse.add(s.rtpPort);
+  }
+  for (let i = 0; i < totalSlots; i++) {
+    const slotIndex = (Math.floor(nextRtpOffset / 2) + i) % totalSlots;
+    const candidate = evenStart + slotIndex * 2;
+    if (candidate <= end && !inUse.has(candidate)) {
+      nextRtpOffset = (slotIndex + 1) * 2;
+      return candidate;
+    }
+  }
+  const fallback = evenStart + (nextRtpOffset % Math.max(2, totalSlots * 2));
+  nextRtpOffset += 2;
+  return fallback;
 }
 
 const fs = require('fs');
@@ -960,8 +1019,7 @@ async function initiateSupervisorBridge(parentCallState, supervisorExtension, mo
 
   const supCallId = `sup-${Date.now()}-${crypto.randomBytes(3).toString('hex')}@${LOCAL_IP}`;
   const fromTag = crypto.randomBytes(4).toString('hex');
-  const supRtpPort = RTP_START_PORT + (nextRtpOffset % 2000);
-  nextRtpOffset += 2;
+  const supRtpPort = allocateRtpPort(trunk);
   const supRtpSocket = dgram.createSocket('udp4');
   await new Promise((resolve) => supRtpSocket.bind(supRtpPort, resolve));
 
@@ -1155,8 +1213,7 @@ async function initiateOutboundCall({ dialNumber, toNumber, organizationId, scri
   const resolvedEngine = await resolveVoiceEngine({ prisma, trunk, decrypt: safeDecrypt });
   const callId = `out-${Date.now()}-${crypto.randomBytes(3).toString('hex')}@${LOCAL_IP}`;
   const fromTag = crypto.randomBytes(4).toString('hex');
-  const rtpPort = RTP_START_PORT + (nextRtpOffset % 2000);
-  nextRtpOffset += 2;
+  const rtpPort = allocateRtpPort(trunk);
   const rtpSocket = dgram.createSocket('udp4');
 
   const [kbs, primaryAgent, extensions] = await Promise.all([
@@ -1489,8 +1546,7 @@ sipServer.on('message', async (msg, rinfo) => {
       }
     }
 
-    const rtpPort = RTP_START_PORT + (nextRtpOffset % 2000);
-    nextRtpOffset += 2;
+    const rtpPort = allocateRtpPort(orgCtx.trunk);
     const rtpSocket = dgram.createSocket('udp4');
 
     const resolvedEngine = await resolveVoiceEngine({ prisma, trunk: orgCtx.trunk, decrypt: safeDecrypt });
@@ -1638,13 +1694,25 @@ sipServer.bind(SIP_PORT);
 
 const controlServer = http.createServer((req, res) => {
   const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${SIP_CONTROL_PORT}`);
+  if (req.method === 'POST' && reqUrl.pathname === '/register-trunks') {
+    registerSipTrunks()
+      .then(() => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+      })
+      .catch((err) => {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: err.message }));
+      });
+    return;
+  }
   if (req.method === 'GET' && reqUrl.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
       JSON.stringify({
         ok: true,
         sipPort: SIP_PORT,
-        rtpRange: `${RTP_START_PORT}-20000`,
+        rtpRange: `${RTP_START_PORT}-${RTP_END_PORT}`,
         advertisedIp: LOCAL_IP,
         activeCalls: activeCalls.size,
       })
