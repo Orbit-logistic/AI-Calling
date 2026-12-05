@@ -78,22 +78,24 @@ jobs:
             rm -rf .next
             npm run build
 
-            if pm2 describe voice-ai-web >/dev/null 2>&1; then
-              pm2 restart voice-ai-web --update-env
-            else
-              pm2 start npm --name voice-ai-web -- run start
+            # Stop and clean up any orphaned next-server on port 3000 so the fresh build always binds port 3000
+            pm2 delete voice-ai-web 2>/dev/null || true
+            pkill -f "next-server" 2>/dev/null || true
+            if command -v fuser >/dev/null 2>&1; then
+              fuser -k 3000/tcp 2>/dev/null || sudo fuser -k 3000/tcp 2>/dev/null || true
             fi
+            sleep 1
+            pm2 start ./node_modules/.bin/next --name voice-ai-web -- start -p 3000
 
-            if pm2 describe nexus-sip-gateway >/dev/null 2>&1; then
-              pm2 restart nexus-sip-gateway --update-env
-            elif pm2 describe sip-gateway >/dev/null 2>&1; then
-              pm2 restart sip-gateway --update-env
-            else
-              pm2 start sip-gateway.js --name nexus-sip-gateway
-            fi
+            pm2 delete nexus-sip-gateway 2>/dev/null || true
+            pm2 delete sip-gateway 2>/dev/null || true
+            pkill -f "sip-gateway.js" 2>/dev/null || true
+            pm2 start sip-gateway.js --name nexus-sip-gateway
             pm2 save
 
-            sleep 3
+            sleep 4
+            pm2 list
+            echo "Built ID: $(cat .next/BUILD_ID 2>/dev/null || echo unknown)"
             status_code="$(curl -sS -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/ || echo "000")"
             echo "Local server HTTP status on port 3000: $status_code"
             if [ "$status_code" = "000" ] || [ "$status_code" -ge 500 ]; then
@@ -101,4 +103,4 @@ jobs:
               exit 1
             fi
             echo "SIP gateway health:"
-            curl -sS http://127.0.0.1:5061/health || echo "SIP gateway health check unavailable"
+            curl -sS http://127.0.0.1:5061/health || { pm2 logs nexus-sip-gateway --lines 30 --nostream || true; }
