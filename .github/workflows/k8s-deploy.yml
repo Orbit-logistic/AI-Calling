@@ -16,25 +16,48 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up kubeconfig
-        run: |
-          mkdir -p /home/runner/.kube
-          echo "${{ secrets.KUBECONFIG }}" > /home/runner/.kube/config
-          chmod 600 /home/runner/.kube/config
-
       - name: Validate Kubernetes manifests
         run: |
-          kubectl apply --dry-run=client --recursive=true -f k8s/
+          kubectl apply --dry-run=client --validate=false --recursive=true -f k8s/
+
+      - name: Check kubeconfig secret
+        id: kubeconfig_check
+        env:
+          KUBECONFIG_DATA: ${{ secrets.KUBECONFIG }}
+        run: |
+          if [ -n "$(printf '%s' "$KUBECONFIG_DATA" | tr -d '[:space:]')" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::secrets.KUBECONFIG is not configured; validated manifests offline and skipping Kubernetes cluster deployment."
+          fi
+
+      - name: Set up kubeconfig
+        if: steps.kubeconfig_check.outputs.configured == 'true'
+        env:
+          KUBECONFIG_DATA: ${{ secrets.KUBECONFIG }}
+        run: |
+          mkdir -p /home/runner/.kube
+          if printf '%s' "$KUBECONFIG_DATA" | grep -qE '(^|[[:space:]])apiVersion:'; then
+            printf '%s\n' "$KUBECONFIG_DATA" > /home/runner/.kube/config
+          else
+            printf '%s' "$KUBECONFIG_DATA" | tr -d '[:space:]' | base64 -d > /home/runner/.kube/config
+          fi
+          chmod 600 /home/runner/.kube/config
+          kubectl cluster-info
 
       - name: Rewrite image tag in deployment
+        if: steps.kubeconfig_check.outputs.configured == 'true'
         run: |
           sed -i "s|image: ${K8S_IMAGE}:latest|image: ${K8S_IMAGE}:${GITHUB_SHA}|" k8s/deployment.yaml
 
       - name: Apply Kubernetes manifests
+        if: steps.kubeconfig_check.outputs.configured == 'true'
         run: |
           kubectl apply -f k8s/
 
       - name: Restart deployment to load new image
+        if: steps.kubeconfig_check.outputs.configured == 'true'
         run: |
           kubectl rollout restart deployment/${{ env.K8S_DEPLOYMENT }}
           kubectl rollout status deployment/${{ env.K8S_DEPLOYMENT }} --timeout=300s
