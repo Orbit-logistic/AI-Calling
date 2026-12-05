@@ -188,6 +188,8 @@ export function TelephonyClient({
   const [editingTrunk, setEditingTrunk] = useState<SipTrunk | null>(null);
   const [loading, setLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [trunkPendingDelete, setTrunkPendingDelete] = useState<SipTrunk | null>(null);
+  const [deleteConfirmationName, setDeleteConfirmationName] = useState('');
   const [testingConn, setTestingConn] = useState(false);
   const [connResult, setConnResult] = useState<{
     success?: boolean;
@@ -445,21 +447,42 @@ export function TelephonyClient({
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this SIP Trunk?')) return;
-    setDeletingId(id);
+  const openDeleteConfirmation = (trunk: SipTrunk) => {
+    setDeleteConfirmationName('');
+    setTrunkPendingDelete(trunk);
+  };
+
+  const closeDeleteConfirmation = () => {
+    if (deletingId) return;
+    setTrunkPendingDelete(null);
+    setDeleteConfirmationName('');
+  };
+
+  const handleDelete = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (
+      !trunkPendingDelete ||
+      deleteConfirmationName !== trunkPendingDelete.organization?.name
+    ) return;
+
+    setDeletingId(trunkPendingDelete.id);
     try {
-      const res = await fetch(`/api/admin/providers/telephony?id=${id}`, {
+      const res = await fetch(`/api/admin/providers/telephony?id=${trunkPendingDelete.id}`, {
         method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ organizationName: deleteConfirmationName }),
       });
       if (res.ok) {
-        setTrunks((prev) => prev.filter((t) => t.id !== id));
+        setTrunks((prev) => prev.filter((t) => t.id !== trunkPendingDelete.id));
+        setTrunkPendingDelete(null);
+        setDeleteConfirmationName('');
         router.refresh();
       } else {
         const err = await res.json().catch(() => ({ error: 'Failed to delete SIP Trunk' }));
         alert('Error: ' + err.error);
       }
-    } catch {
+    } catch (error) {
+      console.error('Error deleting SIP Trunk:', error);
       alert('Failed to delete SIP Trunk. Please try again.');
     } finally {
       setDeletingId(null);
@@ -620,29 +643,53 @@ export function TelephonyClient({
                       </div>
                     </div>
                   </td>
-                  <td className="px-5 py-5">
-                    <div className="flex items-center gap-2 font-semibold text-purple-700 dark:text-purple-300">
-                      <Cpu className="w-4 h-4 shrink-0" />
-                      {getBotProviderLabel(trunk.botProvider)}
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {sttLabel && (
-                        <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
-                          <span className="font-semibold">STT</span> · {sttLabel}
+                  <td className="px-5 py-5 min-w-[300px]">
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 dark:border-indigo-500/20 dark:bg-indigo-500/[0.06]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 font-bold text-indigo-700 dark:text-indigo-300">
+                          <Cpu className="w-4 h-4 shrink-0" />
+                          Nexus Engine
+                        </div>
+                        <span className="text-xs font-semibold text-purple-700 dark:text-purple-300">
+                          {getBotProviderLabel(trunk.botProvider)}
                         </span>
-                      )}
-                      {ttsLabel && (
-                        <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-300">
-                          <span className="font-semibold">TTS</span> · {ttsLabel}
-                        </span>
-                      )}
-                      {llmLabel && (
-                        <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] text-indigo-700 dark:border-indigo-500/20 dark:bg-indigo-500/10 dark:text-indigo-300">
-                          <span className="font-semibold">LLM</span> · {llmLabel}
-                        </span>
-                      )}
+                      </div>
+                      <div className="mt-3 grid grid-cols-1 gap-1.5">
+                        {[
+                          {
+                            label: 'STT',
+                            name: sttLabel,
+                            color: 'border-emerald-200 dark:border-emerald-500/20',
+                            labelColor: 'text-emerald-700 dark:text-emerald-300',
+                          },
+                          {
+                            label: 'TTS',
+                            name: ttsLabel,
+                            color: 'border-blue-200 dark:border-blue-500/20',
+                            labelColor: 'text-blue-700 dark:text-blue-300',
+                          },
+                          {
+                            label: 'LLM',
+                            name: llmLabel,
+                            color: 'border-purple-200 dark:border-purple-500/20',
+                            labelColor: 'text-purple-700 dark:text-purple-300',
+                          },
+                        ].map((node) => (
+                          <div
+                            key={node.label}
+                            className={`flex min-w-0 items-start gap-2 rounded-lg border bg-white/80 px-2.5 py-1.5 dark:bg-slate-900/70 ${node.color}`}
+                          >
+                            <span className={`w-8 shrink-0 pt-0.5 text-[10px] font-bold uppercase tracking-wide ${node.labelColor}`}>
+                              {node.label}
+                            </span>
+                            <span className="min-w-0 break-words text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                              {node.name || 'Not linked'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                       {trunk.hasCredentials && (
-                        <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
+                        <span className="mt-2 inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
                           <Lock className="w-3 h-3" /> Credentials
                         </span>
                       )}
@@ -685,7 +732,7 @@ export function TelephonyClient({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDelete(trunk.id)}
+                        onClick={() => openDeleteConfirmation(trunk)}
                         disabled={deletingId === trunk.id}
                         aria-label={`Delete ${trunk.providerLabel}`}
                         className="rounded-lg border border-slate-200 p-2 text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:border-white/10 dark:hover:border-red-500/30 dark:hover:bg-red-500/10 dark:hover:text-red-300"
@@ -712,6 +759,81 @@ export function TelephonyClient({
           </table>
         </div>
       </div>
+
+      {trunkPendingDelete && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={handleDelete}
+            className="w-full max-w-lg overflow-hidden rounded-2xl border border-red-100 bg-white shadow-2xl dark:border-red-500/20 dark:bg-slate-900"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-trunk-title"
+          >
+            <div className="flex items-center justify-between border-b border-red-100 bg-red-50 p-5 dark:border-red-500/20 dark:bg-red-500/10">
+              <h2 id="delete-trunk-title" className="flex items-center gap-3 text-lg font-bold text-red-700 dark:text-red-300">
+                <AlertTriangle className="h-6 w-6" />
+                Delete SIP Trunk
+              </h2>
+              <button
+                type="button"
+                onClick={closeDeleteConfirmation}
+                disabled={Boolean(deletingId)}
+                aria-label="Close delete confirmation"
+                className="text-red-500 hover:text-red-700 disabled:opacity-50 dark:text-red-300"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-5 p-6">
+              <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
+                You are about to permanently delete the SIP trunk{' '}
+                <strong className="text-slate-900 dark:text-white">{trunkPendingDelete.providerLabel}</strong> for{' '}
+                <strong className="text-slate-900 dark:text-white">
+                  {trunkPendingDelete.organization?.name || 'Unknown organization'}
+                </strong>
+                . This cannot be undone.
+              </p>
+              <div className="space-y-2">
+                <label htmlFor="delete-trunk-confirmation" className="block text-sm text-slate-700 dark:text-slate-200">
+                  Type <strong>{trunkPendingDelete.organization?.name || 'the organization name'}</strong> to confirm:
+                </label>
+                <input
+                  id="delete-trunk-confirmation"
+                  autoFocus
+                  autoComplete="off"
+                  value={deleteConfirmationName}
+                  onChange={(event) => setDeleteConfirmationName(event.target.value)}
+                  placeholder={trunkPendingDelete.organization?.name || ''}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-slate-900 outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/20 dark:border-white/10 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-1">
+                <Button
+                  type="button"
+                  onClick={closeDeleteConfirmation}
+                  disabled={Boolean(deletingId)}
+                  className="rounded-xl bg-slate-100 px-5 py-2 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={
+                    Boolean(deletingId) ||
+                    !trunkPendingDelete.organization?.name ||
+                    deleteConfirmationName !== trunkPendingDelete.organization.name
+                  }
+                  className="flex items-center gap-2 rounded-xl bg-red-600 px-5 py-2 text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  {deletingId ? 'Deleting...' : 'Delete SIP Trunk'}
+                </Button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
 
       {isModalOpen && (
         <div className="fixed inset-0 bg-gray-900/50 dark:bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">

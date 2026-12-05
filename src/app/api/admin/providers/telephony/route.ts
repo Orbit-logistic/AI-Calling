@@ -388,7 +388,36 @@ async function deleteSipTrunk(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
-    if (!id) throw new Error('ID missing');
+    if (!id) {
+      return NextResponse.json({ error: 'SIP Trunk ID is required' }, { status: 400 });
+    }
+
+    let data: unknown;
+    try {
+      data = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'Valid JSON confirmation is required' }, { status: 400 });
+    }
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      !('organizationName' in data) ||
+      typeof data.organizationName !== 'string' ||
+      !data.organizationName
+    ) {
+      return NextResponse.json({ error: 'Organization name confirmation is required' }, { status: 400 });
+    }
+
+    const existing = await prisma.organizationSipTrunk.findUnique({
+      where: { id },
+      include: { organization: { select: { name: true } } },
+    });
+    if (!existing) {
+      return NextResponse.json({ error: 'SIP Trunk not found' }, { status: 404 });
+    }
+    if (data.organizationName !== existing.organization.name) {
+      return NextResponse.json({ error: 'Organization name confirmation does not match' }, { status: 400 });
+    }
 
     await prisma.organizationSipTrunk.delete({
       where: { id },
@@ -397,6 +426,7 @@ async function deleteSipTrunk(request: Request) {
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to delete SIP Trunk';
+    console.error('Error deleting SIP Trunk:', error);
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
