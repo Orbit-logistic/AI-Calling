@@ -21,18 +21,57 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Integration credentials are required.' }, { status: 400 });
     }
 
-    const integration = await prisma.omnichannelIntegration.findUnique({
-      where: {
-        organizationId_provider: {
-          organizationId,
-          provider,
+    const [integration, org, featureConfigs] = await Promise.all([
+      prisma.omnichannelIntegration.findUnique({
+        where: {
+          organizationId_provider: {
+            organizationId,
+            provider,
+          },
         },
-      },
-    });
-    if (!integration) {
+      }),
+      typeof prisma.organization?.findUnique === 'function'
+        ? prisma.organization.findUnique({
+            where: { id: organizationId },
+            select: { isOmnichannelActive: true },
+          })
+        : Promise.resolve(null),
+      typeof prisma.featureConfiguration?.findMany === 'function'
+        ? prisma.featureConfiguration.findMany({
+            where: {
+              organizationId,
+              featureKey: { in: ['SOCIAL_INTEGRATIONS', 'CALL_TAGGING'] },
+            },
+            select: {
+              featureKey: true,
+              isEnabledByAdmin: true,
+              isUnlockedByPayment: true,
+              configData: true,
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const socialCfg = featureConfigs.find((c) => c.featureKey === 'SOCIAL_INTEGRATIONS');
+    const lockCfg = featureConfigs.find((c) => c.featureKey === 'CALL_TAGGING');
+    const hasExplicitStrictOff =
+      Boolean(lockCfg) &&
+      (lockCfg?.configData as { strictLock?: boolean } | null)?.strictLock === false;
+    const isModuleUnlocked =
+      Boolean(org?.isOmnichannelActive) ||
+      Boolean(socialCfg?.isEnabledByAdmin) ||
+      Boolean(socialCfg?.isUnlockedByPayment) ||
+      hasExplicitStrictOff;
+
+    if (!integration && !isModuleUnlocked) {
       return NextResponse.json({ error: 'Request approval before configuring this integration.' }, { status: 404 });
     }
-    if (integration.status !== 'APPROVED' && integration.status !== 'ACTIVE') {
+    if (
+      integration &&
+      integration.status !== 'APPROVED' &&
+      integration.status !== 'ACTIVE' &&
+      !isModuleUnlocked
+    ) {
       return NextResponse.json({ error: 'This integration has not been approved yet.' }, { status: 403 });
     }
 
@@ -56,14 +95,26 @@ export async function POST(request: Request) {
     }
 
     const encryptedCredentials = encryptSecret(JSON.stringify(credentials));
-    await prisma.omnichannelIntegration.update({
-      where: { id: integration.id },
-      data: {
-        credentials: { encrypted: encryptedCredentials },
-        isActive: true,
-        status: 'ACTIVE',
-      },
-    });
+    if (integration) {
+      await prisma.omnichannelIntegration.update({
+        where: { id: integration.id },
+        data: {
+          credentials: { encrypted: encryptedCredentials },
+          isActive: true,
+          status: 'ACTIVE',
+        },
+      });
+    } else {
+      await prisma.omnichannelIntegration.create({
+        data: {
+          organizationId,
+          provider,
+          credentials: { encrypted: encryptedCredentials },
+          isActive: true,
+          status: 'ACTIVE',
+        },
+      });
+    }
 
     return NextResponse.json({ success: true, status: 'ACTIVE' });
   } catch (error) {

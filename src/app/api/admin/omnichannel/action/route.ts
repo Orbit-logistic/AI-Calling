@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/db';
 import { requireSuperAdmin } from '@/lib/authorization';
-
-const prisma = new PrismaClient();
+import { applyEntitlementUnlock, revokeModuleEntitlement } from '@/lib/billing/entitlements';
 
 export async function POST(req: Request) {
   try {
@@ -31,6 +30,17 @@ export async function POST(req: Request) {
           omnichannelExpiryDate: newStatus ? expiry : null // clear expiry if freezing
         }
       });
+
+      if (newStatus) {
+        await applyEntitlementUnlock({
+          organizationId: orgId,
+          modules: ['omnichannel'],
+          source: 'ADMIN',
+        });
+      } else {
+        await revokeModuleEntitlement(orgId, 'omnichannel');
+      }
+
       return NextResponse.json({ success: true, message: `Social module ${newStatus ? 'Unfrozen' : 'Frozen'} successfully.` });
     } 
     
@@ -50,8 +60,9 @@ export async function POST(req: Request) {
     }
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Admin Action Error:', error);
-    return NextResponse.json({ error: error.message || 'Internal Server Error' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Internal Server Error';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

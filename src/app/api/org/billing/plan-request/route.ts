@@ -22,7 +22,7 @@ interface PlanRequestBody {
 export async function GET() {
   try {
     const auth = await requireOrganizationMember();
-    const [org, balance, activeAssignment, latestEvent, packages, entitlements] = await Promise.all([
+    const [org, balance, activeAssignment, latestEvent, packages, entitlements, billingConfig] = await Promise.all([
       prisma.organization.findUnique({
         where: { id: auth.organizationId },
         select: { name: true, isOmnichannelActive: true, isCommerceActive: true, commerceMinutes: true },

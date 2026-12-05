@@ -48,6 +48,7 @@ export const Icons = {
 export default function OmnichannelIntegrationsClient() {
   const [selectedProvider, setSelectedProvider] = useState<OmnichannelProvider>('WHATSAPP');
   const [integrations, setIntegrations] = useState<OmnichannelIntegrationRecord[]>([]);
+  const [isModuleUnlocked, setIsModuleUnlocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [requesting, setRequesting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -67,10 +68,12 @@ export default function OmnichannelIntegrationsClient() {
     const res = await fetch('/api/org/omnichannel/status', { cache: 'no-store' });
     const data = (await res.json()) as {
       integrations?: OmnichannelIntegrationRecord[];
+      isOmnichannelUnlocked?: boolean;
       error?: string;
     };
     if (!res.ok) throw new Error(data.error || 'Could not load integration status.');
     setIntegrations(data.integrations || []);
+    setIsModuleUnlocked(Boolean(data.isOmnichannelUnlocked));
   }, []);
 
   useEffect(() => {
@@ -80,10 +83,14 @@ export default function OmnichannelIntegrationsClient() {
         const res = await fetch('/api/org/omnichannel/status', { cache: 'no-store' });
         const data = (await res.json()) as {
           integrations?: OmnichannelIntegrationRecord[];
+          isOmnichannelUnlocked?: boolean;
           error?: string;
         };
         if (!res.ok) throw new Error(data.error || 'Could not load integration status.');
-        if (active) setIntegrations(data.integrations || []);
+        if (active) {
+          setIntegrations(data.integrations || []);
+          setIsModuleUnlocked(Boolean(data.isOmnichannelUnlocked));
+        }
       } catch (error) {
         if (active) {
           setNotice({
@@ -151,9 +158,10 @@ export default function OmnichannelIntegrationsClient() {
   };
 
   const currentIntegration = integrations.find(i => i.provider === selectedProvider);
-  const isApproved = currentIntegration?.status === 'APPROVED';
-  const isPending = currentIntegration?.status === 'PENDING';
   const isActive = currentIntegration?.status === 'ACTIVE' && currentIntegration.isConfigured;
+  const isApproved =
+    !isActive && (currentIntegration?.status === 'APPROVED' || isModuleUnlocked);
+  const isPending = !isActive && !isApproved && currentIntegration?.status === 'PENDING';
   const credentialFields = OMNICHANNEL_CREDENTIAL_FIELDS[selectedProvider];
 
   return (
@@ -183,6 +191,10 @@ export default function OmnichannelIntegrationsClient() {
                {providers.map(p => {
                  const isSelected = selectedProvider === p.id;
                  const PIcon = p.icon;
+                 const pRec = integrations.find((i) => i.provider === p.id);
+                 const pActive = pRec?.status === 'ACTIVE' && pRec?.isConfigured;
+                 const pUnlocked = !pActive && (pRec?.status === 'APPROVED' || isModuleUnlocked);
+                 const pPending = !pActive && !pUnlocked && pRec?.status === 'PENDING';
                  return (
                    <button
                      key={p.id}
@@ -197,7 +209,22 @@ export default function OmnichannelIntegrationsClient() {
                        <PIcon className={`w-4 h-4 ${p.color}`} />
                      </div>
                      <span className="text-sm">{p.name}</span>
-                     {isSelected && <CheckCircle2 className="w-4 h-4 ml-auto" />}
+                     <span className="ml-auto flex items-center gap-1.5">
+                       {pActive ? (
+                         <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                           Active
+                         </span>
+                       ) : pUnlocked ? (
+                         <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                           Unlocked
+                         </span>
+                       ) : pPending ? (
+                         <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                           Pending
+                         </span>
+                       ) : null}
+                       {isSelected && <CheckCircle2 className="w-4 h-4" />}
+                     </span>
                    </button>
                  );
                })}
@@ -252,7 +279,9 @@ export default function OmnichannelIntegrationsClient() {
                     <div className="w-16 h-16 mx-auto bg-indigo-100 dark:bg-indigo-900/30 rounded-full flex items-center justify-center mb-4 border border-indigo-200 dark:border-indigo-800/50">
                       <CheckCircle2 className="w-8 h-8 text-indigo-600 dark:text-indigo-400" />
                     </div>
-                    <h3 className="text-xl font-bold text-slate-800 dark:text-slate-200 mb-2">Request Approved</h3>
+                    <h3 className="text-xl font-bold text-slate-800 dark:text-slate-200 mb-2">
+                      {currentIntegration?.status === 'APPROVED' ? 'Request Approved' : 'Unlocked & Ready to Configure'}
+                    </h3>
                     <p className="text-slate-500 dark:text-slate-400">
                       Enter your {providers.find((provider) => provider.id === selectedProvider)?.name} credentials below.
                       They are encrypted before being saved.

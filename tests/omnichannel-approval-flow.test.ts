@@ -19,6 +19,7 @@ const {
       omnichannelIntegration: {
         findUnique: vi.fn(),
         findMany: vi.fn(),
+        create: vi.fn(),
         update: vi.fn(),
       },
       organization: {
@@ -161,5 +162,53 @@ describe('Omnichannel approval and configuration', () => {
     expect(prismaMock.omnichannelIntegration.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ select: { provider: true, isActive: true, status: true } }),
     );
+  });
+
+  it('treats pending channels as approved in status when Super Admin unlocked omnichannel for the org', async () => {
+    prismaMock.organization.findUnique.mockResolvedValue({
+      commerceMinutes: 0,
+      isOmnichannelActive: true,
+    });
+    prismaMock.omnichannelIntegration.findMany.mockResolvedValue([
+      { provider: 'WHATSAPP', isActive: false, status: 'PENDING' },
+    ]);
+
+    const response = await statusGet();
+    const result = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(result.isOmnichannelUnlocked).toBe(true);
+    expect(result.integrations).toEqual([
+      { provider: 'WHATSAPP', isActive: false, status: 'APPROVED', isConfigured: false },
+    ]);
+  });
+
+  it('allows configuring a channel directly when Super Admin unlocked omnichannel for the org', async () => {
+    const credentials = {
+      phone_number_id: 'phone-1',
+      access_token: 'access-secret',
+      webhook_secret: 'verify-secret',
+    };
+    prismaMock.omnichannelIntegration.findUnique.mockResolvedValue(null);
+    prismaMock.organization.findUnique.mockResolvedValue({ isOmnichannelActive: true });
+    encryptSecretMock.mockReturnValue('encrypted-credentials');
+
+    const response = await configurePost(
+      request('http://localhost/api/org/omnichannel/configure', {
+        provider: 'WHATSAPP',
+        credentials,
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(prismaMock.omnichannelIntegration.create).toHaveBeenCalledWith({
+      data: {
+        organizationId: 'org-1',
+        provider: 'WHATSAPP',
+        credentials: { encrypted: 'encrypted-credentials' },
+        isActive: true,
+        status: 'ACTIVE',
+      },
+    });
   });
 });

@@ -233,6 +233,13 @@ export async function applyEntitlementUnlock(params: {
     });
   }
 
+  if (!strictLock) {
+    await prisma.omnichannelIntegration.updateMany({
+      where: { organizationId, status: 'PENDING' },
+      data: { status: 'APPROVED' },
+    });
+  }
+
   for (const slug of modules) {
     const def = NEXUS_MODULES.find((m) => m.slug === slug);
     if (!def) continue;
@@ -259,6 +266,10 @@ export async function applyEntitlementUnlock(params: {
       await prisma.organization.update({
         where: { id: organizationId },
         data: { isOmnichannelActive: true },
+      });
+      await prisma.omnichannelIntegration.updateMany({
+        where: { organizationId, status: 'PENDING' },
+        data: { status: 'APPROVED' },
       });
     }
   }

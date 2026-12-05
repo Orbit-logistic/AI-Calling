@@ -13,16 +13,25 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'A valid provider is required.' }, { status: 400 });
     }
 
-    const existing = await prisma.omnichannelIntegration.findUnique({
-      where: {
-        organizationId_provider: {
-          organizationId,
-          provider,
+    const [existing, org] = await Promise.all([
+      prisma.omnichannelIntegration.findUnique({
+        where: {
+          organizationId_provider: {
+            organizationId,
+            provider,
+          },
         },
-      },
-    });
+      }),
+      prisma.organization.findUnique({
+        where: { id: organizationId },
+        select: { isOmnichannelActive: true },
+      }),
+    ]);
+
+    const nextStatus = org?.isOmnichannelActive ? 'APPROVED' : 'PENDING';
+
     if (existing) {
-      if (existing.status === 'PENDING') {
+      if (existing.status === 'PENDING' && !org?.isOmnichannelActive) {
         return NextResponse.json({ success: true, status: existing.status });
       }
       if (existing.status === 'APPROVED') {
@@ -35,7 +44,7 @@ export async function POST(request: Request) {
       const integration = await prisma.omnichannelIntegration.update({
         where: { id: existing.id },
         data: {
-          status: 'PENDING',
+          status: nextStatus,
           requestedBy: user.email || 'Unknown User',
           isActive: false,
         },
@@ -48,12 +57,12 @@ export async function POST(request: Request) {
         organizationId,
         provider,
         isActive: false,
-        status: 'PENDING',
+        status: nextStatus,
         requestedBy: user.email || 'Unknown User',
       },
     });
 
-    return NextResponse.json({ success: true, status: 'PENDING' });
+    return NextResponse.json({ success: true, status: nextStatus });
   } catch (error) {
     if (error instanceof AuthorizationError) {
       return NextResponse.json({ error: error.message }, { status: 403 });

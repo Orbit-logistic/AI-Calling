@@ -8,8 +8,36 @@ export async function GET() {
 
     const org = await prisma.organization.findUnique({
       where: { id: organizationId },
-      select: { commerceMinutes: true }
+      select: { commerceMinutes: true, isOmnichannelActive: true },
     });
+
+    const featureConfigs =
+      typeof prisma.featureConfiguration?.findMany === 'function'
+        ? await prisma.featureConfiguration.findMany({
+            where: {
+              organizationId,
+              featureKey: { in: ['SOCIAL_INTEGRATIONS', 'CALL_TAGGING'] },
+            },
+            select: {
+              featureKey: true,
+              isEnabledByAdmin: true,
+              isUnlockedByPayment: true,
+              configData: true,
+            },
+          })
+        : [];
+
+    const socialCfg = featureConfigs.find((c) => c.featureKey === 'SOCIAL_INTEGRATIONS');
+    const lockCfg = featureConfigs.find((c) => c.featureKey === 'CALL_TAGGING');
+    const hasExplicitStrictOff =
+      Boolean(lockCfg) &&
+      (lockCfg?.configData as { strictLock?: boolean } | null)?.strictLock === false;
+
+    const isOmnichannelUnlocked =
+      Boolean(org?.isOmnichannelActive) ||
+      Boolean(socialCfg?.isEnabledByAdmin) ||
+      Boolean(socialCfg?.isUnlockedByPayment) ||
+      hasExplicitStrictOff;
 
     const integrations = await prisma.omnichannelIntegration.findMany({
       where: { organizationId },
@@ -17,12 +45,20 @@ export async function GET() {
     });
 
     return NextResponse.json({
-      integrations: integrations.map((integration) => ({
-        provider: integration.provider,
-        isActive: integration.isActive,
-        status: integration.status,
-        isConfigured: integration.status === 'ACTIVE' && integration.isActive,
-      })),
+      integrations: integrations.map((integration) => {
+        const effectiveStatus =
+          isOmnichannelUnlocked && integration.status === 'PENDING'
+            ? 'APPROVED'
+            : integration.status;
+
+        return {
+          provider: integration.provider,
+          isActive: integration.isActive,
+          status: effectiveStatus,
+          isConfigured: effectiveStatus === 'ACTIVE' && integration.isActive,
+        };
+      }),
+      isOmnichannelUnlocked,
       commerceMinutes: org?.commerceMinutes || 0,
     });
   } catch (error) {
