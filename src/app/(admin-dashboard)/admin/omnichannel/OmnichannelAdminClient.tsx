@@ -1,7 +1,17 @@
-
 'use client';
 import React, { useState } from 'react';
-import { Layers, CheckCircle2, AlertCircle, Building2, Webhook, Clock, ArrowRight } from 'lucide-react';
+import {
+  Layers,
+  CheckCircle2,
+  AlertCircle,
+  Building2,
+  Webhook,
+  Clock,
+  ArrowRight,
+  Unlock,
+  Lock,
+  ShieldCheck,
+} from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import type { OmnichannelProvider } from '@/lib/omnichannel-credentials';
 
@@ -33,12 +43,13 @@ export const Icons = {
     <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
       <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.894 8.221l-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.446 1.394c-.14.18-.357.223-.548.223l.188-2.85 5.18-4.686c.223-.195-.054-.282-.346-.086l-6.4 4.024-2.76-.86c-.6-.185-.613-.6.125-.89l10.81-4.167c.5-.19.95.115.794.908z"/>
     </svg>
-  )
+  ),
 };
 
 interface OrganizationOption {
   id: string;
   name: string;
+  omnichannelUnlocked: boolean;
 }
 
 interface IntegrationRequest {
@@ -46,21 +57,36 @@ interface IntegrationRequest {
   organizationId: string;
   provider: OmnichannelProvider;
   status: string;
+  isActive?: boolean;
   requestedBy: string | null;
   organization: { name: string } | null;
+}
+
+interface BillingOmniRequest {
+  id: string;
+  organizationId: string;
+  organizationName: string;
+  planName: string;
+  requestedBy: string;
+  selectedModules: string[];
+  createdAt: string;
 }
 
 export default function OmnichannelAdminClient({
   organizations,
   initialIntegrations,
+  pendingBillingRequests = [],
 }: {
   organizations: OrganizationOption[];
   initialIntegrations: IntegrationRequest[];
+  pendingBillingRequests?: BillingOmniRequest[];
 }) {
   const router = useRouter();
-  const [selectedOrgId, setSelectedOrgId] = useState('');
-  const [selectedProvider, setSelectedProvider] = useState('WHATSAPP');
+  const [selectedOrgId, setSelectedOrgId] = useState(organizations[0]?.id || '');
+  const [selectedProvider, setSelectedProvider] = useState<OmnichannelProvider>('WHATSAPP');
   const [saving, setSaving] = useState(false);
+  const [togglingOrg, setTogglingOrg] = useState(false);
+  const [approvingBillingId, setApprovingBillingId] = useState<string | null>(null);
 
   const providers: { id: OmnichannelProvider; name: string; icon: ProviderIcon; color: string }[] = [
     { id: 'WHATSAPP', name: 'WhatsApp Business', icon: Icons.WhatsApp, color: 'text-green-500' },
@@ -71,11 +97,63 @@ export default function OmnichannelAdminClient({
     { id: 'CUSTOM_WEBHOOK', name: 'Custom Webhook', icon: Webhook, color: 'text-slate-500' },
   ];
 
-  const pendingRequests = initialIntegrations.filter(i => i.status === 'PENDING');
+  const pendingChannelRequests = initialIntegrations.filter((i) => i.status === 'PENDING');
+  const selectedOrg = organizations.find((o) => o.id === selectedOrgId);
+  const orgIntegrations = initialIntegrations.filter((i) => i.organizationId === selectedOrgId);
 
-  const selectedRequest = pendingRequests.find(
-    (request) => request.organizationId === selectedOrgId && request.provider === selectedProvider,
+  const selectedRequest = pendingChannelRequests.find(
+    (request) => request.organizationId === selectedOrgId && request.provider === selectedProvider
   );
+
+  const handleToggleOrgOmnichannel = async (unlock: boolean) => {
+    if (!selectedOrgId) return;
+    setTogglingOrg(true);
+    try {
+      const res = await fetch('/api/admin/billing/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'TOGGLE_MODULE',
+          organizationId: selectedOrgId,
+          moduleSlug: 'omnichannel',
+          unlock,
+        }),
+      });
+      if (res.ok) {
+        router.refresh();
+      } else {
+        const err = await res.json().catch(() => ({ error: 'Failed to update Omnichannel access.' }));
+        alert(err.error || 'Failed to update Omnichannel access.');
+      }
+    } finally {
+      setTogglingOrg(false);
+    }
+  };
+
+  const handleApproveBillingRequest = async (req: BillingOmniRequest) => {
+    setApprovingBillingId(req.id);
+    try {
+      const res = await fetch('/api/admin/billing/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'APPROVE_REQUEST',
+          organizationId: req.organizationId,
+          webhookEventId: req.id,
+          modules: req.selectedModules.length > 0 ? req.selectedModules : ['omnichannel'],
+        }),
+      });
+      if (res.ok) {
+        setSelectedOrgId(req.organizationId);
+        router.refresh();
+      } else {
+        const err = await res.json().catch(() => ({ error: 'Failed to approve request.' }));
+        alert(err.error || 'Failed to approve request.');
+      }
+    } finally {
+      setApprovingBillingId(null);
+    }
+  };
 
   const handleApprove = async () => {
     if (!selectedRequest) return;
@@ -87,12 +165,10 @@ export default function OmnichannelAdminClient({
         body: JSON.stringify({
           organizationId: selectedOrgId,
           provider: selectedProvider,
-        })
+        }),
       });
       if (res.ok) {
-        alert('Request approved. The organization can now configure its credentials.');
-        setSelectedOrgId('');
-        setSelectedProvider('WHATSAPP');
+        alert('Channel request approved. The organization can now configure its own credentials.');
         router.refresh();
       } else {
         const errorData = await res.json();
@@ -106,7 +182,7 @@ export default function OmnichannelAdminClient({
     }
   };
 
-  const selectedOrg = organizations.find(o => o.id === selectedOrgId);
+  const totalPendingCount = pendingBillingRequests.length + pendingChannelRequests.length;
 
   return (
     <div className="h-full flex flex-col overflow-y-auto">
@@ -117,40 +193,74 @@ export default function OmnichannelAdminClient({
           </div>
           <div>
             <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Omnichannel Master Control</h1>
-            <p className="text-sm text-slate-500 dark:text-slate-400">Approve integration requests. Organizations configure their own credentials after approval.</p>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Approve Omnichannel access for organizations. Once unlocked, each organization enters its own API keys, phone numbers, and tokens in its workspace.
+            </p>
           </div>
         </div>
       </div>
 
       <div className="flex-1 p-8 pt-4 grid grid-cols-1 lg:grid-cols-12 gap-8">
-        
-        {/* Left Column: Organization & Provider Selection */}
+        {/* Left Column: Pending Requests + Organization & Provider Selection */}
         <div className="lg:col-span-4 space-y-6">
-          {/* Pending Requests Panel */}
-          {pendingRequests.length > 0 && (
+          {totalPendingCount > 0 && (
             <div className="bg-amber-50 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-800/30 rounded-2xl p-5 shadow-sm">
               <h3 className="font-bold text-amber-900 dark:text-amber-300 flex items-center gap-2 mb-4">
-                <Clock className="w-5 h-5" /> Pending Requests ({pendingRequests.length})
+                <Clock className="w-5 h-5" /> Pending Requests ({totalPendingCount})
               </h3>
               <div className="space-y-3">
-                {pendingRequests.map(req => {
-                  const pInfo = providers.find(p => p.id === req.provider) || providers[0];
+                {pendingBillingRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="bg-white dark:bg-slate-950 p-3.5 rounded-xl border border-amber-200 dark:border-amber-800/30 shadow-sm"
+                  >
+                    <div className="font-bold text-sm text-slate-800 dark:text-slate-200 mb-1">
+                      {req.organizationName}
+                    </div>
+                    <p className="text-xs text-slate-500 mb-1">
+                      Plan: <span className="font-semibold text-indigo-700 dark:text-indigo-300">{req.planName}</span>
+                    </p>
+                    <p className="text-xs text-slate-500 mb-3">
+                      Requested By: <span className="font-semibold text-slate-700 dark:text-slate-300">{req.requestedBy}</span>
+                    </p>
+                    <button
+                      type="button"
+                      disabled={approvingBillingId === req.id}
+                      onClick={() => handleApproveBillingRequest(req)}
+                      className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5"
+                    >
+                      <Unlock className="w-3.5 h-3.5" />
+                      {approvingBillingId === req.id ? 'Unlocking...' : 'Approve & Unlock Omnichannel'}
+                    </button>
+                  </div>
+                ))}
+
+                {pendingChannelRequests.map((req) => {
+                  const pInfo = providers.find((p) => p.id === req.provider) || providers[0];
                   return (
-                    <div key={req.id} className="bg-white dark:bg-slate-950 p-3 rounded-xl border border-amber-100 dark:border-amber-800/30 shadow-sm">
+                    <div
+                      key={req.id}
+                      className="bg-white dark:bg-slate-950 p-3 rounded-xl border border-amber-100 dark:border-amber-800/30 shadow-sm"
+                    >
                       <div className="flex items-center gap-2 mb-2">
                         <pInfo.icon className={`w-4 h-4 ${pInfo.color}`} />
                         <span className="font-bold text-sm text-slate-800 dark:text-slate-200">{pInfo.name}</span>
                       </div>
-                      <p className="text-xs text-slate-500 mb-1">Org: <span className="font-semibold text-slate-700 dark:text-slate-300">{req.organization?.name || 'Unknown'}</span></p>
-                      <p className="text-xs text-slate-500 mb-3">Requested By: <span className="font-semibold text-slate-700 dark:text-slate-300">{req.requestedBy || 'Unknown User'}</span></p>
-                      <button 
+                      <p className="text-xs text-slate-500 mb-1">
+                        Org: <span className="font-semibold text-slate-700 dark:text-slate-300">{req.organization?.name || 'Unknown'}</span>
+                      </p>
+                      <p className="text-xs text-slate-500 mb-3">
+                        Requested By: <span className="font-semibold text-slate-700 dark:text-slate-300">{req.requestedBy || 'Unknown User'}</span>
+                      </p>
+                      <button
+                        type="button"
                         onClick={() => {
                           setSelectedOrgId(req.organizationId);
                           setSelectedProvider(req.provider);
                         }}
                         className="w-full py-1.5 bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-400 text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1"
                       >
-                        Review & Approve <ArrowRight className="w-3 h-3" />
+                        Review &amp; Approve <ArrowRight className="w-3 h-3" />
                       </button>
                     </div>
                   );
@@ -169,89 +279,199 @@ export default function OmnichannelAdminClient({
               className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 text-sm font-semibold text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               <option value="">-- Select Client Organization --</option>
-              {organizations.map(org => (
-                <option key={org.id} value={org.id}>{org.name}</option>
+              {organizations.map((org) => (
+                <option key={org.id} value={org.id}>
+                  {org.name} {org.omnichannelUnlocked ? '(Unlocked)' : '(Locked)'}
+                </option>
               ))}
             </select>
           </div>
 
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-white/10 shadow-sm overflow-hidden">
-             <div className="p-4 border-b border-slate-100 dark:border-white/5 bg-slate-50/50 dark:bg-slate-800/50">
-               <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">Select Provider</h3>
-             </div>
-             <div className="p-2 space-y-1">
-               {providers.map(p => {
-                 const isSelected = selectedProvider === p.id;
-                 const PIcon = p.icon;
-                 return (
-                   <button
-                     key={p.id}
-                     onClick={() => setSelectedProvider(p.id)}
-                     className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl transition-all ${isSelected ? 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 font-bold' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50'}`}
-                   >
-                     <PIcon className={`w-5 h-5 ${p.color}`} />
-                     <span className="text-sm">{p.name}</span>
-                     {isSelected && <CheckCircle2 className="w-4 h-4 ml-auto" />}
-                   </button>
-                 );
-               })}
-             </div>
+            <div className="p-4 border-b border-slate-100 dark:border-white/5 bg-slate-50/50 dark:bg-slate-800/50">
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">Channel Connections Overview</h3>
+            </div>
+            <div className="p-2 space-y-1">
+              {providers.map((p) => {
+                const isSelected = selectedProvider === p.id;
+                const PIcon = p.icon;
+                const rec = orgIntegrations.find((i) => i.provider === p.id);
+                const isActive = rec?.status === 'ACTIVE' && rec.isActive;
+                const isUnlocked = !isActive && (rec?.status === 'APPROVED' || Boolean(selectedOrg?.omnichannelUnlocked));
+                const isPending = !isActive && !isUnlocked && rec?.status === 'PENDING';
+
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setSelectedProvider(p.id)}
+                    className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl transition-all ${
+                      isSelected
+                        ? 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 font-bold'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                    }`}
+                  >
+                    <PIcon className={`w-5 h-5 shrink-0 ${p.color}`} />
+                    <span className="text-sm text-left">{p.name}</span>
+                    <span className="ml-auto flex items-center gap-1.5">
+                      {isActive ? (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                          Connected
+                        </span>
+                      ) : isUnlocked ? (
+                        <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+                          Open
+                        </span>
+                      ) : isPending ? (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                          Pending
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                          Locked
+                        </span>
+                      )}
+                      {isSelected && <CheckCircle2 className="w-4 h-4" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        {/* Right Column: Approval */}
-        <div className="lg:col-span-8">
-          {selectedOrgId ? (
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-white/10 shadow-sm flex flex-col">
-              <div className="p-6 border-b border-slate-100 dark:border-white/5 flex items-center justify-between">
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                    <CheckCircle2 className="w-5 h-5 text-indigo-500" />
-                    Approve {providers.find(p => p.id === selectedProvider)?.name}
-                  </h2>
-                  <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                    for <span className="font-bold text-slate-700 dark:text-slate-300">{selectedOrg?.name}</span>
-                  </p>
+        {/* Right Column: Organization Omnichannel Approval & Channel Status */}
+        <div className="lg:col-span-8 space-y-6">
+          {selectedOrg ? (
+            <>
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-white/10 shadow-sm overflow-hidden">
+                <div className="p-6 border-b border-slate-100 dark:border-white/5 flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                      <ShieldCheck className="w-5 h-5 text-indigo-500" />
+                      Omnichannel Access — {selectedOrg.name}
+                    </h2>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                      Granting Omnichannel access unlocks all 6 social channels inside this organization&apos;s workspace.
+                    </p>
+                  </div>
+                  <span
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 ${
+                      selectedOrg.omnichannelUnlocked
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                        : 'bg-amber-100 text-amber-800 border border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                    }`}
+                  >
+                    {selectedOrg.omnichannelUnlocked ? (
+                      <>
+                        <Unlock className="w-3.5 h-3.5" /> Unlocked for Organization
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-3.5 h-3.5" /> Locked
+                      </>
+                    )}
+                  </span>
+                </div>
+
+                <div className="p-6 space-y-4">
+                  <div
+                    className={`p-4 rounded-xl text-sm border flex gap-3 ${
+                      selectedOrg.omnichannelUnlocked
+                        ? 'bg-emerald-50 dark:bg-emerald-900/15 text-emerald-900 dark:text-emerald-200 border-emerald-200 dark:border-emerald-800/40'
+                        : 'bg-indigo-50 dark:bg-indigo-900/20 text-indigo-800 dark:text-indigo-300 border-indigo-100 dark:border-indigo-800/50'
+                    }`}
+                  >
+                    <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
+                    <p>
+                      {selectedOrg.omnichannelUnlocked
+                        ? `${selectedOrg.name} is unlocked. Organization users can now open Social Commerce → Integrations, click any platform (WhatsApp, Messenger, Instagram, TikTok, Telegram, Custom Webhook), enter their own API keys, phone numbers, and tokens, and manage all platform conversations directly.`
+                        : `Approve Omnichannel access below so ${selectedOrg.name} can open Social Commerce → Integrations and enter its own provider API keys, phone numbers, and webhook verify tokens.`}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap justify-end gap-3 pt-2">
+                    {selectedOrg.omnichannelUnlocked ? (
+                      <button
+                        type="button"
+                        disabled={togglingOrg}
+                        onClick={() => handleToggleOrgOmnichannel(false)}
+                        className="px-5 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center gap-2 disabled:opacity-50"
+                      >
+                        <Lock className="w-4 h-4" />
+                        {togglingOrg ? 'Updating...' : 'Lock Omnichannel Access'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={togglingOrg}
+                        onClick={() => handleToggleOrgOmnichannel(true)}
+                        className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-sm flex items-center gap-2 disabled:opacity-50"
+                      >
+                        <Unlock className="w-4 h-4" />
+                        {togglingOrg ? 'Unlocking...' : 'Approve & Unlock Omnichannel'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              <div className="p-6 flex-1">
-                <div className="bg-indigo-50 dark:bg-indigo-900/20 text-indigo-800 dark:text-indigo-300 p-4 rounded-xl text-sm border border-indigo-100 dark:border-indigo-800/50 flex gap-3">
-                  <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-                  <p>
-                    Approval will let the organization enter and securely save its own provider credentials in its
-                    Omnichannel Integrations panel. No credentials are entered or managed here.
-                  </p>
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-white/10 shadow-sm flex flex-col">
+                <div className="p-6 border-b border-slate-100 dark:border-white/5 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                      <CheckCircle2 className="w-5 h-5 text-indigo-500" />
+                      {providers.find((p) => p.id === selectedProvider)?.name} — {selectedOrg.name}
+                    </h2>
+                    <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                      Credentials are entered and encrypted by the organization user, never by Super Admin.
+                    </p>
+                  </div>
                 </div>
-              </div>
 
-              <div className="p-6 border-t border-slate-100 dark:border-white/5 bg-slate-50/50 dark:bg-slate-800/50 rounded-b-2xl flex justify-end">
-                <button
-                  type="button"
-                  onClick={handleApprove}
-                  disabled={saving || !selectedRequest}
-                  className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-sm shadow-indigo-200 dark:shadow-none transition-all flex items-center gap-2 disabled:opacity-50"
-                >
-                  {saving ? (
-                    <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="w-5 h-5" />
+                <div className="p-6 flex items-center justify-between flex-wrap gap-4">
+                  <div className="text-sm text-slate-600 dark:text-slate-300">
+                    {(() => {
+                      const rec = orgIntegrations.find((i) => i.provider === selectedProvider);
+                      if (rec?.status === 'ACTIVE' && rec.isActive) {
+                        return 'Status: Connected & Active (organization has saved its encrypted credentials).';
+                      }
+                      if (rec?.status === 'APPROVED' || selectedOrg.omnichannelUnlocked) {
+                        return 'Status: Unlocked — organization can enter its own API credentials for this channel.';
+                      }
+                      if (rec?.status === 'PENDING') {
+                        return `Status: Pending channel request from ${rec.requestedBy || 'organization user'}.`;
+                      }
+                      return 'Status: Locked until Omnichannel is unlocked for this organization.';
+                    })()}
+                  </div>
+
+                  {selectedRequest && (
+                    <button
+                      type="button"
+                      onClick={handleApprove}
+                      disabled={saving}
+                      className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-sm transition-all flex items-center gap-2 disabled:opacity-50 text-sm"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      {saving ? 'Approving...' : 'Approve Channel Request'}
+                    </button>
                   )}
-                  {selectedRequest ? 'Approve Request' : 'No Pending Request'}
-                </button>
+                </div>
               </div>
-            </div>
+            </>
           ) : (
             <div className="h-full bg-slate-50 dark:bg-slate-900/50 rounded-2xl border border-slate-200 border-dashed dark:border-white/10 flex flex-col items-center justify-center text-center p-8">
               <div className="w-16 h-16 bg-slate-100 dark:bg-slate-800 rounded-full flex items-center justify-center mb-4">
                 <AlertCircle className="w-8 h-8 text-slate-400" />
               </div>
               <h3 className="text-xl font-bold text-slate-700 dark:text-slate-300 mb-2">No Organization Selected</h3>
-              <p className="text-slate-500 max-w-sm">Please select a client organization from the left panel to configure or approve their API integrations.</p>
+              <p className="text-slate-500 max-w-sm">
+                Select a client organization from the left panel to view or unlock its Omnichannel access.
+              </p>
             </div>
           )}
         </div>
-
       </div>
     </div>
   );
