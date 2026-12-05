@@ -80,9 +80,11 @@ jobs:
             rm -rf .next
             npm run build
 
-            # Stop and clean up any orphaned next-server on port 3000 so the fresh build always binds port 3000
+            # Free port 3000 and restart web server cleanly under PM2
             pm2 delete voice-ai-web 2>/dev/null || true
-            pkill -f "[n]ext-server" 2>/dev/null || true
+            if command -v lsof >/dev/null 2>&1; then
+              lsof -ti tcp:3000 | xargs -r kill -9 2>/dev/null || true
+            fi
             if command -v fuser >/dev/null 2>&1; then
               fuser -k 3000/tcp 2>/dev/null || sudo fuser -k 3000/tcp 2>/dev/null || true
             fi
@@ -91,7 +93,14 @@ jobs:
 
             pm2 delete nexus-sip-gateway 2>/dev/null || true
             pm2 delete sip-gateway 2>/dev/null || true
-            pkill -f "[s]ip-gateway.js" 2>/dev/null || true
+            if command -v lsof >/dev/null 2>&1; then
+              lsof -ti tcp:5061 | xargs -r kill -9 2>/dev/null || true
+              lsof -ti udp:5060 | xargs -r kill -9 2>/dev/null || true
+            fi
+            if command -v fuser >/dev/null 2>&1; then
+              fuser -k 5061/tcp 2>/dev/null || sudo fuser -k 5061/tcp 2>/dev/null || true
+              fuser -k 5060/udp 2>/dev/null || sudo fuser -k 5060/udp 2>/dev/null || true
+            fi
             pm2 start sip-gateway.js --name nexus-sip-gateway
             pm2 save
 
