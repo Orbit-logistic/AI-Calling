@@ -57,23 +57,25 @@ jobs:
               npm ci --no-audit --no-fund
             fi
 
-            migration_url="$(node -e 'const fs=require("fs"),dotenv=require("dotenv"); const env=dotenv.parse(fs.readFileSync(".env")); const direct=Boolean(env.DIRECT_URL); const value=env.DIRECT_URL||env.DATABASE_URL; if(!value) throw new Error("DATABASE_URL or DIRECT_URL must be set"); const url=new URL(value); if(!direct && url.hostname.endsWith(".pooler.supabase.com") && url.port==="6543") url.port="5432"; process.stdout.write(url.toString())')"
-            migration_target="$(node -e 'const url=new URL(process.argv[1]); process.stdout.write(url.hostname+":"+((url.port)||"5432"))' "$migration_url")"
-            migration_host="${migration_target%:*}"
-            migration_port="${migration_target##*:}"
-            echo "Checking migration database endpoint: $migration_target"
-            if ! timeout 5 bash -c "</dev/tcp/$migration_host/$migration_port"; then
-              echo "Migration database endpoint is unreachable; check DIRECT_URL or Supabase session-pooler access."
-              exit 1
-            fi
-            for migration_name in 20261201043000_voice_profile 20261202094500_registration_email_otp 20261205150000_sip_trunk_rtp_range; do
-              failed_migration="$(DATABASE_URL="$migration_url" node -e 'const {Client}=require("pg"); const client=new Client({connectionString:process.env.DATABASE_URL}); client.connect().then(()=>client.query(`SELECT EXISTS (SELECT 1 FROM "_prisma_migrations" WHERE migration_name = $1 AND finished_at IS NULL AND rolled_back_at IS NULL) AS failed`,[process.argv[1]])).then(({rows})=>process.stdout.write(rows[0].failed?"yes":"no")).catch(error=>{console.error("Could not inspect migration state (code="+String(error.code||"unknown")+")");process.exitCode=1}).finally(()=>client.end())' "$migration_name")"
-              if [ "$failed_migration" = "yes" ]; then
-                echo "Resolving failed migration $migration_name for an idempotent retry."
-                DATABASE_URL="$migration_url" npx prisma migrate resolve --rolled-back "$migration_name"
+            migration_urls="$(node -e 'const fs=require("fs"),dotenv=require("dotenv"); const env=dotenv.parse(fs.readFileSync(".env")); const normalize=(raw,isDirect)=>{if(!raw)return null; const url=new URL(raw); if(!isDirect && url.hostname.endsWith(".pooler.supabase.com") && url.port==="6543"){url.port="5432"; url.searchParams.delete("pgbouncer");} return url.toString();}; const list=[normalize(env.DIRECT_URL,true), normalize(env.DATABASE_URL,false)].filter(Boolean); const unique=[...new Set(list)]; if(unique.length===0) throw new Error("DATABASE_URL or DIRECT_URL must be set"); process.stdout.write(unique.join("\n"));')"
+            for migration_url in $migration_urls; do
+              migration_target="$(node -e 'const url=new URL(process.argv[1]); process.stdout.write(url.hostname+":"+((url.port)||"5432"))' "$migration_url")"
+              migration_host="${migration_target%:*}"
+              migration_port="${migration_target##*:}"
+              echo "Checking migration database endpoint: $migration_target"
+              if ! timeout 5 bash -c "</dev/tcp/$migration_host/$migration_port"; then
+                echo "Migration database endpoint is unreachable; check DIRECT_URL or Supabase session-pooler access."
+                exit 1
               fi
+              for migration_name in 20261201043000_voice_profile 20261202094500_registration_email_otp 20261205150000_sip_trunk_rtp_range; do
+                failed_migration="$(DATABASE_URL="$migration_url" node -e 'const {Client}=require("pg"); const client=new Client({connectionString:process.env.DATABASE_URL}); client.connect().then(()=>client.query(`SELECT EXISTS (SELECT 1 FROM "_prisma_migrations" WHERE migration_name = $1 AND finished_at IS NULL AND rolled_back_at IS NULL) AS failed`,[process.argv[1]])).then(({rows})=>process.stdout.write(rows[0].failed?"yes":"no")).catch(error=>{console.error("Could not inspect migration state (code="+String(error.code||"unknown")+")");process.exitCode=1}).finally(()=>client.end())' "$migration_name")"
+                if [ "$failed_migration" = "yes" ]; then
+                  echo "Resolving failed migration $migration_name for an idempotent retry."
+                  DATABASE_URL="$migration_url" npx prisma migrate resolve --rolled-back "$migration_name"
+                fi
+              done
+              DATABASE_URL="$migration_url" npx prisma migrate deploy
             done
-            DATABASE_URL="$migration_url" npx prisma migrate deploy
 
             rm -rf .next
             npm run build
