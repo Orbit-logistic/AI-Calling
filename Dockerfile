@@ -1,5 +1,6 @@
 # Build stage: install deps, generate prisma client, build Next.js
 FROM node:20-alpine AS builder
+RUN apk add --no-cache openssl
 WORKDIR /app
 # Copy source before dependencies so prisma generate (postinstall) can find the schema
 COPY . .
@@ -9,6 +10,7 @@ RUN npm run build
 
 # Production stage: minimal image running `next start`
 FROM node:20-alpine AS runner
+RUN apk add --no-cache openssl
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
