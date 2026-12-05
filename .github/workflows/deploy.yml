@@ -80,6 +80,13 @@ jobs:
             rm -rf .next
             npm run build
 
+            # Resolve VPS public IPv4 so behind-NAT SIP/SDP & whitelist UI advertise the public IP instead of 10.x.x.x
+            detected_public_ip="$(curl -4 -fsS --max-time 3 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 3 https://ifconfig.me/ip 2>/dev/null || true)"
+            if printf '%s' "$detected_public_ip" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$'; then
+              export SIP_PUBLIC_IP="$detected_public_ip"
+              echo "Detected SIP_PUBLIC_IP: $SIP_PUBLIC_IP"
+            fi
+
             # Free port 3000 and restart web server cleanly under PM2
             pm2 delete voice-ai-web 2>/dev/null || true
             if command -v lsof >/dev/null 2>&1; then
@@ -89,7 +96,7 @@ jobs:
               fuser -k 3000/tcp 2>/dev/null || sudo fuser -k 3000/tcp 2>/dev/null || true
             fi
             sleep 1
-            pm2 start ./node_modules/.bin/next --name voice-ai-web -- start -p 3000
+            pm2 start ./node_modules/.bin/next --name voice-ai-web --update-env -- start -p 3000
 
             pm2 delete nexus-sip-gateway 2>/dev/null || true
             pm2 delete sip-gateway 2>/dev/null || true
@@ -101,7 +108,7 @@ jobs:
               fuser -k 5061/tcp 2>/dev/null || sudo fuser -k 5061/tcp 2>/dev/null || true
               fuser -k 5060/udp 2>/dev/null || sudo fuser -k 5060/udp 2>/dev/null || true
             fi
-            pm2 start sip-gateway.js --name nexus-sip-gateway
+            pm2 start sip-gateway.js --name nexus-sip-gateway --update-env
             pm2 save
 
             status_code="000"

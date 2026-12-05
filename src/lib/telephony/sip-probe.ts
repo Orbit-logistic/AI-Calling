@@ -8,10 +8,22 @@ export interface SipProbeResult {
   statusLine?: string;
 }
 
+export function getControlUrlCandidates(): string[] {
+  const controlPort = process.env.SIP_CONTROL_PORT || '5061';
+  const configured = (process.env.SIP_GATEWAY_CONTROL_URL || '').trim().replace(/\/+$/, '');
+  const list = [
+    configured,
+    `http://127.0.0.1:${controlPort}`,
+    controlPort !== '5061' ? 'http://127.0.0.1:5061' : '',
+  ].filter(Boolean);
+  return [...new Set(list)];
+}
+
 export function sendSipOptionsProbe(
   ip: string,
   port: number,
-  timeoutMs = 2500
+  timeoutMs = 2500,
+  advertisedIp?: string
 ): Promise<SipProbeResult> {
   return new Promise((resolve) => {
     const start = Date.now();
@@ -44,34 +56,38 @@ export function sendSipOptionsProbe(
       finish({ reachable: false, latencyMs: Date.now() - start });
     });
 
-    const branch = `z9hG4bK-${crypto.randomBytes(6).toString('hex')}`;
-    const callId = `probe-${Date.now()}@nexus`;
-    const probe = [
-      `OPTIONS sip:${ip}:${port} SIP/2.0`,
-      `Via: SIP/2.0/UDP 0.0.0.0:5060;branch=${branch};rport`,
-      'Max-Forwards: 70',
-      'From: <sip:probe@nexus>;tag=probe1',
-      `To: <sip:${ip}:${port}>`,
-      `Call-ID: ${callId}`,
-      'CSeq: 1 OPTIONS',
-      'Accept: application/sdp',
-      'Content-Length: 0',
-      '',
-      '',
-    ].join('\r\n');
+    socket.bind(0, () => {
+      if (settled) return;
+      const localPort = socket.address().port || 5060;
+      const viaIp = advertisedIp || process.env.SIP_PUBLIC_IP || '0.0.0.0';
+      const branch = `z9hG4bK-${crypto.randomBytes(6).toString('hex')}`;
+      const callId = `probe-${Date.now()}@nexus`;
+      const probe = [
+        `OPTIONS sip:${ip}:${port} SIP/2.0`,
+        `Via: SIP/2.0/UDP ${viaIp}:${localPort};branch=${branch};rport`,
+        'Max-Forwards: 70',
+        `From: <sip:probe@${viaIp}>;tag=probe1`,
+        `To: <sip:${ip}:${port}>`,
+        `Call-ID: ${callId}`,
+        'CSeq: 1 OPTIONS',
+        'Accept: application/sdp',
+        'Content-Length: 0',
+        '',
+        '',
+      ].join('\r\n');
 
-    socket.send(probe, port, ip, (err) => {
-      if (err) {
-        clearTimeout(timer);
-        finish({ reachable: false, latencyMs: Date.now() - start });
-      }
+      socket.send(probe, port, ip, (err) => {
+        if (err) {
+          clearTimeout(timer);
+          finish({ reachable: false, latencyMs: Date.now() - start });
+        }
+      });
     });
   });
 }
 
 export async function checkTrunkConnectivity(host?: string | null, port?: number | null) {
   const targetPort = parseInt(String(port || '5060'), 10) || 5060;
-  const controlUrl = process.env.SIP_GATEWAY_CONTROL_URL || 'http://127.0.0.1:5061';
 
   let gatewayHealth: {
     ok?: boolean;
@@ -80,13 +96,16 @@ export async function checkTrunkConnectivity(host?: string | null, port?: number
     advertisedIp?: string;
   } = { ok: false };
 
-  try {
-    const gwRes = await fetch(`${controlUrl}/health`, { signal: AbortSignal.timeout(1500) });
-    if (gwRes.ok) {
-      gatewayHealth = (await gwRes.json()) as typeof gatewayHealth;
+  for (const controlUrl of getControlUrlCandidates()) {
+    try {
+      const gwRes = await fetch(`${controlUrl}/health`, { signal: AbortSignal.timeout(1500) });
+      if (gwRes.ok) {
+        gatewayHealth = (await gwRes.json()) as typeof gatewayHealth;
+        if (gatewayHealth.ok) break;
+      }
+    } catch {
+      // try next loopback/configured URL
     }
-  } catch {
-    gatewayHealth = { ok: false };
   }
 
   let resolvedIp: string | null = null;
@@ -102,7 +121,7 @@ export async function checkTrunkConnectivity(host?: string | null, port?: number
 
   let sipProbe: SipProbeResult | null = null;
   if (resolvedIp) {
-    sipProbe = await sendSipOptionsProbe(resolvedIp, targetPort);
+    sipProbe = await sendSipOptionsProbe(resolvedIp, targetPort, 2500, gatewayHealth.advertisedIp);
   }
 
   const gatewayOnline = Boolean(gatewayHealth.ok);
@@ -132,13 +151,15 @@ export async function checkTrunkConnectivity(host?: string | null, port?: number
 }
 
 export async function notifySipGatewayRegister() {
-  const controlUrl = process.env.SIP_GATEWAY_CONTROL_URL || 'http://127.0.0.1:5061';
-  try {
-    await fetch(`${controlUrl}/register-trunks`, {
-      method: 'POST',
-      signal: AbortSignal.timeout(1500),
-    });
-  } catch {
-    // Gateway may not be running in dev/test environments
+  for (const controlUrl of getControlUrlCandidates()) {
+    try {
+      const res = await fetch(`${controlUrl}/register-trunks`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(1500),
+      });
+      if (res.ok) return;
+    } catch {
+      // Gateway may not be running in dev/test environments or next URL may respond
+    }
   }
 }

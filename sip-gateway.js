@@ -3,8 +3,12 @@ const path = require('path');
 const dotenv = require('dotenv');
 for (const envFile of ['.env.production.local', '.env.local', '.env.production', '.env']) {
   const fullPath = path.join(__dirname, envFile);
-  if (fs.existsSync(fullPath)) {
-    dotenv.config({ path: fullPath });
+  if (!fs.existsSync(fullPath)) continue;
+  const parsed = dotenv.parse(fs.readFileSync(fullPath));
+  for (const [key, val] of Object.entries(parsed)) {
+    if (process.env[key]) continue;
+    if (key === 'DATABASE_URL' && !/^postgres(ql)?:\/\//i.test(String(val || '').trim())) continue;
+    process.env[key] = val;
   }
 }
 const dgram = require('dgram');
@@ -99,7 +103,26 @@ function allocateRtpPort(trunk) {
   return fallback;
 }
 
-const LOCAL_IP = getLocalIpAddress();
+let LOCAL_IP = getLocalIpAddress();
+
+async function resolvePublicIpFallback() {
+  if (process.env.SIP_PUBLIC_IP) return;
+  if (!isPrivateOrVirtualIpv4(LOCAL_IP)) return;
+  for (const url of ['https://api.ipify.org', 'https://ifconfig.me/ip']) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
+      if (!res.ok) continue;
+      const candidate = (await res.text()).trim();
+      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(candidate) && !isPrivateOrVirtualIpv4(candidate)) {
+        LOCAL_IP = candidate;
+        console.log(`[SIP] Resolved public NAT IP via lookup: ${LOCAL_IP}`);
+        return;
+      }
+    } catch {
+      // keep existing interface IP
+    }
+  }
+}
 const sipServer = dgram.createSocket('udp4');
 const activeCalls = new Map();
 const pendingRegistrations = new Map(); // callId -> trunk info for Digest auth retry
@@ -1688,10 +1711,16 @@ sipServer.on('message', async (msg, rinfo) => {
   }
 });
 
+sipServer.on('error', (err) => {
+  console.error(`[SIP] Socket error on UDP ${SIP_PORT}:`, err.message);
+});
+
 sipServer.on('listening', () => {
   const address = sipServer.address();
   console.log(`[SIP] Gateway listening for PABX on UDP ${address.address}:${address.port} (Advertised IP: ${LOCAL_IP})`);
-  registerSipTrunks();
+  resolvePublicIpFallback().finally(() => {
+    registerSipTrunks();
+  });
   setInterval(registerSipTrunks, 55_000);
 });
 
@@ -1837,6 +1866,10 @@ const controlServer = http.createServer((req, res) => {
   }
   res.writeHead(404);
   res.end();
+});
+
+controlServer.on('error', (err) => {
+  console.error(`[SIP CONTROL] Server error on 127.0.0.1:${SIP_CONTROL_PORT}:`, err.message);
 });
 
 controlServer.listen(SIP_CONTROL_PORT, '127.0.0.1', () => {
