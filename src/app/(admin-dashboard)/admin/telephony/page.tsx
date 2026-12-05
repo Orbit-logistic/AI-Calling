@@ -2,7 +2,18 @@ export const dynamic = 'force-dynamic';
 import os from 'os';
 import { requireSuperAdmin } from '@/lib/authorization';
 import { prisma } from '@/lib/db';
+import { decryptSecret } from '@/lib/encryption';
+import { summarizeCredentialsPlaintext, type CredentialsSummary } from '@/lib/telephony/credentials-summary';
 import { TelephonyClient } from './TelephonyClient';
+
+function safeCredentialsSummary(encryptedValue?: string | null): CredentialsSummary | null {
+  if (!encryptedValue) return null;
+  try {
+    return summarizeCredentialsPlaintext(decryptSecret(encryptedValue));
+  } catch {
+    return null;
+  }
+}
 
 function getGatewayIp(): string {
   if (process.env.SIP_PUBLIC_IP) return process.env.SIP_PUBLIC_IP;
@@ -51,6 +62,7 @@ export default async function TelephonyConfigPage() {
     username: t.username,
     didsJson: t.didsJson,
     hasCredentials: Boolean(t.encryptedCredentialsJson),
+    credentialsSummary: safeCredentialsSummary(t.encryptedCredentialsJson),
     hasPassword: Boolean(t.encryptedPassword),
   }));
 

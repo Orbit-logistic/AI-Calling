@@ -17,6 +17,7 @@ import {
   resolveSelectValueForAssignedNode,
 } from '@/lib/ai/presets';
 import { getSelectableGlobalNodes } from '@/lib/telephony/sip-node-selection';
+import type { CredentialsSummary } from '@/lib/telephony/credentials-summary';
 import {
   REALTIME_BOT_PROVIDER,
   REALTIME_ENGINE_LABEL,
@@ -69,6 +70,7 @@ interface SipTrunk {
   username?: string | null;
   didsJson?: unknown;
   hasCredentials?: boolean;
+  credentialsSummary?: CredentialsSummary | null;
   hasPassword?: boolean;
 }
 
@@ -216,6 +218,7 @@ export function TelephonyClient({
   const [formData, setFormData] = useState(getEmptyFormData);
 
   const [showPassword, setShowPassword] = useState(false);
+  const [replacingCredentials, setReplacingCredentials] = useState(false);
   const [orgSyncNote, setOrgSyncNote] = useState<string | null>(null);
   const [currentOrgAssignedNodes, setCurrentOrgAssignedNodes] = useState<AssignedOrgNodeSummary[]>([]);
   const [credentialsMeta, setCredentialsMeta] = useState<{
@@ -266,6 +269,7 @@ export function TelephonyClient({
     try {
       const text = await file.text();
       setFormData((prev) => ({ ...prev, googleCredentialsJson: text }));
+      setReplacingCredentials(true);
       parseCredentialsPreview(text, file.name);
     } catch {
       setCredentialsMeta({ error: 'Failed to read uploaded JSON file.' });
@@ -439,7 +443,15 @@ export function TelephonyClient({
         const result = await res.json();
         const orgObj = organizations.find((o) => o.id === formData.organizationId);
         if (result.trunk) {
-          const savedTrunk = { ...result.trunk, organization: orgObj || null };
+          const savedTrunk: SipTrunk = {
+            ...result.trunk,
+            credentialsSummary:
+              result.trunk.credentialsSummary ??
+              (editingTrunk && !formData.googleCredentialsJson.trim()
+                ? editingTrunk.credentialsSummary
+                : null),
+            organization: orgObj || null,
+          };
           setTrunks((prev) =>
             editingTrunk
               ? prev.map((trunk) => (trunk.id === editingTrunk.id ? savedTrunk : trunk))
@@ -514,6 +526,7 @@ export function TelephonyClient({
     setEditingTrunk(null);
     setFormData(getEmptyFormData());
     setShowPassword(false);
+    setReplacingCredentials(false);
     setCurrentOrgAssignedNodes([]);
     setCredentialsMeta(null);
     setOrgSyncNote(null);
@@ -524,16 +537,36 @@ export function TelephonyClient({
   const openEditModal = (trunk: SipTrunk) => {
     setEditingTrunk(trunk);
     setShowPassword(false);
-    setCurrentOrgAssignedNodes(
-      orgAiNodes.filter((node) => node.organizationId === trunk.organizationId)
-    );
+    setReplacingCredentials(false);
+    const assigned = orgAiNodes.filter((node) => node.organizationId === trunk.organizationId);
+    setCurrentOrgAssignedNodes(assigned);
+
+    const fallbackStt =
+      trunk.sttNodeId ||
+      resolveSelectValueForAssignedNode(
+        assigned.find((a) => a.nodeType === 'STT'),
+        globalNodes
+      );
+    const fallbackTts =
+      trunk.ttsNodeId ||
+      resolveSelectValueForAssignedNode(
+        assigned.find((a) => a.nodeType === 'TTS'),
+        globalNodes
+      );
+    const fallbackLlm =
+      trunk.aiEngineNodeId ||
+      resolveSelectValueForAssignedNode(
+        assigned.find((a) => a.nodeType === 'LLM'),
+        globalNodes
+      );
+
     setFormData({
       ...getEmptyFormData(),
       organizationId: trunk.organizationId,
       botProvider: trunk.botProvider || 'CUSTOM',
-      aiEngineNodeId: trunk.aiEngineNodeId || '',
-      sttNodeId: trunk.sttNodeId || '',
-      ttsNodeId: trunk.ttsNodeId || '',
+      aiEngineNodeId: fallbackLlm,
+      sttNodeId: fallbackStt,
+      ttsNodeId: fallbackTts,
       providerLabel: trunk.providerLabel,
       host: trunk.host,
       port: String(trunk.port),
@@ -865,9 +898,22 @@ export function TelephonyClient({
                   </div>
                   <div className="mt-3">
                     {trunk.hasCredentials ? (
-                      <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
-                        <Lock className="h-3.5 w-3.5" /> Credentials Linked
-                      </span>
+                      <div className="rounded-lg border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
+                        <div className="flex items-center justify-center gap-1.5 font-semibold">
+                          <Lock className="h-3.5 w-3.5" /> Credentials Linked
+                        </div>
+                        {trunk.credentialsSummary?.clientEmail && (
+                          <div className="mt-1 text-center font-mono text-[10px] text-emerald-700/90 break-all dark:text-emerald-200">
+                            {trunk.credentialsSummary.clientEmail}
+                            {trunk.credentialsSummary.projectId ? ` (${trunk.credentialsSummary.projectId})` : ''}
+                          </div>
+                        )}
+                        {!trunk.credentialsSummary?.clientEmail && trunk.credentialsSummary?.keyHint && (
+                          <div className="mt-1 text-center font-mono text-[10px] text-emerald-700/90 dark:text-emerald-200">
+                            Key: {trunk.credentialsSummary.keyHint}
+                          </div>
+                        )}
+                      </div>
                     ) : (
                       <span className="inline-flex w-full items-center justify-center rounded-lg border border-slate-200 bg-white/70 px-3 py-1.5 text-xs font-medium text-slate-500 dark:border-white/10 dark:bg-slate-900/50 dark:text-slate-400">
                         No API Credentials Uploaded
@@ -1255,32 +1301,84 @@ export function TelephonyClient({
                           Encrypted and synced to this organization&apos;s Google Cloud STT, TTS, Dialogflow, &amp; Gemini endpoints.
                         </p>
                       </div>
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer transition-colors">
-                        <Upload className="w-3.5 h-3.5" />
-                        Upload JSON Key
-                        <input
-                          type="file"
-                          accept=".json,application/json"
-                          onChange={handleJsonKeyUpload}
-                          className="hidden"
-                        />
-                      </label>
+                      <div className="flex items-center gap-2">
+                        {editingTrunk?.hasCredentials && !replacingCredentials && !formData.googleCredentialsJson && (
+                          <button
+                            type="button"
+                            onClick={() => setReplacingCredentials(true)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-white/15 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                          >
+                            Replace Key
+                          </button>
+                        )}
+                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer transition-colors">
+                          <Upload className="w-3.5 h-3.5" />
+                          Upload JSON Key
+                          <input
+                            type="file"
+                            accept=".json,application/json"
+                            onChange={handleJsonKeyUpload}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
                     </div>
 
-                    <textarea
-                      rows={3}
-                      value={formData.googleCredentialsJson}
-                      onChange={(e) => {
-                        setFormData({ ...formData, googleCredentialsJson: e.target.value });
-                        parseCredentialsPreview(e.target.value);
-                      }}
-                      placeholder={
-                        editingTrunk
-                          ? 'Leave blank to keep saved credentials, or paste a replacement API key / Google Service Account JSON.'
-                          : 'Paste Google Service Account JSON ({"type":"service_account","project_id":"...","private_key":"...","client_email":"..."}) or API Key'
-                      }
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
-                    />
+                    {editingTrunk?.hasCredentials && !replacingCredentials && !formData.googleCredentialsJson ? (
+                      <div className="space-y-2.5">
+                        <div className="text-xs px-3 py-2.5 rounded-lg border bg-emerald-500/10 border-emerald-500/25 text-emerald-800 dark:text-emerald-300 flex items-start gap-2">
+                          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="font-bold">
+                              Saved &amp; Encrypted — kept automatically on save
+                            </div>
+                            {editingTrunk.credentialsSummary?.kind === 'service_account' && (
+                              <div className="font-mono text-[11px] break-all">
+                                {editingTrunk.credentialsSummary.clientEmail || 'Service Account'}
+                                {editingTrunk.credentialsSummary.projectId
+                                  ? ` (Project: ${editingTrunk.credentialsSummary.projectId})`
+                                  : ''}
+                              </div>
+                            )}
+                            {editingTrunk.credentialsSummary?.kind === 'api_key' && (
+                              <div className="font-mono text-[11px]">
+                                API Key: {editingTrunk.credentialsSummary.keyHint || '••••'}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {editingTrunk.credentialsSummary?.kind === 'service_account' && (
+                          <pre className="w-full overflow-x-auto rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 px-3 py-2 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+{JSON.stringify(
+  {
+    type: 'service_account',
+    project_id: editingTrunk.credentialsSummary.projectId || '(saved)',
+    client_email: editingTrunk.credentialsSummary.clientEmail || '(saved)',
+    private_key: '•••••••• (encrypted & stored safely on server)',
+  },
+  null,
+  2
+)}
+                          </pre>
+                        )}
+                      </div>
+                    ) : (
+                      <textarea
+                        rows={3}
+                        value={formData.googleCredentialsJson}
+                        onChange={(e) => {
+                          setFormData({ ...formData, googleCredentialsJson: e.target.value });
+                          parseCredentialsPreview(e.target.value);
+                        }}
+                        placeholder={
+                          editingTrunk
+                            ? 'Leave blank to keep saved credentials, or paste a replacement API key / Google Service Account JSON.'
+                            : 'Paste Google Service Account JSON ({"type":"service_account","project_id":"...","private_key":"...","client_email":"..."}) or API Key'
+                        }
+                        className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                      />
+                    )}
 
                     {credentialsMeta && (
                       <div
@@ -1455,6 +1553,11 @@ export function TelephonyClient({
                       <div>
                         <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-2 uppercase tracking-wider">
                           Auth Password {editingTrunk ? '(optional)' : '*'}
+                          {editingTrunk?.hasPassword && (
+                            <span className="ml-2 inline-flex items-center rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold normal-case text-emerald-600 dark:text-emerald-300">
+                              Saved (Encrypted)
+                            </span>
+                          )}
                         </label>
                         <div className="relative">
                           <input

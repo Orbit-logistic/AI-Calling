@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { TelephonyClient } from '@/app/(admin-dashboard)/admin/telephony/TelephonyClient';
+import { summarizeCredentialsPlaintext } from '@/lib/telephony/credentials-summary';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {}, push: () => {} }) }));
 
@@ -60,6 +61,11 @@ describe('Admin > Telephony Box-type SIP trunk cards', () => {
             username: 'sip-user-1',
             didsJson: JSON.stringify(['+97715000001', '+97715000002']),
             hasCredentials: true,
+            credentialsSummary: {
+              kind: 'service_account',
+              clientEmail: 'rahul-nepali@command0524.iam.gserviceaccount.com',
+              projectId: 'command0524',
+            },
             hasPassword: true,
           },
         ]}
@@ -83,7 +89,27 @@ describe('Admin > Telephony Box-type SIP trunk cards', () => {
     expect(html).toContain('Google Cloud TTS');
     expect(html).toContain('Google Gemini (LLM)');
     expect(html).toContain('Credentials Linked');
+    expect(html).toContain('rahul-nepali@command0524.iam.gserviceaccount.com');
+    expect(html).toContain('command0524');
     expect(html).toContain('aria-label="Edit changunaryan"');
     expect(html).toContain('aria-label="Delete changunaryan"');
+  });
+
+  it('extracts only non-secret credentials metadata without exposing private keys', () => {
+    const summary = summarizeCredentialsPlaintext(
+      JSON.stringify({
+        type: 'service_account',
+        project_id: 'command0524',
+        private_key: '-----BEGIN PRIVATE KEY-----\nSECRET_KEY_MATERIAL\n-----END PRIVATE KEY-----',
+        client_email: 'rahul-nepali@command0524.iam.gserviceaccount.com',
+      })
+    );
+
+    expect(summary).toEqual({
+      kind: 'service_account',
+      clientEmail: 'rahul-nepali@command0524.iam.gserviceaccount.com',
+      projectId: 'command0524',
+    });
+    expect(JSON.stringify(summary)).not.toContain('SECRET_KEY_MATERIAL');
   });
 });

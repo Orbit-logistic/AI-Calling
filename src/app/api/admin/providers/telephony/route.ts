@@ -4,6 +4,7 @@ import { requireSuperAdmin, withAuth } from '@/lib/authorization';
 import { encryptSecret } from '@/lib/encryption';
 import { getPresetByKey } from '@/lib/ai/presets';
 import { resolveSipNodeSelections } from '@/lib/telephony/sip-node-selection';
+import { summarizeCredentialsPlaintext } from '@/lib/telephony/credentials-summary';
 
 async function resolveOrCreateNodeId(
   rawNodeId: string | null | undefined,
@@ -240,6 +241,7 @@ async function createSipTrunk(request: Request) {
         username: trunk.username,
         didsJson: trunk.didsJson,
         hasCredentials: Boolean(trunk.encryptedCredentialsJson),
+        ...(rawCreds ? { credentialsSummary: summarizeCredentialsPlaintext(rawCreds) } : {}),
         hasPassword: Boolean(trunk.encryptedPassword),
       },
     });
@@ -373,6 +375,7 @@ async function updateSipTrunk(request: Request) {
         username: trunk.username,
         didsJson: trunk.didsJson,
         hasCredentials: Boolean(trunk.encryptedCredentialsJson),
+        ...(rawCreds ? { credentialsSummary: summarizeCredentialsPlaintext(rawCreds) } : {}),
         hasPassword: Boolean(trunk.encryptedPassword),
       },
     });
