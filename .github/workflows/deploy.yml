@@ -57,7 +57,7 @@ jobs:
               npm ci --no-audit --no-fund
             fi
 
-            migration_urls="$(node -e 'const fs=require("fs"),dotenv=require("dotenv"); const env=dotenv.parse(fs.readFileSync(".env")); const normalize=(raw,isDirect)=>{if(!raw)return null; const url=new URL(raw); if(!isDirect && url.hostname.endsWith(".pooler.supabase.com") && url.port==="6543"){url.port="5432"; url.searchParams.delete("pgbouncer");} return url.toString();}; const list=[normalize(env.DIRECT_URL,true), normalize(env.DATABASE_URL,false)].filter(Boolean); const unique=[...new Set(list)]; if(unique.length===0) throw new Error("DATABASE_URL or DIRECT_URL must be set"); process.stdout.write(unique.join("\n"));')"
+            migration_urls="$(node -e 'const fs=require("fs"),dotenv=require("dotenv"); const urls=new Set(); const normalize=(raw,isDirect)=>{if(!raw)return null; try{const url=new URL(raw); if(!isDirect && url.hostname.endsWith(".pooler.supabase.com") && url.port==="6543"){url.port="5432"; url.searchParams.delete("pgbouncer");} return url.toString();}catch{return null;}}; for(const file of [".env.production.local",".env.local",".env.production",".env"]){if(!fs.existsSync(file))continue; const parsed=dotenv.parse(fs.readFileSync(file)); for(const [key,isDirect] of [["DIRECT_URL",true],["DATABASE_URL",false]]){const u=normalize(parsed[key],isDirect); if(u)urls.add(u);}} if(urls.size===0) throw new Error("DATABASE_URL or DIRECT_URL must be set"); process.stdout.write([...urls].join("\n"));')"
             for migration_url in $migration_urls; do
               migration_target="$(node -e 'const url=new URL(process.argv[1]); process.stdout.write(url.hostname+":"+((url.port)||"5432"))' "$migration_url")"
               migration_host="${migration_target%:*}"

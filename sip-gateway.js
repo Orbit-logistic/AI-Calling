@@ -1,4 +1,12 @@
-require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
+const dotenv = require('dotenv');
+for (const envFile of ['.env.production.local', '.env.local', '.env.production', '.env']) {
+  const fullPath = path.join(__dirname, envFile);
+  if (fs.existsSync(fullPath)) {
+    dotenv.config({ path: fullPath });
+  }
+}
 const dgram = require('dgram');
 const dns = require('dns').promises;
 const http = require('http');
@@ -90,9 +98,6 @@ function allocateRtpPort(trunk) {
   nextRtpOffset += 2;
   return fallback;
 }
-
-const fs = require('fs');
-const path = require('path');
 
 const LOCAL_IP = getLocalIpAddress();
 const sipServer = dgram.createSocket('udp4');
