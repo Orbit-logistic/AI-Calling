@@ -419,9 +419,20 @@ async function deleteSipTrunk(request: Request) {
       return NextResponse.json({ error: 'Organization name confirmation does not match' }, { status: 400 });
     }
 
+    const reason =
+      'reason' in data && typeof data.reason === 'string' ? data.reason.trim() : '';
+
     await prisma.organizationSipTrunk.delete({
       where: { id },
     });
+
+    if (reason) {
+      console.info('[SIP Trunk Deleted]', {
+        id,
+        organizationName: existing.organization.name,
+        reason,
+      });
+    }
 
     return NextResponse.json({ success: true });
   } catch (error: unknown) {

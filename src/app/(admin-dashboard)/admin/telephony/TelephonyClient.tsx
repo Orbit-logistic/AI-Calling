@@ -132,16 +132,29 @@ interface GatewayInfo {
   rtpRange: string;
 }
 
-function getDidNumbers(value: unknown): string {
-  if (Array.isArray(value)) return value.map(String).join(', ');
-  if (typeof value !== 'string' || !value) return '';
+function getDidList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item).trim()).filter(Boolean);
+  }
+  if (typeof value !== 'string' || !value.trim()) return [];
 
   try {
     const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed.map(String).join(', ') : value;
+    if (Array.isArray(parsed)) {
+      return parsed.map((item) => String(item).trim()).filter(Boolean);
+    }
   } catch {
-    return value;
+    // Fallback to comma-separated string
   }
+
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function getDidNumbers(value: unknown): string {
+  return getDidList(value).join(', ');
 }
 
 function getEmptyFormData() {
@@ -190,6 +203,7 @@ export function TelephonyClient({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [trunkPendingDelete, setTrunkPendingDelete] = useState<SipTrunk | null>(null);
   const [deleteConfirmationName, setDeleteConfirmationName] = useState('');
+  const [deleteReason, setDeleteReason] = useState('');
   const [testingConn, setTestingConn] = useState(false);
   const [connResult, setConnResult] = useState<{
     success?: boolean;
@@ -449,6 +463,7 @@ export function TelephonyClient({
 
   const openDeleteConfirmation = (trunk: SipTrunk) => {
     setDeleteConfirmationName('');
+    setDeleteReason('');
     setTrunkPendingDelete(trunk);
   };
 
@@ -456,13 +471,15 @@ export function TelephonyClient({
     if (deletingId) return;
     setTrunkPendingDelete(null);
     setDeleteConfirmationName('');
+    setDeleteReason('');
   };
 
   const handleDelete = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (
       !trunkPendingDelete ||
-      deleteConfirmationName !== trunkPendingDelete.organization?.name
+      deleteConfirmationName !== trunkPendingDelete.organization?.name ||
+      !deleteReason.trim()
     ) return;
 
     setDeletingId(trunkPendingDelete.id);
@@ -470,12 +487,16 @@ export function TelephonyClient({
       const res = await fetch(`/api/admin/providers/telephony?id=${trunkPendingDelete.id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ organizationName: deleteConfirmationName }),
+        body: JSON.stringify({
+          organizationName: deleteConfirmationName,
+          reason: deleteReason.trim(),
+        }),
       });
       if (res.ok) {
         setTrunks((prev) => prev.filter((t) => t.id !== trunkPendingDelete.id));
         setTrunkPendingDelete(null);
         setDeleteConfirmationName('');
+        setDeleteReason('');
         router.refresh();
       } else {
         const err = await res.json().catch(() => ({ error: 'Failed to delete SIP Trunk' }));
@@ -492,6 +513,7 @@ export function TelephonyClient({
   const openCreateModal = () => {
     setEditingTrunk(null);
     setFormData(getEmptyFormData());
+    setShowPassword(false);
     setCurrentOrgAssignedNodes([]);
     setCredentialsMeta(null);
     setOrgSyncNote(null);
@@ -501,6 +523,7 @@ export function TelephonyClient({
 
   const openEditModal = (trunk: SipTrunk) => {
     setEditingTrunk(trunk);
+    setShowPassword(false);
     setCurrentOrgAssignedNodes(
       orgAiNodes.filter((node) => node.organizationId === trunk.organizationId)
     );
@@ -601,170 +624,278 @@ export function TelephonyClient({
         </Button>
       </div>
 
-      <div className="bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-white/10 rounded-2xl overflow-hidden flex flex-col flex-1 shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[980px] text-left text-sm text-slate-700 dark:text-slate-300">
-          <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-white/10 uppercase text-[10px] font-bold text-slate-500 tracking-wider">
-            <tr>
-              <th className="px-5 py-4">Organization / Trunk</th>
-              <th className="px-5 py-4">AI Configuration</th>
-              <th className="px-5 py-4">Connection Details</th>
-              <th className="px-5 py-4">DID Numbers</th>
-              <th className="px-5 py-4">Status</th>
-              <th className="px-5 py-4 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-            {trunks.map((trunk) => {
-              const sttLabel = getNodeName(trunk.sttNodeId);
-              const ttsLabel = getNodeName(trunk.ttsNodeId);
-              const llmLabel = getNodeName(trunk.aiEngineNodeId);
-              const isIpTrunk =
-                trunk.connectionMode === 'IP_TO_IP_TRUNK_MODE' || trunk.connectionMode === 'IP_TO_IP_TRUNK';
+      <div className="grid grid-cols-1 gap-5">
+        {trunks.map((trunk) => {
+          const sttLabel = getNodeName(trunk.sttNodeId);
+          const ttsLabel = getNodeName(trunk.ttsNodeId);
+          const llmLabel = getNodeName(trunk.aiEngineNodeId);
+          const isIpTrunk =
+            trunk.connectionMode === 'IP_TO_IP_TRUNK_MODE' || trunk.connectionMode === 'IP_TO_IP_TRUNK';
+          const didList = getDidList(trunk.didsJson);
 
-              return (
-                <tr key={trunk.id} className="group hover:bg-indigo-50/40 dark:hover:bg-indigo-500/[0.04] transition-colors">
-                  <td className="px-5 py-5">
-                    <div className="flex items-start gap-3">
-                      <div className="mt-0.5 rounded-xl bg-indigo-100 dark:bg-indigo-500/15 p-2">
-                        <Building2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+          return (
+            <div
+              key={trunk.id}
+              data-testid={`sip-trunk-card-${trunk.id}`}
+              className="rounded-2xl border border-slate-200 bg-white shadow-sm transition-shadow hover:shadow-md dark:border-white/10 dark:bg-slate-900/75 overflow-hidden"
+            >
+              {/* Card Header */}
+              <div className="flex flex-col gap-4 border-b border-slate-200 bg-slate-50/80 px-6 py-4 dark:border-white/10 dark:bg-slate-950/50 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
+                    <Building2 className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                        {trunk.organization?.name || 'Unknown organization'}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                          trunk.status === 'ACTIVE'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300'
+                            : 'bg-slate-100 text-slate-600 border border-slate-200 dark:border-white/10 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            trunk.status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-slate-400'
+                          }`}
+                        />
+                        {trunk.status === 'ACTIVE' ? 'Active' : trunk.status || 'Unknown'}
+                      </span>
+                      <span className="inline-flex items-center rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-semibold text-slate-600 dark:border-white/10 dark:bg-slate-900 dark:text-slate-300">
+                        {isIpTrunk ? 'IP-to-IP Trunk' : 'SIP Register'}
+                      </span>
+                    </div>
+                    <h2 className="mt-1 text-lg font-extrabold text-slate-900 dark:text-white break-words">
+                      {trunk.providerLabel}
+                    </h2>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(trunk)}
+                    aria-label={`Edit ${trunk.providerLabel}`}
+                    className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-2 text-xs font-bold text-indigo-700 shadow-xs transition hover:border-indigo-300 hover:bg-indigo-50 dark:border-indigo-500/30 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-500/15"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openDeleteConfirmation(trunk)}
+                    disabled={deletingId === trunk.id}
+                    aria-label={`Delete ${trunk.providerLabel}`}
+                    className="inline-flex items-center gap-2 rounded-xl border border-red-200 bg-white px-4 py-2 text-xs font-bold text-red-600 shadow-xs transition hover:border-red-300 hover:bg-red-50 disabled:opacity-50 dark:border-red-500/30 dark:bg-slate-900 dark:text-red-300 dark:hover:bg-red-500/15"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
+                  </button>
+                </div>
+              </div>
+
+              {/* Card Body: 3 Clear Info Boxes */}
+              <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2 lg:grid-cols-3">
+                {/* Box 1: Connection & Auth */}
+                <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-white/10 dark:bg-slate-950/40">
+                  <div>
+                    <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <Server className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                      Connection &amp; Auth
+                    </div>
+                    <div className="space-y-2.5 text-xs">
+                      <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-white/10 dark:bg-slate-900/70">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          SIP Host / Port
+                        </div>
+                        <div className="mt-0.5 font-mono text-sm font-bold text-emerald-700 dark:text-emerald-300 break-all">
+                          {trunk.host}:{trunk.port}
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <div className="font-semibold text-indigo-700 dark:text-indigo-300">
-                          {trunk.organization?.name || 'Unknown organization'}
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-white/10 dark:bg-slate-900/70">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Auth User
+                          </div>
+                          <div className="mt-0.5 font-mono font-semibold text-slate-800 dark:text-slate-200 break-all">
+                            {isIpTrunk ? 'IP Auth' : trunk.username || 'Not set'}
+                          </div>
                         </div>
-                        <div className="mt-1 text-base font-bold text-slate-900 dark:text-white">
-                          {trunk.providerLabel}
-                        </div>
-                        <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                          {isIpTrunk ? 'IP-to-IP trunk' : 'SIP registration'}
-                          {trunk.username ? ` · ${trunk.username}` : ''}
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-white/10 dark:bg-slate-900/70">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            {isIpTrunk ? 'Auth Mode' : 'SIP Password'}
+                          </div>
+                          <div className="mt-0.5 font-semibold text-slate-800 dark:text-slate-200">
+                            {isIpTrunk
+                              ? 'Trusted IP'
+                              : trunk.hasPassword
+                              ? 'Saved (Encrypted)'
+                              : 'Not set'}
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </td>
-                  <td className="px-5 py-5 min-w-[300px]">
-                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 dark:border-indigo-500/20 dark:bg-indigo-500/[0.06]">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 font-bold text-indigo-700 dark:text-indigo-300">
-                          <Cpu className="w-4 h-4 shrink-0" />
-                          Nexus Engine
+                  </div>
+                  <div className="mt-3 flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-white/10 dark:bg-slate-900/70">
+                    <span className="font-semibold text-slate-500 dark:text-slate-400">Peer Monitoring</span>
+                    <span
+                      className={`font-bold ${
+                        trunk.peerMonitoring
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {trunk.peerMonitoring ? 'Enabled (OPTIONS)' : 'Disabled'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Box 2: Routing, Media & DIDs */}
+                <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-white/10 dark:bg-slate-950/40">
+                  <div>
+                    <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <Phone className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                      Routing, Media &amp; DIDs
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-white/10 dark:bg-slate-900/70">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Inbound Ext
                         </div>
-                        <span className="text-xs font-semibold text-purple-700 dark:text-purple-300">
-                          {getBotProviderLabel(trunk.botProvider)}
-                        </span>
+                        <div className="mt-0.5 font-mono font-bold text-slate-800 dark:text-slate-100">
+                          {trunk.inboundExtension || 'Not set'}
+                        </div>
                       </div>
-                      <div className="mt-3 grid grid-cols-1 gap-1.5">
-                        {[
-                          {
-                            label: 'STT',
-                            name: sttLabel,
-                            color: 'border-emerald-200 dark:border-emerald-500/20',
-                            labelColor: 'text-emerald-700 dark:text-emerald-300',
-                          },
-                          {
-                            label: 'TTS',
-                            name: ttsLabel,
-                            color: 'border-blue-200 dark:border-blue-500/20',
-                            labelColor: 'text-blue-700 dark:text-blue-300',
-                          },
-                          {
-                            label: 'LLM',
-                            name: llmLabel,
-                            color: 'border-purple-200 dark:border-purple-500/20',
-                            labelColor: 'text-purple-700 dark:text-purple-300',
-                          },
-                        ].map((node) => (
-                          <div
-                            key={node.label}
-                            className={`flex min-w-0 items-start gap-2 rounded-lg border bg-white/80 px-2.5 py-1.5 dark:bg-slate-900/70 ${node.color}`}
+                      <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-white/10 dark:bg-slate-900/70">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Audio Codec
+                        </div>
+                        <div className="mt-0.5 font-mono font-bold text-slate-800 dark:text-slate-100">
+                          {trunk.audioCodec || 'PCMU'}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-white/10 dark:bg-slate-900/70">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Channel Limit
+                        </div>
+                        <div className="mt-0.5 font-semibold text-slate-800 dark:text-slate-100">
+                          {trunk.maxConcurrentCalls || 10} calls
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-white/10 dark:bg-slate-900/70">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Tech Prefix
+                        </div>
+                        <div className="mt-0.5 font-mono font-bold text-blue-600 dark:text-blue-400">
+                          {trunk.techPrefix || '45454'}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-white/10 dark:bg-slate-900/70">
+                    <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      DID Numbers
+                    </div>
+                    {didList.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {didList.map((did, idx) => (
+                          <span
+                            key={`${did}-${idx}`}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 break-all dark:border-white/10 dark:bg-slate-800 dark:text-slate-200"
                           >
-                            <span className={`w-8 shrink-0 pt-0.5 text-[10px] font-bold uppercase tracking-wide ${node.labelColor}`}>
-                              {node.label}
-                            </span>
-                            <span className="min-w-0 break-words text-[11px] font-medium text-slate-700 dark:text-slate-200">
-                              {node.name || 'Not linked'}
-                            </span>
-                          </div>
+                            {did}
+                          </span>
                         ))}
                       </div>
-                      {trunk.hasCredentials && (
-                        <span className="mt-2 inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
-                          <Lock className="w-3 h-3" /> Credentials
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-5 py-5">
-                    <div className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">
-                      {trunk.host}:{trunk.port}
-                    </div>
-                    <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      {trunk.inboundExtension
-                        ? `Extension ${trunk.inboundExtension} · ${trunk.audioCodec || 'PCMU'}`
-                        : `Channel limit · ${trunk.maxConcurrentCalls || 10}`}
-                    </div>
-                  </td>
-                  <td className="px-5 py-5">
-                    <div className="max-w-[220px] truncate font-mono text-xs text-slate-700 dark:text-slate-300" title={getDidNumbers(trunk.didsJson)}>
-                      {getDidNumbers(trunk.didsJson) || <span className="font-sans text-slate-400">No DIDs assigned</span>}
-                    </div>
-                  </td>
-                  <td className="px-5 py-5">
-                    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                      trunk.status === 'ACTIVE'
-                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300'
-                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                    }`}>
-                      <span className={`h-1.5 w-1.5 rounded-full ${trunk.status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-                      {trunk.status === 'ACTIVE' ? 'Active' : trunk.status || 'Unknown'}
-                    </span>
-                  </td>
-                  <td className="px-5 py-5 text-right">
-                    <div className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(trunk)}
-                        aria-label={`Edit ${trunk.providerLabel}`}
-                        className="rounded-lg border border-slate-200 p-2 text-slate-500 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-white/10 dark:hover:border-indigo-500/30 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-300"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openDeleteConfirmation(trunk)}
-                        disabled={deletingId === trunk.id}
-                        aria-label={`Delete ${trunk.providerLabel}`}
-                        className="rounded-lg border border-slate-200 p-2 text-slate-500 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:border-white/10 dark:hover:border-red-500/30 dark:hover:bg-red-500/10 dark:hover:text-red-300"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-            {trunks.length === 0 && (
-              <tr>
-                <td colSpan={6} className="p-12 text-center">
-                  <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 dark:bg-indigo-500/10">
-                    <Server className="w-7 h-7 text-indigo-500" />
+                    ) : (
+                      <span className="text-xs text-slate-400">No DIDs assigned</span>
+                    )}
                   </div>
-                  <p className="font-semibold text-slate-800 dark:text-slate-200">No SIP trunks configured</p>
-                  <p className="mt-1 text-sm text-slate-500">Add a trunk to connect an organization to your voice gateway.</p>
-                </td>
-              </tr>
-            )}
-          </tbody>
-          </table>
-        </div>
+                </div>
+
+                {/* Box 3: AI Engine & Pipeline */}
+                <div className="flex flex-col justify-between rounded-xl border border-indigo-200/80 bg-indigo-50/60 p-4 md:col-span-2 lg:col-span-1 dark:border-indigo-500/20 dark:bg-indigo-500/[0.06]">
+                  <div>
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                        <Cpu className="h-4 w-4 shrink-0" />
+                        AI Pipeline
+                      </div>
+                      <span className="rounded-md border border-purple-200 bg-white px-2.5 py-0.5 text-xs font-bold text-purple-700 dark:border-purple-500/30 dark:bg-slate-900 dark:text-purple-300">
+                        {getBotProviderLabel(trunk.botProvider)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2">
+                      {[
+                        {
+                          label: 'STT',
+                          name: sttLabel,
+                          color: 'border-emerald-200 dark:border-emerald-500/20',
+                          labelColor: 'text-emerald-700 dark:text-emerald-300',
+                        },
+                        {
+                          label: 'TTS',
+                          name: ttsLabel,
+                          color: 'border-blue-200 dark:border-blue-500/20',
+                          labelColor: 'text-blue-700 dark:text-blue-300',
+                        },
+                        {
+                          label: 'LLM',
+                          name: llmLabel,
+                          color: 'border-purple-200 dark:border-purple-500/20',
+                          labelColor: 'text-purple-700 dark:text-purple-300',
+                        },
+                      ].map((node) => (
+                        <div
+                          key={node.label}
+                          className={`flex min-w-0 items-start gap-2 rounded-lg border bg-white/90 px-3 py-2 dark:bg-slate-900/70 ${node.color}`}
+                        >
+                          <span className={`w-8 shrink-0 pt-0.5 text-[10px] font-bold uppercase tracking-wide ${node.labelColor}`}>
+                            {node.label}
+                          </span>
+                          <span className="min-w-0 break-words text-xs font-medium text-slate-700 dark:text-slate-200">
+                            {node.name || 'Not linked'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mt-3">
+                    {trunk.hasCredentials ? (
+                      <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
+                        <Lock className="h-3.5 w-3.5" /> Credentials Linked
+                      </span>
+                    ) : (
+                      <span className="inline-flex w-full items-center justify-center rounded-lg border border-slate-200 bg-white/70 px-3 py-1.5 text-xs font-medium text-slate-500 dark:border-white/10 dark:bg-slate-900/50 dark:text-slate-400">
+                        No API Credentials Uploaded
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
+        {trunks.length === 0 && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-sm dark:border-white/10 dark:bg-slate-900/70">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 dark:bg-indigo-500/10">
+              <Server className="h-7 w-7 text-indigo-500" />
+            </div>
+            <p className="font-semibold text-slate-800 dark:text-slate-200">No SIP trunks configured</p>
+            <p className="mt-1 text-sm text-slate-500">Add a trunk to connect an organization to your voice gateway.</p>
+          </div>
+        )}
       </div>
 
       {trunkPendingDelete && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
           <form
             onSubmit={handleDelete}
-            className="w-full max-w-lg overflow-hidden rounded-2xl border border-red-100 bg-white shadow-2xl dark:border-red-500/20 dark:bg-slate-900"
+            className="w-full max-w-md overflow-hidden rounded-xl border border-gray-100 bg-white shadow-2xl dark:border-red-500/20 dark:bg-slate-900"
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-trunk-title"
@@ -779,41 +910,56 @@ export function TelephonyClient({
                 onClick={closeDeleteConfirmation}
                 disabled={Boolean(deletingId)}
                 aria-label="Close delete confirmation"
-                className="text-red-500 hover:text-red-700 disabled:opacity-50 dark:text-red-300"
+                className="text-red-400 hover:text-red-600 disabled:opacity-50 dark:text-red-300"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="space-y-5 p-6">
-              <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">
+            <div className="space-y-4 p-6">
+              <p className="text-sm text-gray-700 dark:text-slate-300">
                 You are about to permanently delete the SIP trunk{' '}
-                <strong className="text-slate-900 dark:text-white">{trunkPendingDelete.providerLabel}</strong> for{' '}
-                <strong className="text-slate-900 dark:text-white">
+                <strong className="text-black dark:text-white">{trunkPendingDelete.providerLabel}</strong> for{' '}
+                <strong className="text-black dark:text-white">
                   {trunkPendingDelete.organization?.name || 'Unknown organization'}
                 </strong>
-                . This cannot be undone.
+                . This action cannot be undone. All trunk routing, DIDs, and credentials will be removed.
               </p>
               <div className="space-y-2">
-                <label htmlFor="delete-trunk-confirmation" className="block text-sm text-slate-700 dark:text-slate-200">
-                  Type <strong>{trunkPendingDelete.organization?.name || 'the organization name'}</strong> to confirm:
+                <label htmlFor="delete-trunk-confirmation" className="block text-sm font-medium text-gray-700 dark:text-slate-200">
+                  Please type <strong>{trunkPendingDelete.organization?.name || 'the organization name'}</strong> to confirm:
                 </label>
                 <input
                   id="delete-trunk-confirmation"
+                  type="text"
                   autoFocus
                   autoComplete="off"
                   value={deleteConfirmationName}
                   onChange={(event) => setDeleteConfirmationName(event.target.value)}
                   placeholder={trunkPendingDelete.organization?.name || ''}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-slate-900 outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/20 dark:border-white/10 dark:bg-slate-950 dark:text-white"
+                  className="w-full rounded border border-gray-300 bg-white p-2 text-slate-900 outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/20 dark:border-white/10 dark:bg-slate-950 dark:text-white"
                 />
               </div>
-              <div className="flex justify-end gap-3 pt-1">
+              <div className="space-y-2">
+                <label htmlFor="delete-trunk-reason" className="block text-sm font-medium text-gray-700 dark:text-slate-200">
+                  Reason for deletion:
+                </label>
+                <textarea
+                  id="delete-trunk-reason"
+                  value={deleteReason}
+                  onChange={(event) => setDeleteReason(event.target.value)}
+                  placeholder="e.g. Trunk replaced or closed"
+                  rows={2}
+                  required
+                  className="w-full rounded border border-gray-300 bg-white p-2 text-slate-900 outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/20 dark:border-white/10 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-4">
                 <Button
                   type="button"
                   onClick={closeDeleteConfirmation}
                   disabled={Boolean(deletingId)}
-                  className="rounded-xl bg-slate-100 px-5 py-2 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   Cancel
                 </Button>
@@ -822,12 +968,18 @@ export function TelephonyClient({
                   disabled={
                     Boolean(deletingId) ||
                     !trunkPendingDelete.organization?.name ||
-                    deleteConfirmationName !== trunkPendingDelete.organization.name
+                    deleteConfirmationName !== trunkPendingDelete.organization.name ||
+                    !deleteReason.trim()
                   }
-                  className="flex items-center gap-2 rounded-xl bg-red-600 px-5 py-2 text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex items-center bg-red-600 text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Trash2 className="h-4 w-4" />
-                  {deletingId ? 'Deleting...' : 'Delete SIP Trunk'}
+                  {deletingId ? (
+                    'Deleting...'
+                  ) : (
+                    <>
+                      <Trash2 className="mr-2 h-4 w-4" /> Delete SIP Trunk
+                    </>
+                  )}
                 </Button>
               </div>
             </div>
