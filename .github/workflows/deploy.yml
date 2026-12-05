@@ -66,7 +66,7 @@ jobs:
               echo "Migration database endpoint is unreachable; check DIRECT_URL or Supabase session-pooler access."
               exit 1
             fi
-            for migration_name in 20261201043000_voice_profile 20261202094500_registration_email_otp; do
+            for migration_name in 20261201043000_voice_profile 20261202094500_registration_email_otp 20261205150000_sip_trunk_rtp_range; do
               failed_migration="$(DATABASE_URL="$migration_url" node -e 'const {Client}=require("pg"); const client=new Client({connectionString:process.env.DATABASE_URL}); client.connect().then(()=>client.query(`SELECT EXISTS (SELECT 1 FROM "_prisma_migrations" WHERE migration_name = $1 AND finished_at IS NULL AND rolled_back_at IS NULL) AS failed`,[process.argv[1]])).then(({rows})=>process.stdout.write(rows[0].failed?"yes":"no")).catch(error=>{console.error("Could not inspect migration state (code="+String(error.code||"unknown")+")");process.exitCode=1}).finally(()=>client.end())' "$migration_name")"
               if [ "$failed_migration" = "yes" ]; then
                 echo "Resolving failed migration $migration_name for an idempotent retry."
@@ -80,7 +80,7 @@ jobs:
 
             # Stop and clean up any orphaned next-server on port 3000 so the fresh build always binds port 3000
             pm2 delete voice-ai-web 2>/dev/null || true
-            pkill -f "next-server" 2>/dev/null || true
+            pkill -f "[n]ext-server" 2>/dev/null || true
             if command -v fuser >/dev/null 2>&1; then
               fuser -k 3000/tcp 2>/dev/null || sudo fuser -k 3000/tcp 2>/dev/null || true
             fi
@@ -89,14 +89,20 @@ jobs:
 
             pm2 delete nexus-sip-gateway 2>/dev/null || true
             pm2 delete sip-gateway 2>/dev/null || true
-            pkill -f "sip-gateway.js" 2>/dev/null || true
+            pkill -f "[s]ip-gateway.js" 2>/dev/null || true
             pm2 start sip-gateway.js --name nexus-sip-gateway
             pm2 save
 
-            sleep 4
+            status_code="000"
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              sleep 2
+              status_code="$(curl -sS -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/ || echo "000")"
+              if [ "$status_code" != "000" ] && [ "$status_code" -lt 500 ]; then
+                break
+              fi
+            done
             pm2 list
             echo "Built ID: $(cat .next/BUILD_ID 2>/dev/null || echo unknown)"
-            status_code="$(curl -sS -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/ || echo "000")"
             echo "Local server HTTP status on port 3000: $status_code"
             if [ "$status_code" = "000" ] || [ "$status_code" -ge 500 ]; then
               pm2 logs voice-ai-web --lines 40 --nostream || true
