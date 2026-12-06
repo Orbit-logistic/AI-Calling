@@ -489,14 +489,36 @@ model AIEngineConfig {
 }
 
 model ConciergeKnowledgeEntry {
-  id        String   @id @default(cuid())
-  title     String
-  content   String
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id         String   @id @default(cuid())
+  title      String
+  content    String
+  sourceType String   @default("TEXT") // 'TEXT' | 'FILE' | 'URL'
+  sourceUrl  String?
+  fileName   String?
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   @@index([isActive, updatedAt])
+}
+
+model ConciergeEnquiry {
+  id             String   @id @default(cuid())
+  sessionId      String?
+  channel        String   @default("CHAT") // 'CHAT' | 'VOICE'
+  language       String   @default("en")
+  visitorName    String?
+  visitorContact String?
+  question       String
+  answer         String
+  engineUsed     String?
+  status         String   @default("NEW") // 'NEW' | 'REVIEWED' | 'CONTACTED' | 'RESOLVED'
+  adminNotes     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([channel, createdAt])
 }
 
 model ConciergeProviderConfig {
@@ -774,7 +796,6 @@ model OrganizationSipTrunk {
   audioCodec               String?      @default("PCMU")
   maxConcurrentCalls       Int          @default(10)
   techPrefix               String?      @default("45454")
-  rtpPortRange             String?      @default("10000-20000")
   status                   String       @default("ACTIVE")
   peerMonitoring           Boolean      @default(false)
   connectionMode           String       @default("SIP_REGISTER_MODE")

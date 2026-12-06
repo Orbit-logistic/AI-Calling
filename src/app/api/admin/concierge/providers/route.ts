@@ -4,7 +4,13 @@ import { requireSuperAdmin } from '@/lib/authorization';
 import { encryptSecret } from '@/lib/encryption';
 import { conciergeDatabaseErrorMessage } from '@/lib/ai/concierge-db-error';
 
-const CATEGORIES = new Set(['LLM', 'STT', 'TTS']);
+import {
+  DEFAULT_REALTIME_VOICE,
+  REALTIME_CATEGORY,
+  REALTIME_NODE_BASE_URL,
+} from '@/lib/ai/voice-engine';
+
+const CATEGORIES = new Set(['LLM', 'STT', 'TTS', REALTIME_CATEGORY]);
 
 function toPublicConfig(config: {
   id: string;
@@ -34,8 +40,12 @@ function toPublicConfig(config: {
   };
 }
 
-function validateEndpoint(value: unknown): string | null {
+function validateEndpoint(value: unknown, category?: string): string | null {
+  if (category === REALTIME_CATEGORY) {
+    return REALTIME_NODE_BASE_URL;
+  }
   if (typeof value !== 'string' || !value.trim() || value.length > 2048) return null;
+  if (value.trim() === REALTIME_NODE_BASE_URL) return REALTIME_NODE_BASE_URL;
   try {
     const url = new URL(value.trim());
     const localHttp =
@@ -80,13 +90,23 @@ export async function POST(request: Request) {
   };
   const category = typeof body.category === 'string' ? body.category.trim().toUpperCase() : '';
   const providerName = typeof body.providerName === 'string' ? body.providerName.trim() : '';
-  const baseUrl = validateEndpoint(body.baseUrl);
-  const modelId = typeof body.modelId === 'string' ? body.modelId.trim() : '';
+  const baseUrl = validateEndpoint(body.baseUrl, category);
+  const modelId =
+    typeof body.modelId === 'string' && body.modelId.trim()
+      ? body.modelId.trim()
+      : category === REALTIME_CATEGORY
+        ? 'default'
+        : '';
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-  const voiceId = typeof body.voiceId === 'string' ? body.voiceId.trim() : '';
+  const voiceId =
+    typeof body.voiceId === 'string' && body.voiceId.trim()
+      ? body.voiceId.trim()
+      : category === REALTIME_CATEGORY
+        ? DEFAULT_REALTIME_VOICE
+        : '';
 
   if (!CATEGORIES.has(category)) {
-    return NextResponse.json({ error: 'Choose LLM, STT, or TTS as the provider type.' }, { status: 400 });
+    return NextResponse.json({ error: 'Choose Nexus Engine (REALTIME), LLM, STT, or TTS as the provider type.' }, { status: 400 });
   }
   if (!providerName || providerName.length > 120) {
     return NextResponse.json({ error: 'Enter a provider name up to 120 characters.' }, { status: 400 });

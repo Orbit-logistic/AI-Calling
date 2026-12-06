@@ -6,11 +6,13 @@ import Link from 'next/link';
 import {
   ArrowLeft,
   ArrowUpRight,
+  Check,
   Maximize2,
   MessageSquare,
   Mic,
   MicOff,
   Minimize2,
+  PhoneCall,
   Send,
   Sparkles,
   Volume2,
@@ -26,10 +28,74 @@ interface ChatMessage {
 type WidgetView = 'launcher' | 'chat' | 'voice';
 
 const QUICK_PROMPTS = [
+  'नेपालमा कल र मेसेजको रेट कति छ?',
   'What does AI Cold Calling do?',
   'Explain Customer 360° CRM',
-  'How do Smart Office Extensions work?',
+  'How do I start a Free Trial?',
 ];
+
+function downsampleBuffer(samples: Float32Array, inputRate: number, targetRate = 16000): Int16Array {
+  if (inputRate === targetRate) {
+    const out = new Int16Array(samples.length);
+    for (let i = 0; i < samples.length; i++) {
+      const s = Math.max(-1, Math.min(1, samples[i]));
+      out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    return out;
+  }
+  const ratio = inputRate / targetRate;
+  const outLength = Math.max(1, Math.round(samples.length / ratio));
+  const result = new Int16Array(outLength);
+  for (let i = 0; i < outLength; i++) {
+    const srcIdx = i * ratio;
+    const idx = Math.floor(srcIdx);
+    const frac = srcIdx - idx;
+    const s0 = samples[idx] ?? 0;
+    const s1 = samples[Math.min(samples.length - 1, idx + 1)] ?? s0;
+    const val = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
+    result[i] = val < 0 ? val * 0x8000 : val * 0x7fff;
+  }
+  return result;
+}
+
+function encodeFloatChunksToWav16k(chunks: Float32Array[], sampleRate: number): Blob {
+  const totalLen = chunks.reduce((sum, c) => sum + c.length, 0);
+  const merged = new Float32Array(totalLen);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+  const pcm16k = downsampleBuffer(merged, sampleRate, 16000);
+  const dataBytes = pcm16k.length * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+
+  const writeStr = (pos: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(pos + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16000, true);
+  view.setUint32(28, 32000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  let byteOffset = 44;
+  for (let i = 0; i < pcm16k.length; i++) {
+    view.setInt16(byteOffset, pcm16k[i], true);
+    byteOffset += 2;
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
+}
 
 export function VisitorConciergeWidget() {
   const [minimized, setMinimized] = useState(true);
@@ -38,7 +104,7 @@ export function VisitorConciergeWidget() {
     {
       id: 'welcome',
       role: 'assistant',
-      text: 'नमस्ते! म Nexus AI सहायक हुँ। Nexus का सेवा र सुविधाबारे सोध्नुहोस्। Hello! I can also help with Nexus products and services.',
+      text: 'नमस्ते! म Nexus AI सहायक हुँ। तपाईं जुनसुकै भाषामा प्रश्न सोध्न वा बोल्न सक्नुहुन्छ। Hello! Ask me anything in any language by Voice or Chat.',
       links: [
         { label: 'AI Cold Calling', href: '/products/ai-cold-calling' },
         { label: 'Official Trial', href: '/free-trial' },
@@ -48,13 +114,29 @@ export function VisitorConciergeWidget() {
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
 
-  // Voice Concierge state
+  // Visitor identity for Super Admin Enquiries
+  const [sessionId] = useState(() =>
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `vis-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  );
+  const [showContactBar, setShowContactBar] = useState(false);
+  const [visitorName, setVisitorName] = useState('');
+  const [visitorContact, setVisitorContact] = useState('');
+  const [contactSaved, setContactSaved] = useState(false);
+
+  // Voice Concierge state (Nexus Engine realtime)
   const [isListening, setIsListening] = useState(false);
-  const [voiceStatus, setVoiceStatus] = useState('Tap microphone to ask by voice');
+  const [voiceStatus, setVoiceStatus] = useState('Tap mic & speak in any language');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const wavChunksRef = useRef<Float32Array[]>([]);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const msgCounterRef = useRef(1);
 
@@ -65,13 +147,41 @@ export function VisitorConciergeWidget() {
   useEffect(() => {
     return () => {
       streamRef.current?.getTracks().forEach((t) => t.stop());
+      processorRef.current?.disconnect();
+      sourceNodeRef.current?.disconnect();
+      void audioCtxRef.current?.close().catch(() => {});
+      currentAudioRef.current?.pause();
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
     };
   }, []);
 
-  const speakResponse = async (text: string) => {
+  const playAudioBase64OrSpeech = async (audioBase64?: string, mimeType?: string, fallbackText?: string) => {
+    currentAudioRef.current?.pause();
+    if (audioBase64) {
+      setIsSpeaking(true);
+      try {
+        const audio = new Audio(`data:${mimeType || 'audio/wav'};base64,${audioBase64}`);
+        currentAudioRef.current = audio;
+        await new Promise<void>((resolve) => {
+          audio.onended = () => resolve();
+          audio.onerror = () => resolve();
+          void audio.play().catch(() => resolve());
+        });
+        setIsSpeaking(false);
+        return;
+      } catch {
+        setIsSpeaking(false);
+      }
+    }
+
+    if (fallbackText) {
+      await speakViaTtsOrBrowser(fallbackText);
+    }
+  };
+
+  const speakViaTtsOrBrowser = async (text: string) => {
     setIsSpeaking(true);
     try {
       const ttsRes = await fetch('/api/public/concierge', {
@@ -79,13 +189,16 @@ export function VisitorConciergeWidget() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'tts', text }),
       });
-      const ttsData = await ttsRes.json();
-
+      const ttsData = (await ttsRes.json()) as { audioBase64?: string; mimeType?: string };
       if (ttsData.audioBase64) {
         const audio = new Audio(`data:${ttsData.mimeType || 'audio/mpeg'};base64,${ttsData.audioBase64}`);
-        audio.onended = () => setIsSpeaking(false);
-        audio.onerror = () => setIsSpeaking(false);
-        await audio.play();
+        currentAudioRef.current = audio;
+        await new Promise<void>((resolve) => {
+          audio.onended = () => resolve();
+          audio.onerror = () => resolve();
+          void audio.play().catch(() => resolve());
+        });
+        setIsSpeaking(false);
         return;
       }
     } catch {
@@ -95,6 +208,7 @@ export function VisitorConciergeWidget() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = /[\u0900-\u097F]/.test(text) ? 'ne-NP' : 'en-US';
       utter.onend = () => setIsSpeaking(false);
       utter.onerror = () => setIsSpeaking(false);
       window.speechSynthesis.speak(utter);
@@ -124,10 +238,16 @@ export function VisitorConciergeWidget() {
         body: JSON.stringify({
           action: 'chat',
           message: trimmed,
+          sessionId,
+          visitorName: visitorName.trim() || undefined,
+          visitorContact: visitorContact.trim() || undefined,
           history: nextHistory.slice(-6).map((m) => ({ role: m.role, text: m.text })),
         }),
       });
-      const data = await res.json();
+      const data = (await res.json()) as {
+        reply?: string;
+        links?: Array<{ label: string; href: string }>;
+      };
       const replyText =
         data.reply || 'Nexus helps your organization automate voice outreach, extensions, and CRM workflows.';
 
@@ -143,9 +263,9 @@ export function VisitorConciergeWidget() {
       ]);
 
       if (speakAnswer) {
-        setVoiceStatus('Nexus AI is replying...');
-        await speakResponse(replyText);
-        setVoiceStatus('Tap microphone to continue');
+        setVoiceStatus('Nexus AI is speaking...');
+        await speakViaTtsOrBrowser(replyText);
+        setVoiceStatus('Tap mic to continue speaking');
       }
     } catch {
       const errId = `e-${msgCounterRef.current++}`;
@@ -158,63 +278,170 @@ export function VisitorConciergeWidget() {
           links: [{ label: 'Start Official Trial', href: '/free-trial' }],
         },
       ]);
-      setVoiceStatus('Tap microphone to try again');
+      setVoiceStatus('Tap mic to try again');
     } finally {
       setIsSending(false);
     }
   };
 
-  const startVoiceCapture = async () => {
-    if (isListening) {
-      // Stop recording cleanly
-      mediaRecorderRef.current?.stop();
-      setIsListening(false);
+  const submitVoiceBlob = async (blob: Blob, fileName: string) => {
+    if (blob.size < 400) {
+      setVoiceStatus('Recording too short — please speak clearly.');
       return;
     }
 
-    setVoiceStatus('Listening... click mic to finish');
+    setIsSending(true);
+    setVoiceStatus('Connecting to Nexus Engine...');
+    const fd = new FormData();
+    fd.append('file', blob, fileName);
+    fd.append('sessionId', sessionId);
+    if (visitorName.trim()) fd.append('visitorName', visitorName.trim());
+    if (visitorContact.trim()) fd.append('visitorContact', visitorContact.trim());
+
+    try {
+      const voiceRes = await fetch('/api/public/concierge', { method: 'POST', body: fd });
+      const data = (await voiceRes.json()) as {
+        transcript?: string;
+        reply?: string;
+        audioBase64?: string;
+        mimeType?: string;
+        links?: Array<{ label: string; href: string }>;
+      };
+
+      const spokenQuestion = (data.transcript || '').trim();
+      const replyText = (data.reply || '').trim();
+
+      if (replyText) {
+        const additions: ChatMessage[] = [];
+        if (spokenQuestion) {
+          additions.push({
+            id: `u-${msgCounterRef.current++}`,
+            role: 'user',
+            text: spokenQuestion,
+          });
+        }
+        additions.push({
+          id: `a-${msgCounterRef.current++}`,
+          role: 'assistant',
+          text: replyText,
+          links: data.links,
+        });
+        setMessages((prev) => [...prev, ...additions]);
+        setVoiceStatus('Nexus Engine is speaking...');
+        await playAudioBase64OrSpeech(data.audioBase64, data.mimeType, replyText);
+        setVoiceStatus('Tap mic to continue talking');
+      } else if (spokenQuestion) {
+        await askConcierge(spokenQuestion, true);
+      } else {
+        setVoiceStatus('Could not hear clearly — tap mic & speak again or use Let\'s Chat.');
+      }
+    } catch {
+      setVoiceStatus('Voice connection interrupted — please retry or switch to Chat.');
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const stopVoiceCapture = async () => {
+    setIsListening(false);
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+      return;
+    }
+
+    try {
+      processorRef.current?.disconnect();
+      sourceNodeRef.current?.disconnect();
+      const sampleRate = audioCtxRef.current?.sampleRate || 16000;
+      await audioCtxRef.current?.close().catch(() => {});
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+
+      const wavBlob = encodeFloatChunksToWav16k(wavChunksRef.current, sampleRate);
+      wavChunksRef.current = [];
+      await submitVoiceBlob(wavBlob, 'nexus-voice-query.wav');
+    } catch {
+      setVoiceStatus('Voice processing failed — tap mic to retry.');
+    }
+  };
+
+  const startVoiceCapture = async () => {
+    if (isListening) {
+      await stopVoiceCapture();
+      return;
+    }
+
+    currentAudioRef.current?.pause();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+
+    setVoiceStatus('Listening... Speak now, tap mic when done');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
+
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        audioCtxRef.current = ctx;
+        wavChunksRef.current = [];
+        const source = ctx.createMediaStreamSource(stream);
+        sourceNodeRef.current = source;
+        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        processorRef.current = processor;
+        processor.onaudioprocess = (event) => {
+          const input = event.inputBuffer.getChannelData(0);
+          wavChunksRef.current.push(new Float32Array(input));
+        };
+        source.connect(processor);
+        processor.connect(ctx.destination);
+        setIsListening(true);
+        return;
+      }
+
+      // Fallback to MediaRecorder
       const recorder = new MediaRecorder(stream);
       audioChunksRef.current = [];
       mediaRecorderRef.current = recorder;
-
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
       };
-
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-        if (blob.size < 200) {
-          setVoiceStatus('Recording too short — please speak clearly.');
-          return;
-        }
-
-        setVoiceStatus('Transcribing via Nexus Speech AI...');
-        const fd = new FormData();
-        fd.append('file', blob, 'voice-query.webm');
-
-        try {
-          const sttRes = await fetch('/api/public/concierge', { method: 'POST', body: fd });
-          const sttJson = await sttRes.json();
-          const transcript = (sttJson.transcript || '').trim();
-
-          if (transcript) {
-            await askConcierge(transcript, true);
-          } else {
-            setVoiceStatus('Cloud STT pending activation — try typing in Let\'s Chat or speak using browser dictation.');
-          }
-        } catch {
-          setVoiceStatus('Voice upload error — please switch to Let\'s Chat or retry.');
-        }
+        await submitVoiceBlob(blob, 'voice-query.webm');
       };
-
       recorder.start();
       setIsListening(true);
     } catch {
       setVoiceStatus('Microphone permission needed to talk live.');
+    }
+  };
+
+  const handleSaveContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!visitorContact.trim() && !visitorName.trim()) return;
+    try {
+      const res = await fetch('/api/public/concierge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'enquiry',
+          sessionId,
+          visitorName: visitorName.trim(),
+          visitorContact: visitorContact.trim(),
+          message: messages[messages.length - 1]?.text || 'Visitor requested callback',
+        }),
+      });
+      if (res.ok) {
+        setContactSaved(true);
+        setTimeout(() => {
+          setShowContactBar(false);
+          setContactSaved(false);
+        }, 1200);
+      }
+    } catch {
+      // Ignore transient contact error
     }
   };
 
@@ -324,17 +551,14 @@ export function VisitorConciergeWidget() {
         )}
 
         {view !== 'launcher' && (
-          <div className="flex flex-col h-[420px]">
+          <div className="flex flex-col h-[440px]">
             {/* Expanded Subheader */}
             <div className="px-4 py-3 bg-gradient-to-r from-[#2e1065] to-[#3b1578] border-b border-purple-300/20 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
-                    if (isListening) {
-                      mediaRecorderRef.current?.stop();
-                      setIsListening(false);
-                    }
+                    if (isListening) void stopVoiceCapture();
                     setView('launcher');
                   }}
                   aria-label="Back to Concierge Launcher"
@@ -356,7 +580,7 @@ export function VisitorConciergeWidget() {
                     Nexus AI Concierge
                   </div>
                   <div className="text-[10px] font-semibold text-purple-200">
-                    {view === 'voice' ? 'Nepali & English Voice' : 'Interactive Product AI'}
+                    {view === 'voice' ? 'Nexus Engine • Multilingual Voice' : 'Ask Anything • Any Language'}
                   </div>
                 </div>
               </div>
@@ -383,10 +607,60 @@ export function VisitorConciergeWidget() {
               </div>
             </div>
 
+            {/* Optional Visitor Callback / Contact Bar */}
+            <div className="px-3 py-1.5 bg-black/25 border-b border-white/10 flex items-center justify-between gap-2 text-[10px]">
+              <span className="text-purple-200/80 truncate">
+                {visitorContact
+                  ? `Callback: ${visitorName || 'Visitor'} (${visitorContact})`
+                  : 'Want our team to follow up?'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowContactBar((prev) => !prev)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 hover:bg-purple-600 text-white font-bold shrink-0"
+              >
+                <PhoneCall className="w-2.5 h-2.5" />
+                <span>{showContactBar ? 'Hide' : 'Leave Contact'}</span>
+              </button>
+            </div>
+
+            {showContactBar && (
+              <form onSubmit={handleSaveContact} className="p-2.5 bg-[#22124d] border-b border-purple-300/20 space-y-2">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    value={visitorName}
+                    onChange={(e) => setVisitorName(e.target.value)}
+                    placeholder="Your Name"
+                    className="bg-white/10 border border-purple-300/30 rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder:text-purple-200/50 outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={visitorContact}
+                    onChange={(e) => setVisitorContact(e.target.value)}
+                    placeholder="Phone / WhatsApp / Email"
+                    className="bg-white/10 border border-purple-300/30 rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder:text-purple-200/50 outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-[11px] font-bold text-white flex items-center justify-center gap-1"
+                >
+                  {contactSaved ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" /> Saved for Super Admin!
+                    </>
+                  ) : (
+                    'Save Contact for Callback'
+                  )}
+                </button>
+              </form>
+            )}
+
             {view === 'voice' ? (
               <div className="flex-1 p-4 flex flex-col justify-between overflow-y-auto">
                 <div className="space-y-3 overflow-y-auto pr-1 flex-1">
-                  {messages.slice(-4).map((m) => (
+                  {messages.slice(-5).map((m) => (
                     <div
                       key={m.id}
                       className={`p-3 rounded-2xl text-xs leading-relaxed ${
@@ -413,12 +687,17 @@ export function VisitorConciergeWidget() {
                       )}
                     </div>
                   ))}
+                  {isSending && (
+                    <div className="p-2.5 rounded-2xl bg-white/10 text-[11px] text-purple-200 mr-12 animate-pulse">
+                      Nexus Engine processing voice...
+                    </div>
+                  )}
                 </div>
 
                 <div className="pt-4 border-t border-white/15 flex flex-col items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={startVoiceCapture}
+                    onClick={() => void startVoiceCapture()}
                     disabled={isSending}
                     className={`w-16 h-16 rounded-full flex items-center justify-center shadow-xl transition-all ${
                       isListening
@@ -453,7 +732,7 @@ export function VisitorConciergeWidget() {
                           : 'bg-white/10 border border-white/15 mr-6 text-purple-50'
                       }`}
                     >
-                      <p>{m.text}</p>
+                      <p className="whitespace-pre-wrap">{m.text}</p>
                       {m.links && m.links.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 mt-2">
                           {m.links.map((l) => (
@@ -485,7 +764,7 @@ export function VisitorConciergeWidget() {
                     <button
                       key={qp}
                       type="button"
-                      onClick={() => askConcierge(qp, false)}
+                      onClick={() => void askConcierge(qp, false)}
                       className="shrink-0 px-2.5 py-1 rounded-full bg-white/10 hover:bg-purple-700/70 border border-purple-300/25 text-[10px] font-semibold text-purple-100 transition-colors"
                     >
                       {qp}
@@ -497,7 +776,7 @@ export function VisitorConciergeWidget() {
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    askConcierge(inputText, false);
+                    void askConcierge(inputText, false);
                   }}
                   className="p-2.5 border-t border-white/15 flex items-center gap-2 bg-black/20"
                 >
@@ -505,7 +784,7 @@ export function VisitorConciergeWidget() {
                     type="text"
                     value={inputText}
                     onChange={(e) => setInputText(e.target.value)}
-                    placeholder="Ask about Nexus features..."
+                    placeholder="Ask in Nepali, English, or any language..."
                     aria-label="Ask Nexus AI Concierge"
                     className="flex-1 bg-white/10 border border-purple-300/30 rounded-xl px-3 py-2 text-xs text-white placeholder:text-purple-200/50 focus:outline-none focus:ring-2 focus:ring-purple-500"
                   />

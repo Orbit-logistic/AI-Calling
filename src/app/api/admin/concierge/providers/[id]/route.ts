@@ -3,12 +3,18 @@ import { prisma } from '@/lib/db';
 import { requireSuperAdmin } from '@/lib/authorization';
 import { encryptSecret } from '@/lib/encryption';
 
+import { REALTIME_CATEGORY, REALTIME_NODE_BASE_URL } from '@/lib/ai/voice-engine';
+
 interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
-function validateEndpoint(value: unknown): string | null {
+function validateEndpoint(value: unknown, category?: string): string | null {
+  if (category === REALTIME_CATEGORY) {
+    return REALTIME_NODE_BASE_URL;
+  }
   if (typeof value !== 'string' || !value.trim() || value.length > 2048) return null;
+  if (value.trim() === REALTIME_NODE_BASE_URL) return REALTIME_NODE_BASE_URL;
   try {
     const url = new URL(value.trim());
     const localHttp =
@@ -53,7 +59,10 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       : typeof body.providerName === 'string'
         ? body.providerName.trim()
         : '';
-  const baseUrl = body.baseUrl === undefined ? existing.baseUrl : validateEndpoint(body.baseUrl);
+  const baseUrl =
+    body.baseUrl === undefined
+      ? existing.baseUrl
+      : validateEndpoint(body.baseUrl, category);
   const modelId =
     body.modelId === undefined
       ? existing.modelId
@@ -70,8 +79,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   const isDefault = body.isDefault === undefined ? existing.isDefault : body.isDefault;
   const isActive = body.isActive === undefined ? existing.isActive : body.isActive;
 
-  if (!new Set(['LLM', 'STT', 'TTS']).has(category)) {
-    return NextResponse.json({ error: 'Choose LLM, STT, or TTS as the provider type.' }, { status: 400 });
+  if (!new Set(['LLM', 'STT', 'TTS', REALTIME_CATEGORY]).has(category)) {
+    return NextResponse.json({ error: 'Choose Nexus Engine (REALTIME), LLM, STT, or TTS as the provider type.' }, { status: 400 });
   }
   if (!providerName || providerName.length > 120) {
     return NextResponse.json({ error: 'Enter a provider name up to 120 characters.' }, { status: 400 });
