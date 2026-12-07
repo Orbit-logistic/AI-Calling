@@ -21,6 +21,7 @@ import {
   ShieldAlert,
   Volume2,
 } from 'lucide-react';
+import { LocalDateTime } from '@/components/ui/LocalDateTime';
 
 interface OrganizationOption {
   id: string;
@@ -384,7 +385,7 @@ export function CallLogsClient({
                 liveGateway.liveLogs.map((log, idx) => (
                   <div key={`${log.ts || idx}-${idx}`} className="flex items-start gap-2 leading-relaxed">
                     <span className="text-slate-500 shrink-0">
-                      {log.ts ? new Date(log.ts).toLocaleTimeString() : '--:--:--'}
+                      <LocalDateTime value={log.ts} mode="time" />
                     </span>
                     <span
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
@@ -420,7 +421,7 @@ export function CallLogsClient({
                     <div className="flex items-center justify-between gap-2 font-bold text-rose-700 dark:text-rose-300">
                       <span>{ev.payload?.stage || ev.status}</span>
                       <span className="font-mono text-[10px] text-slate-500">
-                        {new Date(ev.createdAt).toLocaleString()}
+                        <LocalDateTime value={ev.createdAt} mode="datetime" />
                       </span>
                     </div>
                     <div className="text-slate-700 dark:text-slate-300 mt-1 break-all">
@@ -490,7 +491,7 @@ export function CallLogsClient({
                       <div className="flex items-center gap-3 flex-wrap text-xs text-slate-500 dark:text-slate-400 mt-1">
                         <span className="inline-flex items-center gap-1">
                           <Clock className="w-3.5 h-3.5" />
-                          {new Date(call.createdAt).toLocaleString()}
+                          <LocalDateTime value={call.createdAt} mode="datetime" />
                         </span>
                         <span>Duration: {call.durationSeconds}s</span>
                         {meta.pabxIp && (
@@ -545,7 +546,7 @@ export function CallLogsClient({
                         events.map((ev, idx) => (
                           <div key={`${ev.ts || idx}-${idx}`} className="flex items-start gap-2">
                             <span className="text-slate-500 shrink-0">
-                              {ev.ts ? new Date(ev.ts).toLocaleTimeString() : '--:--:--'}
+                              <LocalDateTime value={ev.ts} mode="time" />
                             </span>
                             <span
                               className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${

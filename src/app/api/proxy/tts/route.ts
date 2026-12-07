@@ -31,7 +31,8 @@ function downsample24kPcmTo8kMulaw(pcmBuffer: ArrayBuffer): Uint8Array {
 }
 
 function audioResponse(audio: ArrayBuffer | Buffer | Uint8Array, isSipUlaw: boolean): NextResponse {
-  return new NextResponse(audio, {
+  const payload = audio instanceof ArrayBuffer ? audio : Uint8Array.from(audio).buffer;
+  return new NextResponse(payload, {
     headers: { 'Content-Type': isSipUlaw ? 'audio/basic' : 'audio/mpeg' },
   });
 }

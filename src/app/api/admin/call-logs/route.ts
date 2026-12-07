@@ -75,7 +75,7 @@ async function getAdminCallLogs(request: Request) {
     prisma.webhookEvent.findMany({
       where: {
         eventType: 'SIP_GATEWAY_EVENT',
-        ...(organizationId ? { OR: [{ organizationId }, { organizationId: null }] } : {}),
+        ...(organizationId ? { organizationId } : {}),
       },
       orderBy: { createdAt: 'desc' },
       take: 40,

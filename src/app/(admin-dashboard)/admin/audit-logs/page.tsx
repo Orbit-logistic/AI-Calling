@@ -1,34 +1,68 @@
 export const dynamic = 'force-dynamic';
+
 import { requireSuperAdmin } from '@/lib/authorization';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/db';
+import { AuditLogsClient } from './AuditLogsClient';
 
-const prisma = new PrismaClient();
-
-export default async function AuditLogsPage() {
+export default async function AuditLogsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ organizationId?: string }>;
+}) {
   await requireSuperAdmin();
-  const logs = await prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+  const resolved = await searchParams;
+  const initialOrgId = resolved.organizationId?.trim() || '';
+
+  const [organizations, logs, calls] = await Promise.all([
+    prisma.organization.findMany({
+      orderBy: { name: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        commerceMinutes: true,
+        organizationBalance: {
+          select: { remainingMinutes: true },
+        },
+      },
+    }),
+    prisma.auditLog.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 300,
+    }),
+    prisma.call.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      select: {
+        id: true,
+        organizationId: true,
+        fromNumber: true,
+        toNumber: true,
+        status: true,
+        durationSeconds: true,
+        summaryText: true,
+        transcriptText: true,
+        createdAt: true,
+      },
+    }),
+  ]);
 
   return (
-    <div className="p-8">
-      <h1 className="text-3xl font-bold mb-8">Audit Logs</h1>
-      <div className="bg-white rounded shadow border overflow-hidden">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-gray-50 border-b">
-            <tr><th className="p-4">Date</th><th className="p-4">Action</th><th className="p-4">Org ID</th><th className="p-4">Adjustment</th><th className="p-4">Reason</th></tr>
-          </thead>
-          <tbody className="divide-y">
-            {logs.map(log => (
-              <tr key={log.id}>
-                <td className="p-4">{new Date(log.createdAt).toLocaleString()}</td>
-                <td className="p-4 font-mono text-xs">{log.action}</td>
-                <td className="p-4 font-mono text-xs">{log.organizationId}</td>
-                <td className="p-4">{log.adjustment}</td>
-                <td className="p-4">{log.reason}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <AuditLogsClient
+      organizations={organizations.map((org) => ({
+        id: org.id,
+        name: org.name,
+        voiceBalanceMinutes: org.organizationBalance?.remainingMinutes ?? 0,
+        messageCredits: org.commerceMinutes ?? 0,
+      }))}
+      logs={logs.map((l) => ({
+        ...l,
+        createdAt: l.createdAt.toISOString(),
+      }))}
+      calls={calls.map((c) => ({
+        ...c,
+        createdAt: c.createdAt.toISOString(),
+      }))}
+      initialOrgId={initialOrgId}
+    />
   );
 }
