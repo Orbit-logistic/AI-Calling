@@ -128,3 +128,15 @@ jobs:
             fi
             echo "SIP gateway health:"
             curl -sS http://127.0.0.1:5061/health || { pm2 logs nexus-sip-gateway --lines 30 --nostream || true; }
+            echo ""
+            if command -v ufw >/dev/null 2>&1; then
+              ufw_state="$(sudo ufw status 2>/dev/null || true)"
+              echo "Firewall status:"
+              printf '%s\n' "$ufw_state"
+              if printf '%s' "$ufw_state" | grep -q "Status: active"; then
+                sudo ufw allow 5060/udp >/dev/null 2>&1 || true
+                sudo ufw allow 23060:23069/udp >/dev/null 2>&1 || true
+                sudo ufw allow 10000:20000/udp >/dev/null 2>&1 || true
+              fi
+            fi
+            pm2 logs nexus-sip-gateway --lines 15 --nostream || true
