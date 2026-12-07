@@ -126,16 +126,8 @@ ${mergedKnowledge}`;
 
     if (useGemini) {
       const geminiKey = config.apiKey || process.env.GEMINI_API_KEY || '';
-      const { headers: googleAuthHeaders } = await getGoogleAuthHeaders(
-        geminiKey,
-        ['https://www.googleapis.com/auth/generative-language']
-      );
-
-      const model = config.modelId && config.modelId !== 'default' ? config.modelId : 'gemini-3.0-flash';
-      const endpoint =
-        config.baseUrl && config.baseUrl.includes('generativelanguage.googleapis.com')
-          ? config.baseUrl
-          : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const model =
+        config.modelId && config.modelId !== 'default' ? config.modelId : 'gemini-2.5-flash';
 
       const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
       if (Array.isArray(history) && history.length > 0) {
@@ -148,61 +140,96 @@ ${mergedKnowledge}`;
       }
       contents.push({ role: 'user', parts: [{ text: stripVoiceAudioTags(String(prompt || '')) }] });
 
-      const response = await fetch(endpoint, {
+      const callGroqFallback = async () => {
+        if (!process.env.GROQ_API_KEY) return null;
+        const messages = [{ role: 'system', content: systemPrompt }];
+        if (Array.isArray(history) && history.length > 0) {
+          history.forEach((msg: { role?: string; text?: string }) => {
+            messages.push({
+              role: msg.role === 'agent' ? 'assistant' : 'user',
+              content: stripVoiceAudioTags(String(msg.text || '')),
+            });
+          });
+        }
+        messages.push({ role: 'user', content: stripVoiceAudioTags(String(prompt || '')) });
+
+        const fallbackResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
+          },
+          body: JSON.stringify({
+            model: 'openai/gpt-oss-20b',
+            messages,
+            temperature: 0.5,
+          }),
+        });
+        const fallbackData = await fallbackResponse.json();
+        if (fallbackResponse.ok) {
+          const fallbackReply = String(fallbackData.choices?.[0]?.message?.content || '').trim();
+          if (fallbackReply) {
+            return NextResponse.json(formatAgentResponse(fallbackReply, voiceProfile));
+          }
+        }
+        return null;
+      };
+
+      let googleAuthHeaders: Record<string, string>;
+      try {
+        const authResult = await getGoogleAuthHeaders(
+          geminiKey,
+          ['https://www.googleapis.com/auth/cloud-platform', 'https://www.googleapis.com/auth/generative-language']
+        );
+        googleAuthHeaders = authResult.headers;
+      } catch (authErr) {
+        const groqRes = await callGroqFallback();
+        if (groqRes) return groqRes;
+        throw authErr;
+      }
+
+      const endpoint =
+        config.baseUrl && config.baseUrl.includes('generativelanguage.googleapis.com')
+          ? config.baseUrl
+          : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+
+      const requestBody = JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemPrompt }],
+        },
+        contents,
+        generationConfig: {
+          temperature: 0.5,
+        },
+      });
+
+      let response = await fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...googleAuthHeaders,
         },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: systemPrompt }],
-          },
-          contents,
-          generationConfig: {
-            temperature: 0.5,
-          },
-        }),
+        body: requestBody,
       });
+      let data = await response.json();
 
-      const data = await response.json();
+      if (!response.ok && response.status === 404 && model !== 'gemini-2.5-flash') {
+        const retryEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`;
+        response = await fetch(retryEndpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...googleAuthHeaders,
+          },
+          body: requestBody,
+        });
+        data = await response.json();
+      }
+
       if (!response.ok) {
         const geminiError = String(data.error?.message || 'Failed to generate response from Google Gemini');
-        const shouldFallback = !!process.env.GROQ_API_KEY && (response.status === 401 || response.status === 403);
-
-        if (shouldFallback) {
-          const messages = [{ role: 'system', content: systemPrompt }];
-          if (Array.isArray(history) && history.length > 0) {
-            history.forEach((msg: { role?: string; text?: string }) => {
-              messages.push({
-                role: msg.role === 'agent' ? 'assistant' : 'user',
-                content: stripVoiceAudioTags(String(msg.text || '')),
-              });
-            });
-          }
-          messages.push({ role: 'user', content: stripVoiceAudioTags(String(prompt || '')) });
-
-          const fallbackResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${process.env.GROQ_API_KEY}`,
-            },
-            body: JSON.stringify({
-              model: 'openai/gpt-oss-20b',
-              messages,
-              temperature: 0.5,
-            }),
-          });
-          const fallbackData = await fallbackResponse.json();
-          if (fallbackResponse.ok) {
-            const fallbackReply = String(fallbackData.choices?.[0]?.message?.content || '').trim();
-            if (fallbackReply) {
-              return NextResponse.json(formatAgentResponse(fallbackReply, voiceProfile));
-            }
-          }
-        }
-
+        const groqRes = await callGroqFallback();
+        if (groqRes) return groqRes;
         throw new Error(geminiError);
       }
 

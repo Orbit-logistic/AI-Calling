@@ -125,6 +125,7 @@ async function resolvePublicIpFallback() {
 }
 const sipServer = dgram.createSocket('udp4');
 const activeCalls = new Map();
+const inFlightInvites = new Map(); // callId -> { callId, toTag, cancelled, inviteMessage, rinfo, ring180, contactUser, finalResponseSent }
 const pendingRegistrations = new Map(); // callId -> trunk info for Digest auth retry
 const pendingOutboundCalls = new Map(); // callId -> outbound invite state
 const pendingSupervisorLegs = new Map(); // supCallId -> { parentCallId, trunk, cseq, fromTag, rtpSocket, rtpPort, mode }
@@ -268,15 +269,35 @@ function buildSdp(rtpPort, preferredCodec = 'PCMU') {
   ].join('\r\n');
 }
 
-function buildSipResponse(statusCode, statusText, reqText, extraHeaders = [], body = '') {
-  const vias = getAllHeaders(reqText, 'Via');
+function rewriteResponseVia(via, rinfo) {
+  if (!via || !rinfo || !rinfo.address) return via;
+  let updated = via;
+  const hasRport = /;\s*rport(?:\s*=|\s*;|\s*$)/i.test(updated);
+  if (hasRport && rinfo.port) {
+    updated = updated.replace(/(;\s*rport)(?:\s*=\s*)?(?=\s*;|\s*$)/i, `$1=${rinfo.port}`);
+  }
+  const sentByMatch = updated.match(/^SIP\/2\.0\/\S+\s+([^;:\s]+)/i);
+  const sentByHost = sentByMatch ? sentByMatch[1] : '';
+  if (!/;\s*received=/i.test(updated) && (hasRport || (sentByHost && sentByHost !== rinfo.address))) {
+    updated = `${updated};received=${rinfo.address}`;
+  }
+  return updated;
+}
+
+function buildSipResponse(statusCode, statusText, reqText, extraHeaders = [], body = '', options = {}) {
+  const { toTag, contactUser, rinfo } = options || {};
+  const vias = getAllHeaders(reqText, 'Via').map((v, idx) =>
+    idx === 0 ? rewriteResponseVia(v, rinfo) : v
+  );
   const from = getHeader(reqText, 'From');
   let to = getHeader(reqText, 'To');
   if (to && !/;\s*tag=/i.test(to) && statusCode !== 100) {
-    to = `${to};tag=nexus-${crypto.randomBytes(4).toString('hex')}`;
+    const tag = toTag || `nexus-${crypto.randomBytes(4).toString('hex')}`;
+    to = `${to};tag=${tag}`;
   }
   const callId = getHeader(reqText, 'Call-ID');
   const cseq = getHeader(reqText, 'CSeq');
+  const effectiveContactUser = String(contactUser || '').trim() || 'nexus';
 
   const lines = [`SIP/2.0 ${statusCode} ${statusText}`];
   vias.forEach((v) => lines.push(`Via: ${v}`));
@@ -284,7 +305,7 @@ function buildSipResponse(statusCode, statusText, reqText, extraHeaders = [], bo
   if (to) lines.push(`To: ${to}`);
   if (callId) lines.push(`Call-ID: ${callId}`);
   if (cseq) lines.push(`CSeq: ${cseq}`);
-  lines.push(`Contact: <sip:nexus@${LOCAL_IP}:${SIP_PORT}>`);
+  lines.push(`Contact: <sip:${effectiveContactUser}@${LOCAL_IP}:${SIP_PORT}>`);
   lines.push('User-Agent: Nexus-Voice-AI/1.0');
   extraHeaders.forEach((h) => lines.push(h));
   lines.push(`Content-Length: ${Buffer.byteLength(body, 'utf8')}`);
@@ -434,7 +455,7 @@ function sendUlawOverRtp(callState, ulawBuffer) {
       callState.rtpTimestamp += payload.length;
 
       const packet = Buffer.concat([rtpHeader, payload]);
-      callState.rtpSocket.send(packet, callState.remoteRtpPort, callState.remoteRtpIp);
+      callState.rtpSocket.send(packet, callState.remoteRtpPort, callState.remoteRtpIp, () => {});
     }, 20);
   });
 }
@@ -450,7 +471,7 @@ function sendRtpPayload(callState, payload) {
   rtpHeader.writeUInt32BE(callState.ssrc >>> 0, 8);
   callState.rtpSeq += 1;
   callState.rtpTimestamp += payload.length;
-  callState.rtpSocket.send(Buffer.concat([rtpHeader, payload]), callState.remoteRtpPort, callState.remoteRtpIp);
+  callState.rtpSocket.send(Buffer.concat([rtpHeader, payload]), callState.remoteRtpPort, callState.remoteRtpIp, () => {});
 }
 
 // ---------------------------------------------------------
@@ -502,10 +523,25 @@ function stopVoiceEngine(callState) {
 // ---------------------------------------------------------
 // 4b. Cascade AI Pipeline Execution (Next.js /api/proxy/*)
 // ---------------------------------------------------------
+async function fetchAppProxy(pathname, init) {
+  const port = process.env.PORT || '3000';
+  const configured = String(APP_BASE_URL || '').trim().replace(/\/+$/, '');
+  const candidates = [...new Set([configured, `http://127.0.0.1:${port}`, 'http://127.0.0.1:3000'].filter(Boolean))];
+  let lastError = null;
+  for (const base of candidates) {
+    try {
+      return await fetch(`${base}${pathname}`, init);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error(`All proxy endpoints unreachable for ${pathname}`);
+}
+
 async function speakTextToCall(callState, text) {
   if (!text || callState.closed) return;
   try {
-    const res = await fetch(`${APP_BASE_URL}/api/proxy/tts`, {
+    const res = await fetchAppProxy('/api/proxy/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -546,7 +582,7 @@ async function handleCallerUtterance(callState, pcmChunks) {
       formData.append('organizationId', callState.organizationId);
     }
 
-    const sttRes = await fetch(`${APP_BASE_URL}/api/proxy/stt`, {
+    const sttRes = await fetchAppProxy('/api/proxy/stt', {
       method: 'POST',
       body: formData,
     });
@@ -561,7 +597,7 @@ async function handleCallerUtterance(callState, pcmChunks) {
     console.log(`[CALL ${callState.callId}] Caller (${callState.callerId}): ${userText}`);
     callState.history.push({ role: 'user', text: userText });
 
-    const llmRes = await fetch(`${APP_BASE_URL}/api/proxy/llm`, {
+    const llmRes = await fetchAppProxy('/api/proxy/llm', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -655,8 +691,47 @@ async function resolveHostToIp(host) {
   }
 }
 
-async function resolveTrunkForCall(extension, toUser, remoteIp) {
-  const trunks = await prisma.organizationSipTrunk.findMany({
+function stripTechPrefix(target, techPrefix) {
+  const raw = String(target || '').trim();
+  const prefix = String(techPrefix || '').trim();
+  if (!raw || !prefix) return raw;
+  if (raw.startsWith(prefix) && raw.length > prefix.length) {
+    return raw.slice(prefix.length).trim();
+  }
+  return raw;
+}
+
+function matchesTrunkExt(trunk, targets) {
+  if (!trunk || !trunk.inboundExtension) return false;
+  const ext = trunk.inboundExtension.trim();
+  return targets.some((tgt) => {
+    const raw = String(tgt || '').trim();
+    if (!raw) return false;
+    return raw === ext || stripTechPrefix(raw, trunk.techPrefix) === ext;
+  });
+}
+
+function matchesTrunkDid(trunk, targets) {
+  if (!trunk || !trunk.didsJson) return false;
+  try {
+    const list = Array.isArray(trunk.didsJson) ? trunk.didsJson : JSON.parse(String(trunk.didsJson));
+    if (!Array.isArray(list)) return false;
+    const expandedTargets = [];
+    for (const tgt of targets) {
+      const raw = String(tgt || '').trim();
+      if (!raw) continue;
+      expandedTargets.push(raw);
+      const stripped = stripTechPrefix(raw, trunk.techPrefix);
+      if (stripped && stripped !== raw) expandedTargets.push(stripped);
+    }
+    return list.some((d) => didMatches(d, expandedTargets));
+  } catch {
+    return false;
+  }
+}
+
+async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = prisma) {
+  const trunks = await prismaClient.organizationSipTrunk.findMany({
     where: { status: 'ACTIVE' },
     include: { organization: true },
     orderBy: { updatedAt: 'desc' },
@@ -665,19 +740,6 @@ async function resolveTrunkForCall(extension, toUser, remoteIp) {
   const targets = [extension, toUser].filter(Boolean);
   const isIpTrunk = (t) =>
     t.connectionMode === 'IP_TO_IP_TRUNK_MODE' || t.connectionMode === 'IP_TO_IP_TRUNK';
-
-  const matchesTrunkDid = (t) => {
-    if (!t.didsJson) return false;
-    try {
-      const list = Array.isArray(t.didsJson) ? t.didsJson : JSON.parse(String(t.didsJson));
-      return Array.isArray(list) && list.some((d) => didMatches(d, targets));
-    } catch {
-      return false;
-    }
-  };
-
-  const matchesTrunkExt = (t) =>
-    t.inboundExtension && targets.some((tgt) => t.inboundExtension.trim() === String(tgt).trim());
 
   // Resolve any domain-based trunk hosts to IPs for whitelist matching
   const resolvedTrunkIps = new Map();
@@ -692,15 +754,17 @@ async function resolveTrunkForCall(extension, toUser, remoteIp) {
     (t) => t.host === remoteIp || resolvedTrunkIps.get(t.id) === remoteIp
   );
   let matched =
-    ipMatchedTrunks.find(matchesTrunkExt) ||
-    ipMatchedTrunks.find(matchesTrunkDid) ||
+    ipMatchedTrunks.find((t) => matchesTrunkExt(t, targets)) ||
+    ipMatchedTrunks.find((t) => matchesTrunkDid(t, targets)) ||
     ipMatchedTrunks.find((t) => isIpTrunk(t)) ||
     ipMatchedTrunks[0];
 
   // 2. If not matched by IP, check SIP_REGISTER_MODE trunks by extension / DID
   if (!matched) {
     const regTrunks = trunks.filter((t) => !isIpTrunk(t));
-    matched = regTrunks.find(matchesTrunkExt) || regTrunks.find(matchesTrunkDid);
+    matched =
+      regTrunks.find((t) => matchesTrunkExt(t, targets)) ||
+      regTrunks.find((t) => matchesTrunkDid(t, targets));
   }
 
   // Reject untrusted remote IP if IP-to-IP trunks exist and sender isn't localhost or a configured host
@@ -712,22 +776,22 @@ async function resolveTrunkForCall(extension, toUser, remoteIp) {
 
   if (matched) {
     const [kbs, primaryAgent, extensions, recordingFeature, receptionistFeature] = await Promise.all([
-      prisma.knowledgeBase.findMany({
+      prismaClient.knowledgeBase.findMany({
         where: { organizationId: matched.organizationId },
         orderBy: { updatedAt: 'desc' },
         select: { name: true, content: true },
       }),
-      prisma.aIAgent.findFirst({
+      prismaClient.aIAgent.findFirst({
         where: { organizationId: matched.organizationId },
         orderBy: { createdAt: 'asc' },
         select: { greeting: true, systemPrompt: true, confidenceThreshold: true, fallbackTarget: true },
       }),
-      prisma.officeExtension.findMany({
+      prismaClient.officeExtension.findMany({
         where: { organizationId: matched.organizationId, allowAiTransfer: true },
         orderBy: { extensionNumber: 'asc' },
         select: { extensionNumber: true, label: true, assignedName: true, status: true, forwardToNumber: true },
       }),
-      prisma.featureConfiguration.findUnique({
+      prismaClient.featureConfiguration.findUnique({
         where: {
           organizationId_featureKey: {
             organizationId: matched.organizationId,
@@ -736,7 +800,7 @@ async function resolveTrunkForCall(extension, toUser, remoteIp) {
         },
         select: { configData: true },
       }),
-      prisma.featureConfiguration.findUnique({
+      prismaClient.featureConfiguration.findUnique({
         where: {
           organizationId_featureKey: {
             organizationId: matched.organizationId,
@@ -798,7 +862,7 @@ async function resolveTrunkForCall(extension, toUser, remoteIp) {
     };
   }
 
-  const fallbackOrg = await prisma.organization.findFirst({ select: { id: true, name: true } });
+  const fallbackOrg = await prismaClient.organization.findFirst({ select: { id: true, name: true } });
   return {
     trusted: true,
     organizationId: fallbackOrg?.id || null,
@@ -809,7 +873,7 @@ async function resolveTrunkForCall(extension, toUser, remoteIp) {
   };
 }
 
-async function finalizeCallRecord(callState) {
+async function finalizeCallRecord(callState, prismaClient = prisma) {
   if (!callState.dbCallId || callState.savedFinal) return;
   callState.savedFinal = true;
 
@@ -842,7 +906,7 @@ async function finalizeCallRecord(callState) {
       recordingUrl = `/recordings/${fileName}`;
     }
 
-    await prisma.call.update({
+    await prismaClient.call.update({
       where: { id: callState.dbCallId },
       data: {
         status: callState.voicemailLeft ? 'VOICEMAIL' : 'COMPLETED',
@@ -859,7 +923,7 @@ async function finalizeCallRecord(callState) {
     if (callState.organizationId && callState.callerId && callState.callerId !== 'Unknown') {
       const cleanDigits = String(callState.callerId).replace(/\D/g, '');
       const tail = cleanDigits.length > 9 ? cleanDigits.slice(-9) : cleanDigits;
-      const existingContacts = await prisma.crmContact.findMany({
+      const existingContacts = await prismaClient.crmContact.findMany({
         where: { organizationId: callState.organizationId },
       });
       let contact = existingContacts.find((c) => {
@@ -867,7 +931,7 @@ async function finalizeCallRecord(callState) {
         return c.phone === callState.callerId || (tail && cDigits.endsWith(tail));
       });
       if (!contact) {
-        contact = await prisma.crmContact.create({
+        contact = await prismaClient.crmContact.create({
           data: {
             organizationId: callState.organizationId,
             name: `Caller ${callState.callerId}`,
@@ -876,12 +940,12 @@ async function finalizeCallRecord(callState) {
         });
       }
 
-      const orgUser = await prisma.user.findFirst({
+      const orgUser = await prismaClient.user.findFirst({
         where: { organizationId: callState.organizationId },
         select: { id: true },
       });
       if (orgUser) {
-        await prisma.crmNote.create({
+        await prismaClient.crmNote.create({
           data: {
             organizationId: callState.organizationId,
             contactId: contact.id,
@@ -917,7 +981,7 @@ async function finalizeCallRecord(callState) {
             outcome = 'NOT_INTERESTED';
           }
         }
-        await prisma.coldCallLead.update({
+        await prismaClient.coldCallLead.update({
           where: { id: callState.coldCallLeadId },
           data: {
             status: 'COMPLETED',
@@ -928,7 +992,7 @@ async function finalizeCallRecord(callState) {
         }).catch(() => {});
 
         if (callState.campaignId) {
-          await prisma.campaign.update({
+          await prismaClient.campaign.update({
             where: { id: callState.campaignId },
             data: {
               processedCount: { increment: 1 },
@@ -948,7 +1012,7 @@ async function finalizeCallRecord(callState) {
         combinedText.includes('समस्या') ||
         combinedText.includes('गुनासो')
       ) {
-        await prisma.crmTicket.create({
+        await prismaClient.crmTicket.create({
           data: {
             organizationId: callState.organizationId,
             contactId: contact.id,
@@ -993,6 +1057,10 @@ function sendSipRefer(callState, targetExtension) {
 function sendSipBye(callState) {
   if (!callState || callState.closed) return;
   callState.closed = true;
+  if (callState.greetingTimer) {
+    clearTimeout(callState.greetingTimer);
+    callState.greetingTimer = null;
+  }
   const pabxIp = callState.pabxIp;
   const pabxPort = callState.pabxPort || 5060;
   const branch = `z9hG4bK-${crypto.randomBytes(6).toString('hex')}`;
@@ -1101,9 +1169,32 @@ function attachRtpVadHandler(rtpSocket, callState) {
   let speechActive = false;
   let silenceFrames = 0;
   let utteranceChunks = [];
+  let symmetricLearned = false;
 
-  rtpSocket.on('message', (rtpPacket) => {
+  rtpSocket.on('message', (rtpPacket, rtpRinfo) => {
     if (callState.closed || rtpPacket.length <= 12) return;
+
+    // Symmetric RTP (RFC 4961): learn actual remote NAT IP:port from incoming media packets
+    if (
+      !symmetricLearned &&
+      rtpRinfo &&
+      rtpRinfo.address &&
+      rtpRinfo.port > 0 &&
+      (!callState.remoteRtpIp ||
+        !callState.remoteRtpPort ||
+        isPrivateOrVirtualIpv4(callState.remoteRtpIp) ||
+        rtpRinfo.address !== callState.remoteRtpIp ||
+        rtpRinfo.port !== callState.remoteRtpPort)
+    ) {
+      symmetricLearned = true;
+      if (callState.remoteRtpIp !== rtpRinfo.address || callState.remoteRtpPort !== rtpRinfo.port) {
+        console.log(
+          `[RTP ${callState.callId}] Symmetric RTP target updated: ${callState.remoteRtpIp}:${callState.remoteRtpPort} -> ${rtpRinfo.address}:${rtpRinfo.port}`
+        );
+        callState.remoteRtpIp = rtpRinfo.address;
+        callState.remoteRtpPort = rtpRinfo.port;
+      }
+    }
 
     // Live 3-Way RTP Mirroring: forward caller RTP audio directly to Supervisor SIP leg
     if (
@@ -1335,396 +1426,595 @@ async function initiateOutboundCall({ dialNumber, toNumber, organizationId, scri
 // ---------------------------------------------------------
 // 6. Main SIP UDP Server Loop
 // ---------------------------------------------------------
-sipServer.on('message', async (msg, rinfo) => {
-  const message = msg.toString('utf8');
+function bindUdpSocket(socket, port) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      if (typeof socket.removeListener === 'function') {
+        socket.removeListener('error', onError);
+        socket.removeListener('listening', onListening);
+      }
+    };
+    const onError = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onListening = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    socket.once('error', onError);
+    socket.once('listening', onListening);
+    try {
+      socket.bind(port, onListening);
+    } catch (err) {
+      onError(err);
+    }
+  });
+}
+
+async function handleSipMessage(msg, rinfo, deps = {}) {
+  const sendFn = deps.sendFn || ((payload, port, address) => sipServer.send(payload, port, address));
+  const prismaClient = deps.prismaClient || prisma;
+  const resolveVoiceEngineFn = deps.resolveVoiceEngineFn || resolveVoiceEngine;
+  const createRtpSocketFn = deps.createRtpSocketFn || (() => dgram.createSocket('udp4'));
+
+  const message = Buffer.isBuffer(msg) ? msg.toString('utf8') : String(msg || '');
   const firstLine = message.split(/\r?\n/)[0] || '';
+  let inviteCallId = null;
 
-  // Handle Digest Auth Challenge (401 / 407) for SIP REGISTER or Outbound INVITE
-  if (firstLine.startsWith('SIP/2.0 401') || firstLine.startsWith('SIP/2.0 407')) {
-    const callId = getHeader(message, 'Call-ID');
-    const authLine = getHeader(message, 'WWW-Authenticate') || getHeader(message, 'Proxy-Authenticate');
-    if (!authLine) return;
-    const challenge = parseDigestChallenge(authLine);
-    const headerName = firstLine.startsWith('SIP/2.0 407') ? 'Proxy-Authorization' : 'Authorization';
+  try {
+    // Handle Digest Auth Challenge (401 / 407) for SIP REGISTER or Outbound INVITE
+    if (firstLine.startsWith('SIP/2.0 401') || firstLine.startsWith('SIP/2.0 407')) {
+      const callId = getHeader(message, 'Call-ID');
+      const authLine = getHeader(message, 'WWW-Authenticate') || getHeader(message, 'Proxy-Authenticate');
+      if (!authLine) return;
+      const challenge = parseDigestChallenge(authLine);
+      const headerName = firstLine.startsWith('SIP/2.0 407') ? 'Proxy-Authorization' : 'Authorization';
 
-    const pendingReg = pendingRegistrations.get(callId);
-    if (pendingReg) {
-      const { trunk, cseq } = pendingReg;
-      const password = safeDecrypt(trunk.encryptedPassword);
-      const uri = `sip:${trunk.host}:${trunk.port || 5060}`;
-      const authValue = buildDigestAuthHeader(headerName, trunk.username, password, 'REGISTER', uri, challenge);
-      const nextCseq = cseq + 1;
-      const { msg: regMsg } = buildRegisterRequest(trunk, nextCseq, authValue, callId);
-      pendingRegistrations.set(callId, { trunk, cseq: nextCseq });
-      sipServer.send(regMsg, trunk.port || 5060, trunk.host);
-      return;
-    }
-
-    const pendingOut = pendingOutboundCalls.get(callId);
-    if (pendingOut && pendingOut.trunk.username) {
-      const { trunk, dialNumber, rtpPort, fromTag, cseq } = pendingOut;
-      const password = safeDecrypt(trunk.encryptedPassword);
-      const uri = `sip:${dialNumber}@${trunk.host}:${trunk.port || 5060}`;
-      // ACK the 401/407 before retrying INVITE
-      const ackMsg = [
-        `ACK ${uri} SIP/2.0`,
-        `Via: SIP/2.0/UDP ${LOCAL_IP}:${SIP_PORT};branch=z9hG4bK-${crypto.randomBytes(6).toString('hex')}`,
-        `From: ${getHeader(message, 'From')}`,
-        `To: ${getHeader(message, 'To')}`,
-        `Call-ID: ${callId}`,
-        `CSeq: ${cseq} ACK`,
-        'Content-Length: 0',
-        '',
-        '',
-      ].join('\r\n');
-      sipServer.send(ackMsg, trunk.port || 5060, trunk.host);
-
-      const authValue = buildDigestAuthHeader(headerName, trunk.username, password, 'INVITE', uri, challenge);
-      const nextCseq = cseq + 1;
-      pendingOut.cseq = nextCseq;
-      const retryInvite = buildOutboundInvite({
-        trunk,
-        dialNumber,
-        rtpPort,
-        callId,
-        cseqNum: nextCseq,
-        fromTag,
-        authHeader: authValue,
-      });
-      sipServer.send(retryInvite, trunk.port || 5060, trunk.host);
-    }
-
-    const pendingSup = pendingSupervisorLegs.get(callId);
-    if (pendingSup && pendingSup.trunk.username) {
-      const { trunk, dialNumber, rtpPort, fromTag, cseq } = pendingSup;
-      const password = safeDecrypt(trunk.encryptedPassword);
-      const uri = `sip:${dialNumber}@${trunk.host}:${trunk.port || 5060}`;
-      const ackMsg = [
-        `ACK ${uri} SIP/2.0`,
-        `Via: SIP/2.0/UDP ${LOCAL_IP}:${SIP_PORT};branch=z9hG4bK-${crypto.randomBytes(6).toString('hex')}`,
-        `From: ${getHeader(message, 'From')}`,
-        `To: ${getHeader(message, 'To')}`,
-        `Call-ID: ${callId}`,
-        `CSeq: ${cseq} ACK`,
-        'Content-Length: 0',
-        '',
-        '',
-      ].join('\r\n');
-      sipServer.send(ackMsg, trunk.port || 5060, trunk.host);
-
-      const authValue = buildDigestAuthHeader(headerName, trunk.username, password, 'INVITE', uri, challenge);
-      const nextCseq = cseq + 1;
-      pendingSup.cseq = nextCseq;
-      const retrySupInvite = buildOutboundInvite({
-        trunk,
-        dialNumber,
-        rtpPort,
-        callId,
-        cseqNum: nextCseq,
-        fromTag,
-        authHeader: authValue,
-      });
-      sipServer.send(retrySupInvite, trunk.port || 5060, trunk.host);
-    }
-    return;
-  }
-
-  if (firstLine.startsWith('SIP/2.0 200') && getHeader(message, 'CSeq').includes('REGISTER')) {
-    const callId = getHeader(message, 'Call-ID');
-    const pending = pendingRegistrations.get(callId);
-    if (pending) {
-      console.log(`[SIP REGISTER] Registered ${pending.trunk.username}@${pending.trunk.host}`);
-      pendingRegistrations.delete(callId);
-    }
-    return;
-  }
-
-  // Handle 200 OK for Outbound INVITE or Supervisor 3-Way INVITE
-  if (firstLine.startsWith('SIP/2.0 200') && getHeader(message, 'CSeq').includes('INVITE')) {
-    const callId = getHeader(message, 'Call-ID');
-    const pendingSup = pendingSupervisorLegs.get(callId);
-    if (pendingSup) {
-      pendingSupervisorLegs.delete(callId);
-      const { parentCallId, trunk, dialNumber, cseq } = pendingSup;
-      const sdpInfo = parseSdp(message);
-      const parentCall = activeCalls.get(parentCallId);
-      if (parentCall && !parentCall.closed) {
-        parentCall.supervisorRtpIp = sdpInfo.remoteIp || trunk.host;
-        parentCall.supervisorRtpPort = sdpInfo.remotePort;
-      }
-      const uri = `sip:${dialNumber}@${trunk.host}:${trunk.port || 5060}`;
-      const ackMsg = [
-        `ACK ${uri} SIP/2.0`,
-        `Via: SIP/2.0/UDP ${LOCAL_IP}:${SIP_PORT};branch=z9hG4bK-${crypto.randomBytes(6).toString('hex')}`,
-        `From: ${getHeader(message, 'From')}`,
-        `To: ${getHeader(message, 'To')}`,
-        `Call-ID: ${callId}`,
-        `CSeq: ${cseq} ACK`,
-        'Content-Length: 0',
-        '',
-        '',
-      ].join('\r\n');
-      sipServer.send(ackMsg, trunk.port || 5060, trunk.host);
-      console.log(`[SIP 3-WAY] Supervisor Ext ${dialNumber} answered & linked to ${parentCallId}`);
-      return;
-    }
-
-    const pendingOut = pendingOutboundCalls.get(callId);
-    if (pendingOut) {
-      pendingOutboundCalls.delete(callId);
-      const { trunk, dialNumber, cseq, callState } = pendingOut;
-      const sdpInfo = parseSdp(message);
-      callState.remoteRtpIp = sdpInfo.remoteIp || trunk.host;
-      callState.remoteRtpPort = sdpInfo.remotePort;
-      callState.codecPayloadType = negotiateCodecPayloadType(sdpInfo.payloadTypes, trunk.audioCodec);
-      callState.localToHeader = getHeader(message, 'To') || callState.localToHeader;
-      activeCalls.set(callId, callState);
-
-      const uri = `sip:${dialNumber}@${trunk.host}:${trunk.port || 5060}`;
-      const ackMsg = [
-        `ACK ${uri} SIP/2.0`,
-        `Via: SIP/2.0/UDP ${LOCAL_IP}:${SIP_PORT};branch=z9hG4bK-${crypto.randomBytes(6).toString('hex')}`,
-        `From: ${getHeader(message, 'From')}`,
-        `To: ${getHeader(message, 'To')}`,
-        `Call-ID: ${callId}`,
-        `CSeq: ${cseq} ACK`,
-        'Content-Length: 0',
-        '',
-        '',
-      ].join('\r\n');
-      sipServer.send(ackMsg, trunk.port || 5060, trunk.host);
-
-      if (callState.dbCallId) {
-        prisma.call.update({ where: { id: callState.dbCallId }, data: { status: 'ANSWERED' } }).catch(() => {});
-      }
-
-      callState.greeted = true;
-      const greeting =
-        callState.initialScript ||
-        `नमस्ते, म ${callState.organizationName} बाट बोल्दै छु। के हजुरसँग एक मिनेट समय छ?`;
-      if (callState.voiceEngine === ENGINES.RAPIDX) {
-        startRapidXEngine(callState, greeting);
-      } else {
-        callState.history.push({ role: 'agent', text: greeting });
-        speakTextToCall(callState, greeting);
-      }
-    }
-    return;
-  }
-
-  // Handle SIP OPTIONS (PABX Peer Monitoring / Keepalive)
-  if (firstLine.startsWith('OPTIONS ')) {
-    const okRes = buildSipResponse(200, 'OK', message, ['Accept: application/sdp']);
-    sipServer.send(okRes, rinfo.port, rinfo.address);
-    return;
-  }
-
-  // Handle Incoming SIP INVITE
-  if (firstLine.startsWith('INVITE ')) {
-    const callId = getHeader(message, 'Call-ID') || `call-${Date.now()}`;
-    if (activeCalls.has(callId)) return; // retransmission
-
-    const fromHeader = getHeader(message, 'From');
-    const toHeader = getHeader(message, 'To');
-    const callerId = extractSipUser(fromHeader);
-    const toUser = extractSipUser(toHeader);
-    const reqUriMatch = firstLine.match(/^INVITE\s+sip:([^@;\s>]+)/i);
-    const extension = (reqUriMatch ? reqUriMatch[1] : toUser) || 'Unknown';
-    const sdpInfo = parseSdp(message);
-
-    console.log(`\n[SIP INVITE] Caller: ${callerId} -> Ext/DID: ${extension} (To: ${toUser}) from ${rinfo.address}:${rinfo.port}`);
-
-    const orgCtx = await resolveTrunkForCall(extension, toUser, rinfo.address);
-    if (!orgCtx.trusted) {
-      console.warn(`[SIP SECURITY] Rejected untrusted INVITE from ${rinfo.address}:${rinfo.port}`);
-      sipServer.send(buildSipResponse(403, 'Forbidden', message), rinfo.port, rinfo.address);
-      return;
-    }
-
-    // Enforce Channel Limit (maxConcurrentCalls) for the matched trunk
-    if (orgCtx.trunk?.id && orgCtx.trunk.maxConcurrentCalls > 0) {
-      const currentTrunkCalls = Array.from(activeCalls.values()).filter(
-        (c) => c.trunkId === orgCtx.trunk.id && !c.closed
-      ).length;
-      if (currentTrunkCalls >= orgCtx.trunk.maxConcurrentCalls) {
-        console.warn(`[SIP] Channel limit (${orgCtx.trunk.maxConcurrentCalls}) reached for trunk ${orgCtx.trunk.providerLabel}`);
-        sipServer.send(buildSipResponse(486, 'Busy Here', message), rinfo.port, rinfo.address);
+      const pendingReg = pendingRegistrations.get(callId);
+      if (pendingReg) {
+        const { trunk, cseq } = pendingReg;
+        const password = safeDecrypt(trunk.encryptedPassword);
+        const uri = `sip:${trunk.host}:${trunk.port || 5060}`;
+        const authValue = buildDigestAuthHeader(headerName, trunk.username, password, 'REGISTER', uri, challenge);
+        const nextCseq = cseq + 1;
+        const { msg: regMsg } = buildRegisterRequest(trunk, nextCseq, authValue, callId);
+        pendingRegistrations.set(callId, { trunk, cseq: nextCseq });
+        sendFn(regMsg, trunk.port || 5060, trunk.host);
         return;
       }
-    }
 
-    // Send 100 Trying & 180 Ringing immediately
-    sipServer.send(buildSipResponse(100, 'Trying', message), rinfo.port, rinfo.address);
-    sipServer.send(buildSipResponse(180, 'Ringing', message), rinfo.port, rinfo.address);
-    let dbCallId = null;
-    if (orgCtx.organizationId) {
-      try {
-        const dbCall = await prisma.call.create({
-          data: {
-            organizationId: orgCtx.organizationId,
-            fromNumber: callerId,
-            toNumber: extension,
-            status: 'ANSWERED',
-            providerCallId: callId,
-          },
+      const pendingOut = pendingOutboundCalls.get(callId);
+      if (pendingOut && pendingOut.trunk.username) {
+        const { trunk, dialNumber, rtpPort, fromTag, cseq } = pendingOut;
+        const password = safeDecrypt(trunk.encryptedPassword);
+        const uri = `sip:${dialNumber}@${trunk.host}:${trunk.port || 5060}`;
+        // ACK the 401/407 before retrying INVITE
+        const ackMsg = [
+          `ACK ${uri} SIP/2.0`,
+          `Via: SIP/2.0/UDP ${LOCAL_IP}:${SIP_PORT};branch=z9hG4bK-${crypto.randomBytes(6).toString('hex')}`,
+          `From: ${getHeader(message, 'From')}`,
+          `To: ${getHeader(message, 'To')}`,
+          `Call-ID: ${callId}`,
+          `CSeq: ${cseq} ACK`,
+          'Content-Length: 0',
+          '',
+          '',
+        ].join('\r\n');
+        sendFn(ackMsg, trunk.port || 5060, trunk.host);
+
+        const authValue = buildDigestAuthHeader(headerName, trunk.username, password, 'INVITE', uri, challenge);
+        const nextCseq = cseq + 1;
+        pendingOut.cseq = nextCseq;
+        const retryInvite = buildOutboundInvite({
+          trunk,
+          dialNumber,
+          rtpPort,
+          callId,
+          cseqNum: nextCseq,
+          fromTag,
+          authHeader: authValue,
         });
-        dbCallId = dbCall.id;
-      } catch (err) {
-        console.error('[DB] Call create error:', err.message);
+        sendFn(retryInvite, trunk.port || 5060, trunk.host);
       }
+
+      const pendingSup = pendingSupervisorLegs.get(callId);
+      if (pendingSup && pendingSup.trunk.username) {
+        const { trunk, dialNumber, rtpPort, fromTag, cseq } = pendingSup;
+        const password = safeDecrypt(trunk.encryptedPassword);
+        const uri = `sip:${dialNumber}@${trunk.host}:${trunk.port || 5060}`;
+        const ackMsg = [
+          `ACK ${uri} SIP/2.0`,
+          `Via: SIP/2.0/UDP ${LOCAL_IP}:${SIP_PORT};branch=z9hG4bK-${crypto.randomBytes(6).toString('hex')}`,
+          `From: ${getHeader(message, 'From')}`,
+          `To: ${getHeader(message, 'To')}`,
+          `Call-ID: ${callId}`,
+          `CSeq: ${cseq} ACK`,
+          'Content-Length: 0',
+          '',
+          '',
+        ].join('\r\n');
+        sendFn(ackMsg, trunk.port || 5060, trunk.host);
+
+        const authValue = buildDigestAuthHeader(headerName, trunk.username, password, 'INVITE', uri, challenge);
+        const nextCseq = cseq + 1;
+        pendingSup.cseq = nextCseq;
+        const retrySupInvite = buildOutboundInvite({
+          trunk,
+          dialNumber,
+          rtpPort,
+          callId,
+          cseqNum: nextCseq,
+          fromTag,
+          authHeader: authValue,
+        });
+        sendFn(retrySupInvite, trunk.port || 5060, trunk.host);
+      }
+      return;
     }
 
-    const rtpPort = allocateRtpPort(orgCtx.trunk);
-    const rtpSocket = dgram.createSocket('udp4');
+    if (firstLine.startsWith('SIP/2.0 200') && getHeader(message, 'CSeq').includes('REGISTER')) {
+      const callId = getHeader(message, 'Call-ID');
+      const pending = pendingRegistrations.get(callId);
+      if (pending) {
+        console.log(`[SIP REGISTER] Registered ${pending.trunk.username}@${pending.trunk.host}`);
+        pendingRegistrations.delete(callId);
+      }
+      return;
+    }
 
-    const resolvedEngine = await resolveVoiceEngine({ prisma, trunk: orgCtx.trunk, decrypt: safeDecrypt });
-    const preferredCodec = orgCtx.trunk?.audioCodec || 'PCMU';
-    const ok200 = buildSipResponse(200, 'OK', message, ['Content-Type: application/sdp'], buildSdp(rtpPort, preferredCodec));
-    const localToHeaderMatch = ok200.match(/^To:\s*(.+)$/im);
+    // Handle 200 OK for Outbound INVITE or Supervisor 3-Way INVITE
+    if (firstLine.startsWith('SIP/2.0 200') && getHeader(message, 'CSeq').includes('INVITE')) {
+      const callId = getHeader(message, 'Call-ID');
+      const pendingSup = pendingSupervisorLegs.get(callId);
+      if (pendingSup) {
+        pendingSupervisorLegs.delete(callId);
+        const { parentCallId, trunk, dialNumber, cseq } = pendingSup;
+        const sdpInfo = parseSdp(message);
+        const parentCall = activeCalls.get(parentCallId);
+        if (parentCall && !parentCall.closed) {
+          parentCall.supervisorRtpIp = sdpInfo.remoteIp || trunk.host;
+          parentCall.supervisorRtpPort = sdpInfo.remotePort;
+        }
+        const uri = `sip:${dialNumber}@${trunk.host}:${trunk.port || 5060}`;
+        const ackMsg = [
+          `ACK ${uri} SIP/2.0`,
+          `Via: SIP/2.0/UDP ${LOCAL_IP}:${SIP_PORT};branch=z9hG4bK-${crypto.randomBytes(6).toString('hex')}`,
+          `From: ${getHeader(message, 'From')}`,
+          `To: ${getHeader(message, 'To')}`,
+          `Call-ID: ${callId}`,
+          `CSeq: ${cseq} ACK`,
+          'Content-Length: 0',
+          '',
+          '',
+        ].join('\r\n');
+        sendFn(ackMsg, trunk.port || 5060, trunk.host);
+        console.log(`[SIP 3-WAY] Supervisor Ext ${dialNumber} answered & linked to ${parentCallId}`);
+        return;
+      }
 
-    const callState = {
-      callId,
-      dbCallId,
-      trunkId: orgCtx.trunk?.id || null,
-      organizationId: orgCtx.organizationId,
-      organizationName: orgCtx.organizationName,
-      direction: 'INBOUND',
-      voiceEngine: resolvedEngine.engine,
-      realtimeConfig: resolvedEngine.config,
-      agentGreeting: orgCtx.agentGreeting || '',
-      routing: orgCtx.routing || {
-        businessHours: null,
-        afterHoursTarget: 'Voicemail',
-        confidenceThreshold: 0.8,
-        fallbackTarget: 'Voicemail',
-        extensions: [],
-        autoRecord: true,
-        whisperTone: true,
-      },
-      interceptMode: 'NONE',
-      recordedChunks: [],
-      voicemailMode: false,
-      voicemailLeft: false,
-      knowledgeContext: orgCtx.knowledgeContext,
-      callerId,
-      extension,
-      pabxIp: rinfo.address,
-      pabxPort: rinfo.port,
-      remoteRtpIp: sdpInfo.remoteIp || rinfo.address,
-      remoteRtpPort: sdpInfo.remotePort,
-      codecPayloadType: negotiateCodecPayloadType(sdpInfo.payloadTypes, preferredCodec),
-      rtpSocket,
-      rtpPort,
-      rtpSeq: Math.floor(Math.random() * 10000),
-      rtpTimestamp: Math.floor(Math.random() * 100000),
-      ssrc: Math.floor(Math.random() * 0xffffffff),
-      remoteFromHeader: fromHeader,
-      localToHeader: localToHeaderMatch ? localToHeaderMatch[1].trim() : toHeader,
-      localCseq: 1,
-      startedAt: Date.now(),
-      history: [],
-      isSpeaking: false,
-      processingTurn: false,
-      greeted: false,
-      closed: false,
-      savedFinal: false,
-    };
+      const pendingOut = pendingOutboundCalls.get(callId);
+      if (pendingOut) {
+        pendingOutboundCalls.delete(callId);
+        const { trunk, dialNumber, cseq, callState } = pendingOut;
+        const sdpInfo = parseSdp(message);
+        callState.remoteRtpIp = sdpInfo.remoteIp || trunk.host;
+        callState.remoteRtpPort = sdpInfo.remotePort;
+        callState.codecPayloadType = negotiateCodecPayloadType(sdpInfo.payloadTypes, trunk.audioCodec);
+        callState.localToHeader = getHeader(message, 'To') || callState.localToHeader;
+        activeCalls.set(callId, callState);
 
-    const runInitialInboundStep = async () => {
-      if (callState.greeted || callState.closed) return;
-      callState.greeted = true;
-      const bh = isWithinBusinessHours(callState.routing?.businessHours);
-      if (!bh.isOpen) {
-        const afterTarget = callState.routing?.afterHoursTarget || 'Voicemail';
-        const transferExt = resolveTargetExtensionNumber(
-          afterTarget,
-          callState.routing?.extensions || []
-        );
-        if (transferExt) {
-          const msgAfter = `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। कार्यालय समय ${bh.start} देखि ${bh.end} सम्म मात्र हो। तपाईंको कल अफ-आवर डेस्कमा पठाइँदैछ।`;
-          callState.history.push({ role: 'agent', text: msgAfter });
-          await speakTextToCall(callState, msgAfter);
-          sendSipRefer(callState, transferExt);
+        const uri = `sip:${dialNumber}@${trunk.host}:${trunk.port || 5060}`;
+        const ackMsg = [
+          `ACK ${uri} SIP/2.0`,
+          `Via: SIP/2.0/UDP ${LOCAL_IP}:${SIP_PORT};branch=z9hG4bK-${crypto.randomBytes(6).toString('hex')}`,
+          `From: ${getHeader(message, 'From')}`,
+          `To: ${getHeader(message, 'To')}`,
+          `Call-ID: ${callId}`,
+          `CSeq: ${cseq} ACK`,
+          'Content-Length: 0',
+          '',
+          '',
+        ].join('\r\n');
+        sendFn(ackMsg, trunk.port || 5060, trunk.host);
+
+        if (callState.dbCallId) {
+          prismaClient.call.update({ where: { id: callState.dbCallId }, data: { status: 'ANSWERED' } }).catch(() => {});
+        }
+
+        callState.greeted = true;
+        const greeting =
+          callState.initialScript ||
+          `नमस्ते, म ${callState.organizationName} बाट बोल्दै छु। के हजुरसँग एक मिनेट समय छ?`;
+        if (callState.voiceEngine === ENGINES.RAPIDX) {
+          startRapidXEngine(callState, greeting);
+        } else {
+          callState.history.push({ role: 'agent', text: greeting });
+          speakTextToCall(callState, greeting);
+        }
+      }
+      return;
+    }
+
+    // Handle SIP OPTIONS (PABX Peer Monitoring / Keepalive)
+    if (firstLine.startsWith('OPTIONS ')) {
+      const okRes = buildSipResponse(200, 'OK', message, ['Accept: application/sdp'], '', { rinfo });
+      sendFn(okRes, rinfo.port, rinfo.address);
+      return;
+    }
+
+    // Handle CANCEL for an in-flight INVITE
+    if (firstLine.startsWith('CANCEL ')) {
+      const callId = getHeader(message, 'Call-ID');
+      const inFlight = inFlightInvites.get(callId);
+      const activeCall = activeCalls.get(callId);
+      const toTag = inFlight?.toTag || activeCall?.toTag;
+      const contactUser = inFlight?.contactUser || activeCall?.contactUser;
+      sendFn(
+        buildSipResponse(200, 'OK', message, [], '', { toTag, contactUser, rinfo }),
+        rinfo.port,
+        rinfo.address
+      );
+      if (inFlight && !inFlight.cancelled) {
+        inFlight.cancelled = true;
+        if (!inFlight.finalResponseSent) {
+          inFlight.finalResponseSent = true;
+          sendFn(
+            buildSipResponse(487, 'Request Terminated', inFlight.inviteMessage, [], '', {
+              toTag: inFlight.toTag,
+              contactUser: inFlight.contactUser,
+              rinfo: inFlight.rinfo,
+            }),
+            inFlight.rinfo.port,
+            inFlight.rinfo.address
+          );
+        }
+      }
+      return;
+    }
+
+    // Handle Incoming SIP INVITE
+    if (firstLine.startsWith('INVITE ')) {
+      const callId = getHeader(message, 'Call-ID') || `call-${Date.now()}`;
+      inviteCallId = callId;
+      if (activeCalls.has(callId)) return; // retransmission after answer
+
+      const existingInFlight = inFlightInvites.get(callId);
+      if (existingInFlight) {
+        if (existingInFlight.ring180 && !existingInFlight.cancelled) {
+          sendFn(existingInFlight.ring180, rinfo.port, rinfo.address);
+        }
+        return;
+      }
+
+      const toTag = `nexus-${crypto.randomBytes(4).toString('hex')}`;
+      const inviteState = {
+        callId,
+        toTag,
+        cancelled: false,
+        inviteMessage: message,
+        rinfo,
+        ring180: null,
+        contactUser: 'nexus',
+        finalResponseSent: false,
+      };
+      inFlightInvites.set(callId, inviteState);
+
+      let rtpSocket = null;
+      try {
+        const fromHeader = getHeader(message, 'From');
+        const toHeader = getHeader(message, 'To');
+        const callerId = extractSipUser(fromHeader);
+        const toUser = extractSipUser(toHeader);
+        const reqUriMatch = firstLine.match(/^INVITE\s+sip:([^@;\s>]+)/i);
+        const extension = (reqUriMatch ? reqUriMatch[1] : toUser) || 'Unknown';
+        const sdpInfo = parseSdp(message);
+
+        console.log(`\n[SIP INVITE] Caller: ${callerId} -> Ext/DID: ${extension} (To: ${toUser}) from ${rinfo.address}:${rinfo.port}`);
+
+        const orgCtx = await resolveTrunkForCall(extension, toUser, rinfo.address, prismaClient);
+        if (inviteState.cancelled) return;
+
+        const contactUser = orgCtx.trunk?.username || 'nexus';
+        inviteState.contactUser = contactUser;
+
+        if (!orgCtx.trusted) {
+          console.warn(`[SIP SECURITY] Rejected untrusted INVITE from ${rinfo.address}:${rinfo.port}`);
+          inviteState.finalResponseSent = true;
+          sendFn(
+            buildSipResponse(403, 'Forbidden', message, [], '', { toTag, contactUser, rinfo }),
+            rinfo.port,
+            rinfo.address
+          );
           return;
         }
-        callState.voicemailMode = true;
-        const vmPrompt = `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। हाल कार्यालय समय समाप्त भएको छ (${bh.start} - ${bh.end})। कृपया आफ्नो सन्देश छोड्नुहोस्।`;
-        callState.history.push({ role: 'agent', text: vmPrompt });
-        await speakTextToCall(callState, vmPrompt);
-        return;
+
+        // Enforce Channel Limit (maxConcurrentCalls) for the matched trunk
+        if (orgCtx.trunk?.id && orgCtx.trunk.maxConcurrentCalls > 0) {
+          const currentTrunkCalls = Array.from(activeCalls.values()).filter(
+            (c) => c.trunkId === orgCtx.trunk.id && !c.closed
+          ).length;
+          if (currentTrunkCalls >= orgCtx.trunk.maxConcurrentCalls) {
+            console.warn(`[SIP] Channel limit (${orgCtx.trunk.maxConcurrentCalls}) reached for trunk ${orgCtx.trunk.providerLabel}`);
+            inviteState.finalResponseSent = true;
+            sendFn(
+              buildSipResponse(486, 'Busy Here', message, [], '', { toTag, contactUser, rinfo }),
+              rinfo.port,
+              rinfo.address
+            );
+            return;
+          }
+        }
+
+        // Send 100 Trying & 180 Ringing immediately using the transaction's single toTag
+        sendFn(
+          buildSipResponse(100, 'Trying', message, [], '', { contactUser, rinfo }),
+          rinfo.port,
+          rinfo.address
+        );
+        const ring180 = buildSipResponse(180, 'Ringing', message, [], '', { toTag, contactUser, rinfo });
+        inviteState.ring180 = ring180;
+        sendFn(ring180, rinfo.port, rinfo.address);
+
+        let dbCallId = null;
+        if (orgCtx.organizationId) {
+          try {
+            const dbCall = await prismaClient.call.create({
+              data: {
+                organizationId: orgCtx.organizationId,
+                fromNumber: callerId,
+                toNumber: extension,
+                status: 'ANSWERED',
+                providerCallId: callId,
+              },
+            });
+            dbCallId = dbCall.id;
+          } catch (err) {
+            console.error('[DB] Call create error:', err.message);
+          }
+        }
+        if (inviteState.cancelled) return;
+
+        const rtpPort = allocateRtpPort(orgCtx.trunk);
+        rtpSocket = createRtpSocketFn();
+        rtpSocket.on('error', (err) => {
+          console.error(`[RTP ${callId}] Socket error on port ${rtpPort}:`, err.message);
+        });
+
+        const resolvedEngine = await resolveVoiceEngineFn({
+          prisma: prismaClient,
+          trunk: orgCtx.trunk,
+          decrypt: safeDecrypt,
+        });
+        if (inviteState.cancelled) {
+          try {
+            rtpSocket.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+
+        const preferredCodec = orgCtx.trunk?.audioCodec || 'PCMU';
+        const ok200 = buildSipResponse(
+          200,
+          'OK',
+          message,
+          ['Content-Type: application/sdp'],
+          buildSdp(rtpPort, preferredCodec),
+          { toTag, contactUser, rinfo }
+        );
+        const localToHeaderMatch = ok200.match(/^To:\s*(.+)$/im);
+
+        const callState = {
+          callId,
+          dbCallId,
+          toTag,
+          contactUser,
+          trunkId: orgCtx.trunk?.id || null,
+          organizationId: orgCtx.organizationId,
+          organizationName: orgCtx.organizationName,
+          direction: 'INBOUND',
+          voiceEngine: resolvedEngine.engine,
+          realtimeConfig: resolvedEngine.config,
+          agentGreeting: orgCtx.agentGreeting || '',
+          routing: orgCtx.routing || {
+            businessHours: null,
+            afterHoursTarget: 'Voicemail',
+            confidenceThreshold: 0.8,
+            fallbackTarget: 'Voicemail',
+            extensions: [],
+            autoRecord: true,
+            whisperTone: true,
+          },
+          interceptMode: 'NONE',
+          recordedChunks: [],
+          voicemailMode: false,
+          voicemailLeft: false,
+          knowledgeContext: orgCtx.knowledgeContext,
+          callerId,
+          extension,
+          pabxIp: rinfo.address,
+          pabxPort: rinfo.port,
+          remoteRtpIp:
+            sdpInfo.remoteIp && (!isPrivateOrVirtualIpv4(sdpInfo.remoteIp) || isPrivateOrVirtualIpv4(rinfo.address))
+              ? sdpInfo.remoteIp
+              : rinfo.address,
+          remoteRtpPort: sdpInfo.remotePort,
+          codecPayloadType: negotiateCodecPayloadType(sdpInfo.payloadTypes, preferredCodec),
+          rtpSocket,
+          rtpPort,
+          rtpSeq: Math.floor(Math.random() * 10000),
+          rtpTimestamp: Math.floor(Math.random() * 100000),
+          ssrc: Math.floor(Math.random() * 0xffffffff),
+          remoteFromHeader: fromHeader,
+          localToHeader: localToHeaderMatch ? localToHeaderMatch[1].trim() : toHeader,
+          localCseq: 1,
+          startedAt: Date.now(),
+          history: [],
+          isSpeaking: false,
+          processingTurn: false,
+          greeted: false,
+          closed: false,
+          savedFinal: false,
+          greetingTimer: null,
+        };
+
+        const runInitialInboundStep = async () => {
+          if (callState.greetingTimer) {
+            clearTimeout(callState.greetingTimer);
+            callState.greetingTimer = null;
+          }
+          if (callState.greeted || callState.closed) return;
+          callState.greeted = true;
+          const bh = isWithinBusinessHours(callState.routing?.businessHours);
+          if (!bh.isOpen) {
+            const afterTarget = callState.routing?.afterHoursTarget || 'Voicemail';
+            const transferExt = resolveTargetExtensionNumber(
+              afterTarget,
+              callState.routing?.extensions || []
+            );
+            if (transferExt) {
+              const msgAfter = `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। कार्यालय समय ${bh.start} देखि ${bh.end} सम्म मात्र हो। तपाईंको कल अफ-आवर डेस्कमा पठाइँदैछ।`;
+              callState.history.push({ role: 'agent', text: msgAfter });
+              await speakTextToCall(callState, msgAfter);
+              sendSipRefer(callState, transferExt);
+              return;
+            }
+            callState.voicemailMode = true;
+            const vmPrompt = `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। हाल कार्यालय समय समाप्त भएको छ (${bh.start} - ${bh.end})। कृपया आफ्नो सन्देश छोड्नुहोस्।`;
+            callState.history.push({ role: 'agent', text: vmPrompt });
+            await speakTextToCall(callState, vmPrompt);
+            return;
+          }
+
+          const greeting =
+            callState.agentGreeting ||
+            `नमस्ते, म ${orgCtx.organizationName} को एआई सहायक हुँ। म तपाईंलाई कसरी सहयोग गर्न सक्छु?`;
+          if (callState.voiceEngine === ENGINES.RAPIDX) {
+            startRapidXEngine(callState, greeting);
+            return;
+          }
+          callState.history.push({ role: 'agent', text: greeting });
+          await speakTextToCall(callState, greeting);
+        };
+        callState.runInitialInboundStep = runInitialInboundStep;
+
+        attachRtpVadHandler(rtpSocket, callState);
+
+        await bindUdpSocket(rtpSocket, rtpPort);
+        if (inviteState.cancelled) {
+          try {
+            rtpSocket.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+
+        inviteState.finalResponseSent = true;
+        activeCalls.set(callId, callState);
+        sendFn(ok200, rinfo.port, rinfo.address);
+        console.log(`[SIP] Answered ${callId} on RTP port ${rtpPort} -> Org: ${orgCtx.organizationName}`);
+
+        // Fallback greeting if ACK arrives or after 400ms
+        callState.greetingTimer = setTimeout(() => {
+          void runInitialInboundStep();
+        }, 400);
+        if (typeof callState.greetingTimer.unref === 'function') {
+          callState.greetingTimer.unref();
+        }
+      } catch (err) {
+        if (rtpSocket) {
+          try {
+            rtpSocket.close();
+          } catch {
+            // ignore
+          }
+        }
+        if (!inviteState.cancelled && !inviteState.finalResponseSent) {
+          console.error(`[SIP INVITE] Error processing ${callId}:`, err?.message || err);
+          inviteState.finalResponseSent = true;
+          sendFn(
+            buildSipResponse(500, 'Server Internal Error', message, [], '', {
+              toTag: inviteState.toTag,
+              contactUser: inviteState.contactUser,
+              rinfo,
+            }),
+            rinfo.port,
+            rinfo.address
+          );
+        }
+      } finally {
+        inFlightInvites.delete(callId);
       }
-
-      const greeting =
-        callState.agentGreeting ||
-        `नमस्ते, म ${orgCtx.organizationName} को एआई सहायक हुँ। म तपाईंलाई कसरी सहयोग गर्न सक्छु?`;
-      if (callState.voiceEngine === ENGINES.RAPIDX) {
-        startRapidXEngine(callState, greeting);
-        return;
-      }
-      callState.history.push({ role: 'agent', text: greeting });
-      await speakTextToCall(callState, greeting);
-    };
-    callState.runInitialInboundStep = runInitialInboundStep;
-
-    attachRtpVadHandler(rtpSocket, callState);
-
-    rtpSocket.bind(rtpPort, () => {
-      activeCalls.set(callId, callState);
-      sipServer.send(ok200, rinfo.port, rinfo.address);
-      console.log(`[SIP] Answered ${callId} on RTP port ${rtpPort} -> Org: ${orgCtx.organizationName}`);
-
-      // Fallback greeting if ACK arrives or after 400ms
-      setTimeout(() => {
-        void runInitialInboundStep();
-      }, 400);
-    });
-    return;
-  }
-
-  // Handle ACK
-  if (firstLine.startsWith('ACK ')) {
-    const callId = getHeader(message, 'Call-ID');
-    const callState = activeCalls.get(callId);
-    if (callState && !callState.greeted && !callState.closed && callState.runInitialInboundStep) {
-      void callState.runInitialInboundStep();
+      return;
     }
-    return;
-  }
 
-  // Handle BYE (Hangup)
-  if (firstLine.startsWith('BYE ')) {
-    const callId = getHeader(message, 'Call-ID');
-    sipServer.send(buildSipResponse(200, 'OK', message), rinfo.port, rinfo.address);
-    const callState = activeCalls.get(callId);
-    if (callState) {
-      console.log(`[SIP BYE] Call Ended: ${callId}`);
-      callState.closed = true;
-      stopVoiceEngine(callState);
-      try {
-        callState.rtpSocket.close();
-      } catch {
-        // ignore
+    // Handle ACK
+    if (firstLine.startsWith('ACK ')) {
+      const callId = getHeader(message, 'Call-ID');
+      const callState = activeCalls.get(callId);
+      if (callState && !callState.greeted && !callState.closed && callState.runInitialInboundStep) {
+        void callState.runInitialInboundStep();
       }
-      activeCalls.delete(callId);
-      await finalizeCallRecord(callState);
+      return;
+    }
+
+    // Handle BYE (Hangup)
+    if (firstLine.startsWith('BYE ')) {
+      const callId = getHeader(message, 'Call-ID');
+      const callState = activeCalls.get(callId);
+      sendFn(
+        buildSipResponse(200, 'OK', message, [], '', {
+          toTag: callState?.toTag,
+          contactUser: callState?.contactUser,
+          rinfo,
+        }),
+        rinfo.port,
+        rinfo.address
+      );
+      if (callState) {
+        console.log(`[SIP BYE] Call Ended: ${callId}`);
+        callState.closed = true;
+        if (callState.greetingTimer) {
+          clearTimeout(callState.greetingTimer);
+          callState.greetingTimer = null;
+        }
+        stopVoiceEngine(callState);
+        try {
+          callState.rtpSocket.close();
+        } catch {
+          // ignore
+        }
+        activeCalls.delete(callId);
+        await finalizeCallRecord(callState, prismaClient);
+      }
+    }
+  } catch (err) {
+    console.error('[SIP] Unhandled message processing error:', err?.message || err);
+    if (firstLine.startsWith('INVITE ')) {
+      const inFlight = inviteCallId ? inFlightInvites.get(inviteCallId) : null;
+      if (!inFlight?.cancelled && !inFlight?.finalResponseSent && (!inviteCallId || !activeCalls.has(inviteCallId))) {
+        sendFn(
+          buildSipResponse(500, 'Server Internal Error', message, [], '', {
+            toTag: inFlight?.toTag,
+            contactUser: inFlight?.contactUser,
+            rinfo,
+          }),
+          rinfo.port,
+          rinfo.address
+        );
+      }
+      if (inviteCallId) inFlightInvites.delete(inviteCallId);
     }
   }
-});
-
-sipServer.on('error', (err) => {
-  console.error(`[SIP] Socket error on UDP ${SIP_PORT}:`, err.message);
-});
-
-sipServer.on('listening', () => {
-  const address = sipServer.address();
-  console.log(`[SIP] Gateway listening for PABX on UDP ${address.address}:${address.port} (Advertised IP: ${LOCAL_IP})`);
-  resolvePublicIpFallback().finally(() => {
-    registerSipTrunks();
-  });
-  setInterval(registerSipTrunks, 55_000);
-});
-
-sipServer.bind(SIP_PORT);
+}
 
 const controlServer = http.createServer((req, res) => {
   const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${SIP_CONTROL_PORT}`);
@@ -1868,10 +2158,53 @@ const controlServer = http.createServer((req, res) => {
   res.end();
 });
 
-controlServer.on('error', (err) => {
-  console.error(`[SIP CONTROL] Server error on 127.0.0.1:${SIP_CONTROL_PORT}:`, err.message);
-});
+let gatewayStarted = false;
+function startGateway() {
+  if (gatewayStarted) return;
+  gatewayStarted = true;
 
-controlServer.listen(SIP_CONTROL_PORT, '127.0.0.1', () => {
-  console.log(`[SIP CONTROL] Outbound trigger listening on http://127.0.0.1:${SIP_CONTROL_PORT}/outbound`);
-});
+  sipServer.on('message', (msg, rinfo) => {
+    void handleSipMessage(msg, rinfo);
+  });
+
+  sipServer.on('error', (err) => {
+    console.error(`[SIP] Socket error on UDP ${SIP_PORT}:`, err.message);
+  });
+
+  sipServer.on('listening', () => {
+    const address = sipServer.address();
+    console.log(`[SIP] Gateway listening for PABX on UDP ${address.address}:${address.port} (Advertised IP: ${LOCAL_IP})`);
+    resolvePublicIpFallback().finally(() => {
+      registerSipTrunks();
+    });
+    setInterval(registerSipTrunks, 55_000);
+  });
+
+  sipServer.bind(SIP_PORT);
+
+  controlServer.on('error', (err) => {
+    console.error(`[SIP CONTROL] Server error on 127.0.0.1:${SIP_CONTROL_PORT}:`, err.message);
+  });
+
+  controlServer.listen(SIP_CONTROL_PORT, '127.0.0.1', () => {
+    console.log(`[SIP CONTROL] Outbound trigger listening on http://127.0.0.1:${SIP_CONTROL_PORT}/outbound`);
+  });
+}
+
+if (require.main === module) {
+  startGateway();
+}
+
+module.exports = {
+  activeCalls,
+  inFlightInvites,
+  rewriteResponseVia,
+  buildSipResponse,
+  stripTechPrefix,
+  matchesTrunkExt,
+  matchesTrunkDid,
+  resolveTrunkForCall,
+  bindUdpSocket,
+  handleSipMessage,
+  startGateway,
+};

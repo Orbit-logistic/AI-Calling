@@ -83,9 +83,11 @@ async function loadRealtimeNodeConfig({ prisma, trunk, decrypt, orgAssignment = 
       });
     }
     if (!node) return null;
-    const apiKey = node.apiKey ? decrypt(node.apiKey) : '';
+    const rawKey = node.apiKey ? decrypt(node.apiKey) : '';
+    // RapidX WebSocket BidiGenerateContent requires a Google AI Studio API key, not a Service Account JSON
+    const apiKey = rawKey && !String(rawKey).trim().startsWith('{') ? rawKey : '';
     if (!apiKey) {
-      logger.warn(`[VOICE ENGINE] Nexus engine node "${node.providerName}" has no readable API key; using env key if set.`);
+      logger.warn(`[VOICE ENGINE] Nexus engine node "${node.providerName}" has no readable realtime API key; using env key if set.`);
     }
     const config = {};
     if (node.id) config.nodeId = node.id;

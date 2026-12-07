@@ -44,6 +44,15 @@ function getLanguageCode(language?: string | null): string | undefined {
   return language && /^[a-z]{2,3}(?:-[A-Z]{2})?$/.test(language) ? language : undefined;
 }
 
+function toGoogleTtsLanguageCode(language?: string | null): string {
+  const code = getLanguageCode(language);
+  if (!code) return 'ne-NP';
+  if (code === 'ne') return 'ne-NP';
+  if (code === 'en') return 'en-US';
+  if (code === 'hi') return 'hi-IN';
+  return code;
+}
+
 function getElevenLabsErrorMessage(body: string): string {
   try {
     const data = JSON.parse(body);
@@ -83,7 +92,7 @@ async function synthesizeGoogleSpeech({
   const endpoint = isGoogleTtsEndpoint(config.baseUrl, config.provider)
     ? config.baseUrl || 'https://texttospeech.googleapis.com/v1/text:synthesize'
     : 'https://texttospeech.googleapis.com/v1/text:synthesize';
-  const languageCode = getLanguageCode(language) || 'ne-NP';
+  const languageCode = toGoogleTtsLanguageCode(language);
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...googleAuthHeaders },
@@ -151,22 +160,24 @@ export async function POST(req: Request) {
     }
 
     if (isGoogleTtsEndpoint(config.baseUrl, config.provider)) {
-      if (savedProfile?.voice) {
-        return NextResponse.json(
-          { error: 'This saved Voice Library profile requires ElevenLabs as the organization TTS provider.' },
-          { status: 409 }
-        );
+      try {
+        return await synthesizeGoogleSpeech({
+          text: stripVoiceAudioTags(normalizedText),
+          organizationId,
+          config,
+          isSipUlaw,
+          tonePreset,
+          language: savedProfile?.voice?.language,
+          speed: savedProfile?.speed,
+          gender: savedProfile?.voice?.gender,
+        });
+      } catch (googleErr) {
+        if (!isSipUlaw) throw googleErr;
+        console.error('[TTS] Google Cloud TTS failed on live SIP call; checking fallback:', googleErr);
+        if (!process.env.OPENAI_API_KEY && !process.env.ELEVENLABS_API_KEY) {
+          throw googleErr;
+        }
       }
-      return await synthesizeGoogleSpeech({
-        text: stripVoiceAudioTags(normalizedText),
-        organizationId,
-        config,
-        isSipUlaw,
-        tonePreset,
-        language: savedProfile?.voice?.language,
-        speed: savedProfile?.speed,
-        gender: savedProfile?.voice?.gender,
-      });
     }
 
     const target = `${config.baseUrl} ${config.provider}`.toLowerCase();

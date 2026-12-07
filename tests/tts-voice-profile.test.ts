@@ -213,4 +213,45 @@ describe('POST /api/proxy/tts', () => {
         expect.any(Object)
       );
   });
+
+  it('uses Google Cloud TTS with ne-NP normalization even when an organization VoiceProfile exists', async () => {
+    voiceProfileFindUniqueMock.mockResolvedValue({
+      voiceId: 'monika_voice',
+      publicOwnerId: 'owner_123',
+      voiceName: 'Monika',
+      voiceCharacter: 'friendly',
+      language: 'ne',
+      gender: 'female',
+      expressiveMode: false,
+      selectedAudioTags: [],
+      stability: 0.5,
+      similarityBoost: 0.75,
+      styleIntensity: 0.2,
+      speed: 1,
+      modelId: 'eleven_multilingual_v2',
+    });
+    resolveEngineConfigMock.mockResolvedValue({
+      provider: 'Google Cloud TTS',
+      baseUrl: 'https://texttospeech.googleapis.com/v1/text:synthesize',
+      modelId: 'default',
+      apiKey: 'google-api-key',
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ audioContent: Buffer.from([0x7f, 0xff]).toString('base64') }), { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await POST(
+      new Request('http://localhost/api/proxy/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'नमस्ते', organizationId: 'org-1', format: 'ulaw_8000' }),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.voice.languageCode).toBe('ne-NP');
+    expect(body.audioConfig.audioEncoding).toBe('MULAW');
+  });
 });
