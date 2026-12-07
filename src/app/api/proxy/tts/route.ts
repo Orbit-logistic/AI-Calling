@@ -93,34 +93,50 @@ async function synthesizeGoogleSpeech({
     ? config.baseUrl || 'https://texttospeech.googleapis.com/v1/text:synthesize'
     : 'https://texttospeech.googleapis.com/v1/text:synthesize';
   const languageCode = toGoogleTtsLanguageCode(language);
-  const response = await fetch(endpoint, {
+  const voicePayload = {
+    languageCode,
+    ssmlGender:
+      gender?.toLowerCase() === 'female'
+        ? 'FEMALE'
+        : gender?.toLowerCase() === 'male'
+          ? 'MALE'
+          : 'SSML_VOICE_GENDER_UNSPECIFIED',
+  };
+  const audioConfigPayload = isSipUlaw
+    ? {
+        audioEncoding: 'MULAW',
+        sampleRateHertz: 8000,
+        speakingRate: speed ?? VOICE_TONE_PRESETS[tonePreset].rate / 100,
+      }
+    : {
+        audioEncoding: 'MP3',
+        speakingRate: speed ?? VOICE_TONE_PRESETS[tonePreset].rate / 100,
+      };
+
+  let response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...googleAuthHeaders },
     body: JSON.stringify({
       input: { ssml: buildVoiceSsml(text, tonePreset) },
-      voice: {
-        languageCode,
-        ssmlGender:
-          gender?.toLowerCase() === 'female'
-            ? 'FEMALE'
-            : gender?.toLowerCase() === 'male'
-              ? 'MALE'
-              : 'SSML_VOICE_GENDER_UNSPECIFIED',
-      },
-      audioConfig: isSipUlaw
-        ? {
-            audioEncoding: 'MULAW',
-            sampleRateHertz: 8000,
-            speakingRate: speed ?? VOICE_TONE_PRESETS[tonePreset].rate / 100,
-          }
-        : {
-            audioEncoding: 'MP3',
-            speakingRate: speed ?? VOICE_TONE_PRESETS[tonePreset].rate / 100,
-          },
+      voice: voicePayload,
+      audioConfig: audioConfigPayload,
     }),
   });
 
-  const data = await response.json();
+  let data = await response.json();
+  if (!response.ok && response.status === 400) {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...googleAuthHeaders },
+      body: JSON.stringify({
+        input: { text: normalizeSpeechText(text) || text },
+        voice: voicePayload,
+        audioConfig: audioConfigPayload,
+      }),
+    });
+    data = await response.json();
+  }
+
   if (!response.ok || !data.audioContent) {
     console.error('[TTS] Google fallback returned status', response.status, { organizationId });
     throw new Error(data.error?.message || 'Google Cloud TTS fallback failed.');
