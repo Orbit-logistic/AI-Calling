@@ -94,6 +94,12 @@ export async function updateSession(request: NextRequest) {
   // Avoid hammering Supabase Auth & racing refresh tokens on parallel Link prefetches or unexpired active sessions
   if (isPrefetch || hasValidLocalSession) {
     if (!session?.user && !isPublicPath) {
+      if (request.nextUrl.pathname.startsWith('/api/')) {
+        return NextResponse.json(
+          { error: 'Session expired. Please refresh the page and sign in again.' },
+          { status: 401 }
+        )
+      }
       const url = request.nextUrl.clone()
       url.pathname = '/login'
       return NextResponse.redirect(url)
@@ -136,6 +142,12 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (!resolvedUser && !isPublicPath) {
+    if (request.nextUrl.pathname.startsWith('/api/')) {
+      return NextResponse.json(
+        { error: 'Session expired. Please refresh the page and sign in again.' },
+        { status: 401 }
+      )
+    }
     const url = request.nextUrl.clone()
     url.pathname = '/login'
     return NextResponse.redirect(url)

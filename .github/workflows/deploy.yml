@@ -67,7 +67,7 @@ jobs:
                 echo "Migration database endpoint is unreachable; check DIRECT_URL or Supabase session-pooler access."
                 exit 1
               fi
-              for migration_name in 20261201043000_voice_profile 20261202094500_registration_email_otp 20261205150000_sip_trunk_rtp_range; do
+              for migration_name in 20261201043000_voice_profile 20261202094500_registration_email_otp 20261205150000_sip_trunk_rtp_range 20261207183000_concierge_enquiries_and_sources; do
                 failed_migration="$(DATABASE_URL="$migration_url" node -e 'const {Client}=require("pg"); const client=new Client({connectionString:process.env.DATABASE_URL}); client.connect().then(()=>client.query(`SELECT EXISTS (SELECT 1 FROM "_prisma_migrations" WHERE migration_name = $1 AND finished_at IS NULL AND rolled_back_at IS NULL) AS failed`,[process.argv[1]])).then(({rows})=>process.stdout.write(rows[0].failed?"yes":"no")).catch(error=>{console.error("Could not inspect migration state (code="+String(error.code||"unknown")+")");process.exitCode=1}).finally(()=>client.end())' "$migration_name")"
                 if [ "$failed_migration" = "yes" ]; then
                   echo "Resolving failed migration $migration_name for an idempotent retry."

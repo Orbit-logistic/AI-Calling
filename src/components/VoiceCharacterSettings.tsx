@@ -61,6 +61,19 @@ export default function VoiceCharacterSettings({
   const [actionError, setActionError] = useState('');
   const [saved, setSaved] = useState(false);
 
+  const readJsonSafely = async <T,>(response: Response, fallbackError: string): Promise<T & { error?: string }> => {
+    const raw = await response.text();
+    try {
+      return JSON.parse(raw) as T & { error?: string };
+    } catch {
+      throw new Error(
+        response.status === 401 || raw.trim().startsWith('<')
+          ? 'Session expired or server returned an HTML response. Refresh the page or sign in again.'
+          : fallbackError
+      );
+    }
+  };
+
   useEffect(() => {
     if (readOnly) return;
     const controller = new AbortController();
@@ -84,7 +97,7 @@ export default function VoiceCharacterSettings({
           cache: 'no-store',
           signal: controller.signal,
         });
-        const result = (await response.json()) as VoiceLibraryResult & { error?: string };
+        const result = await readJsonSafely<VoiceLibraryResult>(response, 'Could not load voices.');
         if (!response.ok) throw new Error(result.error || 'Could not load voices.');
         setVoices((current) => (page === 0 ? result.voices : [...current, ...result.voices]));
         setHasMore(result.hasMore);
@@ -134,7 +147,7 @@ export default function VoiceCharacterSettings({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ organizationId, voiceProfile: serializeVoiceProfile(profile) }),
       });
-      const result = (await response.json()) as { error?: string; voiceProfile?: unknown };
+      const result = await readJsonSafely<{ voiceProfile?: unknown }>(response, 'Could not save voice settings.');
       if (!response.ok) throw new Error(result.error || 'Could not save voice settings.');
       const persistedProfile = normalizeVoiceProfile(result.voiceProfile);
       setProfile(persistedProfile);
@@ -158,7 +171,7 @@ export default function VoiceCharacterSettings({
         body: JSON.stringify({ organizationId, voiceProfile: serializeVoiceProfile(profile) }),
       });
       if (!response.ok) {
-        const result = (await response.json()) as { error?: string };
+        const result = await readJsonSafely<Record<string, unknown>>(response, 'Could not test this voice.');
         throw new Error(result.error || 'Could not test this voice.');
       }
 
