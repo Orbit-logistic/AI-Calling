@@ -47,19 +47,22 @@ export const HeaderCreditBar = ({ initialUser }: { initialUser?: HeaderUserInfo 
   const [profile, setProfile] = useState<HeaderUserInfo>(() => initialUser || {});
 
   useEffect(() => {
+    const safeFetchJson = (url: string) =>
+      fetch(url, { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null);
+
     Promise.all([
-      fetch('/api/org/billing/summary').then((res) => res.json()),
-      fetch('/api/org/omnichannel/status').then((res) => res.json()),
-      fetch('/api/user/profile', { cache: 'no-store' }).then((res) =>
-        res.ok ? res.json() : null
-      ),
+      safeFetchJson('/api/org/billing/plan-request'),
+      safeFetchJson('/api/org/omnichannel/status'),
+      safeFetchJson('/api/user/profile'),
     ])
       .then(([billingData, statusData, profileData]) => {
         setBalance({
           walletBalanceNpr: 0,
-          remainingMinutes: billingData.remainingMinutes || 0,
-          commerceMinutes: statusData.commerceMinutes || 0,
-          ratePerMinute: Number(billingData.ratePerMinute) || 8,
+          remainingMinutes: Number(billingData?.remainingMinutes) || 0,
+          commerceMinutes: Number(statusData?.commerceMinutes ?? billingData?.org?.commerceMinutes) || 0,
+          ratePerMinute: Number(billingData?.ratePerMinute) || 8,
         });
         if (profileData && !profileData.error) {
           setProfile((prev) => ({
