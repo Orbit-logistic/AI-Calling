@@ -99,6 +99,7 @@ export const Sidebar = ({ role }: { role?: string }) => {
         { href: '/admin/ai-agent', label: 'AI Agent & Enquiries', icon: Bot },
         { href: '/admin/knowledge-base', label: 'Global Knowledge Base', icon: BookOpen },
         { href: '/admin/services-master', label: 'Services Master Center', icon: MessageSquare },
+        { href: '/admin/call-logs', label: 'Call Logs', icon: Phone },
         { href: '/admin/call-summary', label: 'Call Summary', icon: FileText },
         { href: '/admin/audit-logs', label: 'System Logs', icon: Activity },
       ],
