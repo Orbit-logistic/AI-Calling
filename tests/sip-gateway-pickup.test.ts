@@ -471,4 +471,24 @@ describe('SIP gateway inbound pickup fixes', () => {
     expect(callState.remoteRtpIp).toBe('124.41.240.205');
     expect(callState.remoteRtpPort).toBe(45012);
   });
+
+  it('8. answers multi-stream INVITE (audio + video) with m=video 0 per RFC 3264', async () => {
+    const sent: Array<{ payload: string; port: number; address: string }> = [];
+    const mockPrisma = createMockPrisma();
+    const socket = new FakeUdpSocket();
+    const rinfo = { address: '124.41.240.205', port: 5060 };
+    const inviteWithVideo = `${makeInvite({ callId: 'call-video-offer-1' })}m=video 10180 RTP/AVP 99 31 34 98\r\na=rtpmap:99 H264/90000\r\n`;
+
+    await gateway.handleSipMessage(Buffer.from(inviteWithVideo), rinfo, {
+      sendFn: (payload, port, address) => sent.push({ payload, port, address }),
+      prismaClient: mockPrisma,
+      resolveVoiceEngineFn: async () => ({ engine: 'cascade', config: null }),
+      createRtpSocketFn: () => socket,
+    });
+
+    const okPacket = sent.find((s) => s.payload.startsWith('SIP/2.0 200 OK'));
+    expect(okPacket).toBeDefined();
+    expect(okPacket?.payload).toContain('m=audio ');
+    expect(okPacket?.payload).toContain('m=video 0 RTP/AVP 99');
+  });
 });

@@ -334,20 +334,30 @@ function parseSdp(sipText) {
   const body = splitIdx >= 0 ? sipText.slice(splitIdx + 4) : '';
   const ipMatch = body.match(/c=IN IP4 ([^\r\n]+)/i);
   const portMatch = body.match(/m=audio (\d+) RTP\/AVP ([^\r\n]+)/i);
+  const mediaLines = [...body.matchAll(/^m=([^\s]+)\s+\d+\s+([^\s]+)\s+([^\r\n]+)/gim)].map((m) => ({
+    type: m[1].toLowerCase(),
+    proto: m[2],
+    formats: m[3].trim().split(/\s+/),
+  }));
+  const rejectedMedia = mediaLines
+    .filter((m) => m.type !== 'audio')
+    .map((m) => `m=${m.type} 0 ${m.proto} ${m.formats[0] || '0'}`);
   return {
     remoteIp: ipMatch ? ipMatch[1].trim() : null,
     remotePort: portMatch ? parseInt(portMatch[1], 10) : null,
     payloadTypes: portMatch ? portMatch[2].trim().split(/\s+/).map(Number) : [0],
+    rejectedMedia,
   };
 }
 
-function buildSdp(rtpPort, preferredCodec = 'PCMU') {
+function buildSdp(rtpPort, preferredCodec = 'PCMU', remoteSdpInfo = null) {
   const sessionId = Math.floor(Date.now() / 1000);
   const preferPcma = String(preferredCodec || '').toUpperCase() === 'PCMA';
   const codecsOrder = preferPcma ? '8 0 101' : '0 8 101';
   const codecLines = preferPcma
     ? ['a=rtpmap:8 PCMA/8000', 'a=rtpmap:0 PCMU/8000']
     : ['a=rtpmap:0 PCMU/8000', 'a=rtpmap:8 PCMA/8000'];
+  const rejectedMedia = Array.isArray(remoteSdpInfo?.rejectedMedia) ? remoteSdpInfo.rejectedMedia : [];
   return [
     'v=0',
     `o=nexus ${sessionId} ${sessionId} IN IP4 ${LOCAL_IP}`,
@@ -360,6 +370,7 @@ function buildSdp(rtpPort, preferredCodec = 'PCMU') {
     'a=fmtp:101 0-16',
     'a=ptime:20',
     'a=sendrecv',
+    ...rejectedMedia,
     '',
   ].join('\r\n');
 }
@@ -2073,7 +2084,7 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
           'OK',
           message,
           ['Content-Type: application/sdp'],
-          buildSdp(rtpPort, preferredCodec),
+          buildSdp(rtpPort, preferredCodec, sdpInfo),
           { toTag, contactUser, rinfo }
         );
         const localToHeaderMatch = ok200.match(/^To:\s*(.+)$/im);
@@ -2549,6 +2560,8 @@ module.exports = {
   matchesTrunkDid,
   resolveTrunkForCall,
   bindUdpSocket,
+  parseSdp,
+  buildSdp,
   handleSipMessage,
   startGateway,
   computeGatewayToken,
