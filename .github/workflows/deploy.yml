@@ -43,6 +43,7 @@ jobs:
             tar -xzf /tmp/deploy-package.tar.gz -C "$app_dir"
             rm -f /tmp/deploy-package.tar.gz
             cd "$app_dir"
+            printf '%s' '${{ github.sha }}' > .deploy-sha
             export PATH="/home/ubuntu/.local/share/fnm/node-versions/v26.14.0/installation/bin:$PATH"
 
             # Remove any leftover Docker container so it cannot conflict with port 3000
@@ -126,6 +127,18 @@ jobs:
               pm2 logs voice-ai-web --lines 40 --nostream || true
               exit 1
             fi
+            expected_commit="$(printf '%s' '${{ github.sha }}' | cut -c1-7)"
+            served_version="$(curl -sS --max-time 5 http://127.0.0.1:3000/api/public/version || true)"
+            echo "Port 3000 serves: $served_version (expected commit $expected_commit)"
+            echo "Port 3000 listener:"
+            sudo ss -ltnp 'sport = :3000' 2>/dev/null || true
+            if ! printf '%s' "$served_version" | grep -q "\"commit\":\"$expected_commit\""; then
+              echo "ERROR: port 3000 is still serving an OLD build (stale process holds the port)."
+              pm2 list || true
+              pm2 logs voice-ai-web --lines 40 --nostream || true
+              exit 1
+            fi
+            echo "Public domain serves: $(curl -sS --max-time 8 https://nexusaicall.com/api/public/version 2>/dev/null || echo unreachable)"
             echo "SIP gateway health:"
             curl -sS http://127.0.0.1:5061/health || { pm2 logs nexus-sip-gateway --lines 30 --nostream || true; }
             echo ""

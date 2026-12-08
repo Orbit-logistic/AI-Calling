@@ -1,7 +1,17 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { GATEWAY_TOKEN_HEADER, isGatewayProxyPath, isTrustedGatewayRequest } from '@/lib/internal-gateway-auth'
 
 export async function updateSession(request: NextRequest) {
+  // The VPS SIP gateway has no browser session: let it reach ONLY the AI proxy
+  // routes (/api/proxy/tts|stt|llm) when it presents a valid HMAC gateway token.
+  if (isGatewayProxyPath(request.nextUrl.pathname)) {
+    const gatewayToken = request.headers.get(GATEWAY_TOKEN_HEADER)
+    if (gatewayToken && (await isTrustedGatewayRequest(request.nextUrl.pathname, gatewayToken))) {
+      return NextResponse.next({ request })
+    }
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   })

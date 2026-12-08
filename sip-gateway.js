@@ -624,18 +624,41 @@ function stopVoiceEngine(callState) {
 // ---------------------------------------------------------
 // 4b. Cascade AI Pipeline Execution (Next.js /api/proxy/*)
 // ---------------------------------------------------------
-async function fetchAppProxy(pathname, init) {
+// HMAC token accepted by the Next.js middleware for /api/proxy/* (see src/lib/internal-gateway-auth.ts).
+// Without it the session middleware redirected gateway requests to /login HTML, so no AI audio played.
+const GATEWAY_TOKEN_HEADER = 'x-nexus-gateway-token';
+const GATEWAY_TOKEN_CONTEXT = 'nexus-sip-gateway-internal-v1';
+function computeGatewayToken(secret = ENCRYPTION_KEY) {
+  return crypto.createHmac('sha256', String(secret)).update(GATEWAY_TOKEN_CONTEXT).digest('hex');
+}
+
+function getAppProxyCandidates() {
   const port = process.env.PORT || '3000';
   const configured = String(APP_BASE_URL || '').trim().replace(/\/+$/, '');
-  const candidates = [...new Set([configured, `http://127.0.0.1:${port}`, 'http://127.0.0.1:3000'].filter(Boolean))];
+  // Loopback first: the web app runs on the same VPS, so avoid Cloudflare/public DNS round-trips.
+  return [...new Set([`http://127.0.0.1:${port}`, 'http://127.0.0.1:3000', configured].filter(Boolean))];
+}
+
+async function fetchAppProxy(pathname, init = {}) {
+  const headers = new Headers(init.headers || {});
+  headers.set(GATEWAY_TOKEN_HEADER, computeGatewayToken());
+  const requestInit = { ...init, headers, redirect: 'manual' };
+
   let lastError = null;
-  for (const base of candidates) {
+  let lastResponse = null;
+  for (const base of getAppProxyCandidates()) {
     try {
-      return await fetch(`${base}${pathname}`, init);
+      const res = await fetch(`${base}${pathname}`, requestInit);
+      // A redirect (e.g. to /login), missing route, or gateway error means this base is not the
+      // up-to-date app: remember it and try the next candidate instead of treating HTML as audio.
+      const retryable = res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400) || [404, 502, 503, 504].includes(res.status);
+      if (!retryable) return res;
+      lastResponse = res;
     } catch (err) {
       lastError = err;
     }
   }
+  if (lastResponse) return lastResponse;
   throw lastError || new Error(`All proxy endpoints unreachable for ${pathname}`);
 }
 
@@ -652,9 +675,19 @@ async function speakTextToCall(callState, text) {
       }),
     });
     if (!res.ok) {
-      const errText = await res.text();
-      console.error('[TTS] Error:', errText);
-      appendCallEvent(callState, 'TTS_ERROR', 'error', errText.slice(0, 260));
+      const errText = await res.text().catch(() => '');
+      const detail = `HTTP ${res.status}${res.status >= 300 && res.status < 400 ? ' redirect (gateway token rejected?)' : ''}: ${errText}`;
+      console.error('[TTS] Error:', detail);
+      appendCallEvent(callState, 'TTS_ERROR', 'error', detail.slice(0, 260));
+      persistCallSnapshot(callState);
+      return;
+    }
+    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('text/html') || contentType.includes('application/json')) {
+      const bodyText = await res.text().catch(() => '');
+      const detail = `TTS returned ${contentType} instead of audio: ${bodyText}`;
+      console.error('[TTS] Error:', detail.slice(0, 260));
+      appendCallEvent(callState, 'TTS_ERROR', 'error', detail.slice(0, 260));
       persistCallSnapshot(callState);
       return;
     }
@@ -2518,4 +2551,9 @@ module.exports = {
   bindUdpSocket,
   handleSipMessage,
   startGateway,
+  computeGatewayToken,
+  getAppProxyCandidates,
+  fetchAppProxy,
+  speakTextToCall,
+  GATEWAY_TOKEN_HEADER,
 };
