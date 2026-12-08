@@ -103,6 +103,9 @@ export async function POST(request: Request) {
   }
 
   content = content.trim();
+  if (!title && content) {
+    title = content.split(/\r?\n/)[0].trim().slice(0, 80) || 'Knowledge Entry';
+  }
 
   if (!title || title.length > 160) {
     return NextResponse.json({ error: 'Enter a title up to 160 characters.' }, { status: 400 });

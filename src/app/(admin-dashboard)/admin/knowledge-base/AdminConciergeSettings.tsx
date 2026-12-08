@@ -320,11 +320,15 @@ export function AdminConciergeSettings({
     setSaving(true);
     setError('');
     setNotice('');
+    const resolvedTitle =
+      knowledgeForm.title.trim() ||
+      knowledgeForm.content.trim().split(/\r?\n/)[0]?.trim().slice(0, 80) ||
+      '';
     try {
       let response: Response;
       if (knowledgeForm.file) {
         const fd = new FormData();
-        fd.append('title', knowledgeForm.title.trim());
+        fd.append('title', resolvedTitle);
         fd.append('content', knowledgeForm.content.trim());
         if (knowledgeForm.url.trim()) fd.append('url', knowledgeForm.url.trim());
         fd.append('isActive', String(knowledgeForm.isActive));
@@ -347,7 +351,7 @@ export function AdminConciergeSettings({
             method: knowledgeForm.id ? 'PATCH' : 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              title: knowledgeForm.title.trim(),
+              title: resolvedTitle,
               content: knowledgeForm.content.trim(),
               ...(knowledgeForm.url.trim() ? { url: knowledgeForm.url.trim() } : {}),
               isActive: knowledgeForm.isActive,
@@ -589,7 +593,11 @@ export function AdminConciergeSettings({
               </p>
               <button
                 type="button"
-                onClick={() => setKnowledgeForm({ ...emptyKnowledgeForm })}
+                onClick={() => {
+                  setError('');
+                  setNotice('');
+                  setKnowledgeForm({ ...emptyKnowledgeForm });
+                }}
                 className="inline-flex items-center gap-2 rounded-lg bg-violet-700 px-3.5 py-2 text-sm font-bold text-white hover:bg-violet-800 shadow-sm"
               >
                 <Plus className="h-4 w-4" /> Add knowledge
@@ -989,6 +997,11 @@ export function AdminConciergeSettings({
                 <X className="h-5 w-5" />
               </button>
             </div>
+            {error && (
+              <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
+                {error}
+              </div>
+            )}
             <div className="space-y-4">
               <label className="block text-sm font-medium text-gray-700">
                 Title

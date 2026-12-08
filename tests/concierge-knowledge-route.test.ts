@@ -53,6 +53,29 @@ describe('/api/admin/concierge/knowledge', () => {
     });
   });
 
+  it('auto-derives a title from content when title is left blank', async () => {
+    prismaMock.conciergeKnowledgeEntry.create.mockResolvedValue({
+      id: 'entry-2',
+      title: 'Welcome to Nexus AI Call',
+      content: 'Welcome to Nexus AI Call\nMore details here.',
+    });
+
+    const response = await POST(
+      new Request('http://localhost/api/admin/concierge/knowledge', {
+        method: 'POST',
+        body: JSON.stringify({ title: '', content: 'Welcome to Nexus AI Call\nMore details here.' }),
+      })
+    );
+
+    expect(response.status).toBe(201);
+    expect(prismaMock.conciergeKnowledgeEntry.create).toHaveBeenCalledWith({
+      data: {
+        title: 'Welcome to Nexus AI Call',
+        content: 'Welcome to Nexus AI Call\nMore details here.',
+      },
+    });
+  });
+
   it('rejects empty or oversized knowledge content', async () => {
     const response = await POST(
       new Request('http://localhost/api/admin/concierge/knowledge', {
