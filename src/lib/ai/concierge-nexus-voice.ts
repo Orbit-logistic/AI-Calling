@@ -3,7 +3,7 @@ import path from 'node:path';
 import { DEFAULT_REALTIME_VOICE } from '@/lib/ai/voice-engine';
 
 const DEFAULT_NEXUS_LIVE_MODEL = 'gemini-4-live';
-const DEFAULT_VOICE_TIMEOUT_MS = 18000;
+const DEFAULT_VOICE_TIMEOUT_MS = 9000;
 
 interface LiveClientInstance {
   on(event: 'ready', cb: () => void): void;

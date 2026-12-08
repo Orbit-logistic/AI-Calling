@@ -656,7 +656,7 @@ export async function POST(req: Request) {
 
   try {
     const body = (await req.json()) as {
-      action?: 'chat' | 'tts' | 'enquiry';
+      action?: 'chat' | 'tts' | 'enquiry' | 'welcome';
       message?: string;
       history?: Array<{ role: 'user' | 'assistant'; text: string }>;
       text?: string;
@@ -692,6 +692,38 @@ export async function POST(req: Request) {
         visitorContact: contact,
       });
       return NextResponse.json({ success: true });
+    }
+
+    // Instant Welcome Greeting for "Let's Talk" (plays right after the 1-ring chime)
+    if (body.action === 'welcome') {
+      let welcomeText =
+        'नमस्ते! Nexus AI Call मा स्वागत छ। म तपाईंलाई कसरी सहयोग गर्न सक्छु? Welcome to Nexus AI Call! How can I help you?';
+      try {
+        const entries = await prisma.conciergeKnowledgeEntry.findMany({
+          where: { isActive: true },
+          orderBy: { updatedAt: 'desc' },
+          take: 8,
+        });
+        const greetingEntry =
+          entries.find((e) => /(?:welcome|स्वागत|namaste|नमस्ते|hello|greeting|helop)/i.test(`${e.title} ${e.content}`)) ||
+          (entries.length === 1 && entries[0].content.trim().length <= 260 ? entries[0] : null);
+        if (greetingEntry?.content.trim()) {
+          welcomeText = greetingEntry.content.trim().slice(0, 320);
+        }
+      } catch {
+        // Use default greeting if KB table is temporarily unavailable
+      }
+
+      const tts = await synthesizeSpeechAudio(welcomeText);
+      if (tts.audioBase64) {
+        return NextResponse.json({
+          reply: welcomeText,
+          audioBase64: tts.audioBase64,
+          mimeType: tts.mimeType || 'audio/mpeg',
+          engine: tts.engine,
+        });
+      }
+      return NextResponse.json({ reply: welcomeText, fallbackSpeech: true });
     }
 
     // Text-to-Speech path

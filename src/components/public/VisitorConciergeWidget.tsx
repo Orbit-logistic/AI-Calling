@@ -135,10 +135,18 @@ export function VisitorConciergeWidget() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const isListeningRef = useRef(false);
+  const viewRef = useRef<WidgetView>('launcher');
   const chatEndRef = useRef<HTMLDivElement>(null);
   const msgCounterRef = useRef(1);
+
+  const switchView = (nextView: WidgetView) => {
+    viewRef.current = nextView;
+    setView(nextView);
+  };
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -207,13 +215,58 @@ export function VisitorConciergeWidget() {
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = /[\u0900-\u097F]/.test(text) ? 'ne-NP' : 'en-US';
-      utter.onend = () => setIsSpeaking(false);
-      utter.onerror = () => setIsSpeaking(false);
-      window.speechSynthesis.speak(utter);
+      await new Promise<void>((resolve) => {
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = /[\u0900-\u097F]/.test(text) ? 'ne-NP' : 'en-US';
+        const fallbackTimer = setTimeout(() => {
+          setIsSpeaking(false);
+          resolve();
+        }, 15000);
+        utter.onend = () => {
+          clearTimeout(fallbackTimer);
+          setIsSpeaking(false);
+          resolve();
+        };
+        utter.onerror = () => {
+          clearTimeout(fallbackTimer);
+          setIsSpeaking(false);
+          resolve();
+        };
+        window.speechSynthesis.speak(utter);
+      });
     } else {
       setIsSpeaking(false);
+    }
+  };
+
+  const playOneRingBell = async () => {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc1.type = 'sine';
+      osc2.type = 'sine';
+      osc1.frequency.setValueAtTime(440, now);
+      osc2.frequency.setValueAtTime(480, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + 0.04);
+      gain.gain.setValueAtTime(0.14, now + 0.58);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+      osc1.connect(gain);
+      osc2.connect(gain);
+      gain.connect(ctx.destination);
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + 0.74);
+      osc2.stop(now + 0.74);
+      await new Promise((resolve) => setTimeout(resolve, 750));
+      await ctx.close().catch(() => {});
+    } catch {
+      // Ignore if browser blocks Web Audio before interaction
     }
   };
 
@@ -329,6 +382,11 @@ export function VisitorConciergeWidget() {
         setMessages((prev) => [...prev, ...additions]);
         setVoiceStatus('Nexus Engine is speaking...');
         await playAudioBase64OrSpeech(data.audioBase64, data.mimeType, replyText);
+        if (viewRef.current === 'voice') {
+          setIsSending(false);
+          void startVoiceCapture(true);
+          return;
+        }
         setVoiceStatus('Tap mic to continue talking');
       } else if (spokenQuestion) {
         await askConcierge(spokenQuestion, true);
@@ -342,7 +400,9 @@ export function VisitorConciergeWidget() {
     }
   };
 
-  const stopVoiceCapture = async () => {
+  const stopVoiceCapture = async (skipSubmit = false) => {
+    if (!isListeningRef.current) return;
+    isListeningRef.current = false;
     setIsListening(false);
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       mediaRecorderRef.current.stop();
@@ -352,20 +412,26 @@ export function VisitorConciergeWidget() {
     try {
       processorRef.current?.disconnect();
       sourceNodeRef.current?.disconnect();
+      gainNodeRef.current?.disconnect();
       const sampleRate = audioCtxRef.current?.sampleRate || 16000;
       await audioCtxRef.current?.close().catch(() => {});
       streamRef.current?.getTracks().forEach((t) => t.stop());
 
-      const wavBlob = encodeFloatChunksToWav16k(wavChunksRef.current, sampleRate);
+      const chunks = wavChunksRef.current;
       wavChunksRef.current = [];
+      if (skipSubmit) {
+        setVoiceStatus('Tap mic & speak in any language');
+        return;
+      }
+      const wavBlob = encodeFloatChunksToWav16k(chunks, sampleRate);
       await submitVoiceBlob(wavBlob, 'nexus-voice-query.wav');
     } catch {
       setVoiceStatus('Voice processing failed — tap mic to retry.');
     }
   };
 
-  const startVoiceCapture = async () => {
-    if (isListening) {
+  const startVoiceCapture = async (autoContinue = false) => {
+    if (isListeningRef.current) {
       await stopVoiceCapture();
       return;
     }
@@ -375,7 +441,7 @@ export function VisitorConciergeWidget() {
       window.speechSynthesis.cancel();
     }
 
-    setVoiceStatus('Listening... Speak now, tap mic when done');
+    setVoiceStatus('Listening... Speak now (auto-sends when you pause)');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
@@ -389,12 +455,44 @@ export function VisitorConciergeWidget() {
         sourceNodeRef.current = source;
         const processor = ctx.createScriptProcessor(4096, 1, 1);
         processorRef.current = processor;
+        const zeroGain = ctx.createGain();
+        zeroGain.gain.value = 0;
+        gainNodeRef.current = zeroGain;
+
+        let startedAt = 0;
+        let speechDetected = false;
+        let lastSpeechAt = 0;
+
         processor.onaudioprocess = (event) => {
+          if (!isListeningRef.current) return;
           const input = event.inputBuffer.getChannelData(0);
           wavChunksRef.current.push(new Float32Array(input));
+
+          let sumSq = 0;
+          for (let i = 0; i < input.length; i++) {
+            sumSq += input[i] * input[i];
+          }
+          const rms = Math.sqrt(sumSq / Math.max(1, input.length));
+          const now = Date.now();
+          if (!startedAt) {
+            startedAt = now;
+            lastSpeechAt = now;
+          }
+          if (rms > 0.015) {
+            speechDetected = true;
+            lastSpeechAt = now;
+          } else if (speechDetected && now - lastSpeechAt >= 1050) {
+            void stopVoiceCapture(false);
+          } else if (now - startedAt >= 12000) {
+            void stopVoiceCapture(!speechDetected);
+          } else if (autoContinue && !speechDetected && now - startedAt >= 8500) {
+            void stopVoiceCapture(true);
+          }
         };
         source.connect(processor);
-        processor.connect(ctx.destination);
+        processor.connect(zeroGain);
+        zeroGain.connect(ctx.destination);
+        isListeningRef.current = true;
         setIsListening(true);
         return;
       }
@@ -412,9 +510,49 @@ export function VisitorConciergeWidget() {
         await submitVoiceBlob(blob, 'voice-query.webm');
       };
       recorder.start();
+      isListeningRef.current = true;
       setIsListening(true);
     } catch {
       setVoiceStatus('Microphone permission needed to talk live.');
+    }
+  };
+
+  const startVoiceCallSession = async () => {
+    switchView('voice');
+    setVoiceStatus('Ringing Nexus AI...');
+    try {
+      const welcomePromise = fetch('/api/public/concierge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'welcome' }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null) as Promise<{
+        reply?: string;
+        audioBase64?: string;
+        mimeType?: string;
+      } | null>;
+
+      const [, welcomeData] = await Promise.all([playOneRingBell(), welcomePromise]);
+      if (viewRef.current !== 'voice') return;
+
+      const greetingText =
+        welcomeData?.reply?.trim() ||
+        'नमस्ते! Nexus AI Call मा स्वागत छ। म तपाईंलाई कसरी सहयोग गर्न सक्छु? Welcome to Nexus AI Call! How can I help you?';
+
+      setMessages((prev) => [
+        ...prev,
+        { id: `a-${msgCounterRef.current++}`, role: 'assistant', text: greetingText },
+      ]);
+      setVoiceStatus('Nexus AI is speaking...');
+      await playAudioBase64OrSpeech(welcomeData?.audioBase64, welcomeData?.mimeType, greetingText);
+      if (viewRef.current === 'voice') {
+        void startVoiceCapture(true);
+      }
+    } catch {
+      if (viewRef.current === 'voice') {
+        setVoiceStatus('Tap mic & speak in any language');
+      }
     }
   };
 
@@ -525,7 +663,7 @@ export function VisitorConciergeWidget() {
             <div className="px-3.5 pb-3 pt-1 space-y-2">
               <button
                 type="button"
-                onClick={() => setView('voice')}
+                onClick={() => void startVoiceCallSession()}
                 className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-purple-700/85 to-violet-700/85 hover:from-purple-600 hover:to-violet-600 border border-purple-300/45 text-white text-xs font-black tracking-wider uppercase flex items-center justify-center gap-2 shadow-[0_4px_16px_rgba(124,58,237,0.4)] transition-all"
               >
                 <Mic className="w-3.5 h-3.5 text-purple-200" />
@@ -534,7 +672,7 @@ export function VisitorConciergeWidget() {
 
               <button
                 type="button"
-                onClick={() => setView('chat')}
+                onClick={() => switchView('chat')}
                 className="w-full py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/18 border border-purple-300/40 text-purple-50 text-xs font-black tracking-wider uppercase flex items-center justify-center gap-2 transition-all"
               >
                 <MessageSquare className="w-3.5 h-3.5 text-purple-200" />
@@ -558,8 +696,12 @@ export function VisitorConciergeWidget() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (isListening) void stopVoiceCapture();
-                    setView('launcher');
+                    if (isListeningRef.current) void stopVoiceCapture(true);
+                    currentAudioRef.current?.pause();
+                    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                      window.speechSynthesis.cancel();
+                    }
+                    switchView('launcher');
                   }}
                   aria-label="Back to Concierge Launcher"
                   className="p-1 rounded-lg hover:bg-white/15 text-purple-100"
@@ -588,7 +730,9 @@ export function VisitorConciergeWidget() {
               <div className="flex items-center gap-1 bg-white/10 rounded-full p-0.5 border border-white/15">
                 <button
                   type="button"
-                  onClick={() => setView('voice')}
+                  onClick={() => {
+                    if (viewRef.current !== 'voice') void startVoiceCallSession();
+                  }}
                   className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold transition-colors ${
                     view === 'voice' ? 'bg-purple-600 text-white' : 'text-purple-100'
                   }`}
@@ -597,7 +741,10 @@ export function VisitorConciergeWidget() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setView('chat')}
+                  onClick={() => {
+                    if (isListeningRef.current) void stopVoiceCapture(true);
+                    switchView('chat');
+                  }}
                   className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold transition-colors ${
                     view === 'chat' ? 'bg-purple-600 text-white' : 'text-purple-100'
                   }`}
