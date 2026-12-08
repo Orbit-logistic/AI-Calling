@@ -1853,7 +1853,7 @@ export function TelephonyClient({
                           onChange={(e) => {
                             const val = e.target.value;
                             if (val === 'CUSTOM') {
-                              setFormData({ ...formData, rtpPortRange: '23060-23069' });
+                              setFormData({ ...formData, rtpPortRange: '' });
                             } else {
                               setFormData({ ...formData, rtpPortRange: val });
                             }

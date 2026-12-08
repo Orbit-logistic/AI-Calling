@@ -3,6 +3,7 @@ import type os from 'os';
 export const RTP_PORT_PRESETS = [
   { value: '10000-20000', label: '10000-20000 (Standard Range)' },
   { value: '23060-23069', label: '23060-23069 (10-Port Range)' },
+  { value: '45070-45089', label: '45070-45089 (20-Port Range)' },
 ] as const;
 
 export const DEFAULT_RTP_RANGE = '10000-20000';
