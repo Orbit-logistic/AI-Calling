@@ -64,10 +64,10 @@ export default function WebsiteChatbotPage() {
 
   const embedSnippet = `<!-- Nexus Website Voice + Chat AI Widget (${orgName}) -->
 <iframe
-  src="${origin}/?orgId=${orgId}&widget=true"
+  src="${origin}/embed/widget/${orgId}"
   title="${widgetTitle}"
   allow="microphone"
-  style="position:fixed;bottom:16px;right:16px;width:360px;height:480px;border:0;z-index:9999;"
+  style="position:fixed;bottom:16px;right:16px;width:360px;height:480px;border:0;z-index:9999;background:transparent;"
 ></iframe>`;
 
   const handleSave = async (e: React.FormEvent) => {

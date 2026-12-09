@@ -34,10 +34,10 @@ function buildSetupMessage({
   systemInstruction,
   tools = [],
   languageCode,
-  silenceDurationMs = 500,
+  silenceDurationMs = 350,
   startSensitivity = 'START_SENSITIVITY_LOW',
   endSensitivity = 'END_SENSITIVITY_HIGH',
-  prefixPaddingMs = 100,
+  prefixPaddingMs = 80,
 }) {
   const modelName = String(model || '').startsWith('models/') ? model : `models/${model}`;
   const speechConfig = { voiceConfig: { prebuiltVoiceConfig: { voiceName } } };

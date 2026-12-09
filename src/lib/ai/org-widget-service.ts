@@ -1,0 +1,208 @@
+import { prisma } from '@/lib/db';
+
+export interface OrgWidgetContext {
+  organizationId: string;
+  organizationName: string;
+  enabled: boolean;
+  remainingMinutes: number;
+  widgetTitle: string;
+  welcomeMessage: string;
+  voiceEnabled: boolean;
+  chatEnabled: boolean;
+  syncToCrm: boolean;
+  knowledgeText: string;
+}
+
+export async function loadOrgWidgetContext(organizationId: string): Promise<OrgWidgetContext | null> {
+  const org = await prisma.organization.findUnique({
+    where: { id: organizationId },
+    select: {
+      id: true,
+      name: true,
+      isActive: true,
+      organizationBalance: { select: { remainingMinutes: true } },
+    },
+  });
+  if (!org || !org.isActive) return null;
+
+  const [chatbotFeature, kbEntries, primaryAgent] = await Promise.all([
+    prisma.featureConfiguration.findUnique({
+      where: {
+        organizationId_featureKey: {
+          organizationId,
+          featureKey: 'CLICK_TO_CALL',
+        },
+      },
+    }),
+    prisma.knowledgeBase.findMany({
+      where: { organizationId },
+      orderBy: { updatedAt: 'desc' },
+      take: 15,
+      select: { name: true, content: true },
+    }),
+    prisma.aIAgent.findFirst({
+      where: { organizationId },
+      orderBy: { updatedAt: 'desc' },
+      select: { name: true, systemPrompt: true, greeting: true },
+    }),
+  ]);
+
+  const cfg = (chatbotFeature?.configData as Record<string, unknown> | null) || {};
+  const enabled = chatbotFeature?.isEnabledByAdmin ?? true;
+  const widgetTitle =
+    (typeof cfg.widgetTitle === 'string' && cfg.widgetTitle.trim()) ||
+    `${org.name} AI Assistant`;
+  const welcomeMessage =
+    (typeof cfg.welcomeMessage === 'string' && cfg.welcomeMessage.trim()) ||
+    (primaryAgent?.greeting && primaryAgent.greeting.trim()) ||
+    `नमस्ते! ${org.name} मा स्वागत छ। म तपाईंलाई कसरी सहयोग गर्न सक्छु? Welcome to ${org.name}! How can I help you?`;
+
+  const knowledgeParts: string[] = [];
+  if (primaryAgent?.systemPrompt) {
+    knowledgeParts.push(`ORGANIZATION AGENT INSTRUCTIONS (${org.name}):\n${primaryAgent.systemPrompt}`);
+  }
+  if (kbEntries.length > 0) {
+    knowledgeParts.push(
+      `ORGANIZATION KNOWLEDGE BASE (${org.name}):\n` +
+        kbEntries.map((k) => `[${k.name}]\n${k.content}`).join('\n\n')
+    );
+  }
+
+  return {
+    organizationId: org.id,
+    organizationName: org.name,
+    enabled,
+    remainingMinutes: org.organizationBalance?.remainingMinutes ?? 0,
+    widgetTitle,
+    welcomeMessage,
+    voiceEnabled: cfg.voiceEnabled !== false,
+    chatEnabled: cfg.chatEnabled !== false,
+    syncToCrm: cfg.syncToCrm !== false,
+    knowledgeText: knowledgeParts.join('\n\n'),
+  };
+}
+
+/**
+ * Atomically deducts 1 credit/minute from the organization's balance for a
+ * widget voice or chat turn. Returns false if balance is already 0.
+ */
+export async function deductOrgWidgetCredits(
+  organizationId: string,
+  callId?: string | null
+): Promise<boolean> {
+  const updated = await prisma.organizationBalance.updateMany({
+    where: {
+      organizationId,
+      remainingMinutes: { gte: 1 },
+    },
+    data: {
+      remainingMinutes: { decrement: 1 },
+    },
+  });
+
+  if (updated.count === 0) return false;
+
+  await prisma.usageRecord
+    .create({
+      data: {
+        organizationId,
+        callId: callId || null,
+        billableMinutes: 1,
+        providerCost: 0,
+        customerPrice: 8,
+      },
+    })
+    .catch((err) => {
+      console.warn('[Org Widget Billing] Could not record usage row:', err);
+    });
+
+  return true;
+}
+
+/**
+ * Persists a website voice/chat interaction into the organization's
+ * Customer 360° CRM (CrmContact + Call + CrmNote) so staff see it directly
+ * inside /capabilities/customer-crm.
+ */
+export async function syncWidgetInteractionToCrm(params: {
+  organizationId: string;
+  sessionId?: string | null;
+  channel: 'CHAT' | 'VOICE';
+  visitorName?: string | null;
+  visitorContact?: string | null;
+  question: string;
+  answer: string;
+  engineUsed?: string;
+}): Promise<string | null> {
+  try {
+    const cleanContact = (params.visitorContact || '').trim();
+    const isEmail = cleanContact.includes('@');
+    const sessionTail = (params.sessionId || `web-${Date.now()}`).replace(/[^a-zA-Z0-9]/g, '').slice(-8);
+    const contactPhone = !isEmail && cleanContact ? cleanContact : `web-${sessionTail}`;
+    const contactEmail = isEmail ? cleanContact : null;
+    const contactName =
+      (params.visitorName || '').trim() ||
+      (cleanContact ? cleanContact : `Website Visitor (${sessionTail})`);
+
+    const existingContact = await prisma.crmContact.findFirst({
+      where: {
+        organizationId: params.organizationId,
+        OR: [
+          { phone: contactPhone },
+          ...(contactEmail ? [{ email: contactEmail }] : []),
+        ],
+      },
+    });
+
+    const contact =
+      existingContact ||
+      (await prisma.crmContact.create({
+        data: {
+          organizationId: params.organizationId,
+          name: contactName.slice(0, 120),
+          phone: contactPhone.slice(0, 40),
+          email: contactEmail,
+          jobTitle: `Web ${params.channel === 'VOICE' ? 'Voice' : 'Chat'} Visitor`,
+        },
+      }));
+
+    const summaryText = `Web ${params.channel}: "${params.question.slice(0, 140)}" -> "${params.answer.slice(0, 180)}"`;
+    const transcriptText = `Visitor (${contactName}): ${params.question}\nAI (${params.engineUsed || 'Nexus AI'}): ${params.answer}`;
+
+    const call = await prisma.call.create({
+      data: {
+        organizationId: params.organizationId,
+        direction: 'INBOUND',
+        fromNumber: contact.phone || contactPhone,
+        toNumber: 'Website Widget',
+        status: 'COMPLETED',
+        durationSeconds: params.channel === 'VOICE' ? 15 : 5,
+        startedAt: new Date(),
+        endedAt: new Date(),
+        summaryText: summaryText.slice(0, 1000),
+        transcriptText: transcriptText.slice(0, 8000),
+      },
+      select: { id: true },
+    });
+
+    const orgAuthor = await prisma.user.findFirst({
+      where: { organizationId: params.organizationId },
+      select: { id: true },
+    });
+    if (orgAuthor) {
+      await prisma.crmNote.create({
+        data: {
+          organizationId: params.organizationId,
+          contactId: contact.id,
+          authorId: orgAuthor.id,
+          content: `[Website ${params.channel} AI Report]\nQ: ${params.question.slice(0, 1000)}\nA: ${params.answer.slice(0, 2000)}`,
+        },
+      });
+    }
+
+    return call.id;
+  } catch (err) {
+    console.warn('[Org Widget CRM Sync] Could not sync interaction:', err);
+    return null;
+  }
+}

@@ -97,18 +97,36 @@ function encodeFloatChunksToWav16k(chunks: Float32Array[], sampleRate: number): 
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
-export function VisitorConciergeWidget() {
-  const [minimized, setMinimized] = useState(true);
+export interface VisitorConciergeWidgetProps {
+  organizationId?: string;
+  organizationName?: string;
+  initialTitle?: string;
+  initialWelcome?: string;
+  embedded?: boolean;
+}
+
+export function VisitorConciergeWidget({
+  organizationId,
+  organizationName,
+  initialTitle,
+  initialWelcome,
+  embedded = false,
+}: VisitorConciergeWidgetProps = {}) {
+  const [minimized, setMinimized] = useState(!embedded);
   const [view, setView] = useState<WidgetView>('launcher');
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
       role: 'assistant',
-      text: 'नमस्ते! म Nexus AI सहायक हुँ। तपाईं जुनसुकै भाषामा प्रश्न सोध्न वा बोल्न सक्नुहुन्छ। Hello! Ask me anything in any language by Voice or Chat.',
-      links: [
-        { label: 'AI Cold Calling', href: '/products/ai-cold-calling' },
-        { label: 'Official Trial', href: '/free-trial' },
-      ],
+      text:
+        initialWelcome ||
+        'नमस्ते! म Nexus AI सहायक हुँ। तपाईं जुनसुकै भाषामा प्रश्न सोध्न वा बोल्न सक्नुहुन्छ। Hello! Ask me anything in any language by Voice or Chat.',
+      links: organizationId
+        ? undefined
+        : [
+            { label: 'AI Cold Calling', href: '/products/ai-cold-calling' },
+            { label: 'Official Trial', href: '/free-trial' },
+          ],
     },
   ]);
   const [inputText, setInputText] = useState('');
@@ -195,7 +213,11 @@ export function VisitorConciergeWidget() {
       const ttsRes = await fetch('/api/public/concierge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'tts', text }),
+        body: JSON.stringify({
+          action: 'tts',
+          text,
+          ...(organizationId ? { organizationId } : {}),
+        }),
       });
       const ttsData = (await ttsRes.json()) as { audioBase64?: string; mimeType?: string };
       if (ttsData.audioBase64) {
@@ -292,6 +314,7 @@ export function VisitorConciergeWidget() {
           action: 'chat',
           message: trimmed,
           sessionId,
+          ...(organizationId ? { organizationId } : {}),
           visitorName: visitorName.trim() || undefined,
           visitorContact: visitorContact.trim() || undefined,
           history: nextHistory.slice(-6).map((m) => ({ role: m.role, text: m.text })),
@@ -299,10 +322,13 @@ export function VisitorConciergeWidget() {
       });
       const data = (await res.json()) as {
         reply?: string;
+        error?: string;
         links?: Array<{ label: string; href: string }>;
       };
       const replyText =
-        data.reply || 'Nexus helps your organization automate voice outreach, extensions, and CRM workflows.';
+        data.reply ||
+        data.error ||
+        'Nexus helps your organization automate voice outreach, extensions, and CRM workflows.';
 
       const botId = `a-${msgCounterRef.current++}`;
       setMessages((prev) => [
@@ -348,6 +374,7 @@ export function VisitorConciergeWidget() {
     const fd = new FormData();
     fd.append('file', blob, fileName);
     fd.append('sessionId', sessionId);
+    if (organizationId) fd.append('organizationId', organizationId);
     if (visitorName.trim()) fd.append('visitorName', visitorName.trim());
     if (visitorContact.trim()) fd.append('visitorContact', visitorContact.trim());
 
@@ -356,13 +383,14 @@ export function VisitorConciergeWidget() {
       const data = (await voiceRes.json()) as {
         transcript?: string;
         reply?: string;
+        error?: string;
         audioBase64?: string;
         mimeType?: string;
         links?: Array<{ label: string; href: string }>;
       };
 
       const spokenQuestion = (data.transcript || '').trim();
-      const replyText = (data.reply || '').trim();
+      const replyText = (data.reply || data.error || '').trim();
 
       if (replyText) {
         const additions: ChatMessage[] = [];
@@ -481,7 +509,7 @@ export function VisitorConciergeWidget() {
           if (rms > 0.015) {
             speechDetected = true;
             lastSpeechAt = now;
-          } else if (speechDetected && now - lastSpeechAt >= 1050) {
+          } else if (speechDetected && now - lastSpeechAt >= 700) {
             void stopVoiceCapture(false);
           } else if (now - startedAt >= 12000) {
             void stopVoiceCapture(!speechDetected);
@@ -524,7 +552,10 @@ export function VisitorConciergeWidget() {
       const welcomePromise = fetch('/api/public/concierge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'welcome' }),
+        body: JSON.stringify({
+          action: 'welcome',
+          ...(organizationId ? { organizationId } : {}),
+        }),
       })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null) as Promise<{
@@ -566,6 +597,7 @@ export function VisitorConciergeWidget() {
         body: JSON.stringify({
           action: 'enquiry',
           sessionId,
+          ...(organizationId ? { organizationId } : {}),
           visitorName: visitorName.trim(),
           visitorContact: visitorContact.trim(),
           message: messages[messages.length - 1]?.text || 'Visitor requested callback',
@@ -719,7 +751,7 @@ export function VisitorConciergeWidget() {
                 </div>
                 <div>
                   <div className="text-xs font-black text-white leading-tight">
-                    Nexus AI Concierge
+                    {initialTitle || organizationName || 'Nexus AI Concierge'}
                   </div>
                   <div className="text-[10px] font-semibold text-purple-200">
                     {view === 'voice' ? 'Nexus Engine • Multilingual Voice' : 'Ask Anything • Any Language'}

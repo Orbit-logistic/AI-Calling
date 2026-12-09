@@ -79,6 +79,7 @@ export async function updateSession(request: NextRequest) {
     '/integrations',
     '/pricing',
     '/free-trial',
+    '/embed',
     '/privacy-policy',
     '/terms-and-conditions',
     '/api/free-trial',

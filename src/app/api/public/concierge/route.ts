@@ -18,6 +18,40 @@ import {
   isNepaliText,
   NEXUS_CEO_WHATSAPP_URL,
 } from '@/lib/public/concierge';
+import {
+  deductOrgWidgetCredits,
+  loadOrgWidgetContext,
+  syncWidgetInteractionToCrm,
+  type OrgWidgetContext,
+} from '@/lib/ai/org-widget-service';
+
+const welcomeAudioCache = new Map<string, { audioBase64: string; mimeType: string; expiresAt: number }>();
+
+async function synthesizeLockedConciergeSpeech(text: string): Promise<{
+  audioBase64?: string;
+  mimeType?: string;
+  engine?: string;
+}> {
+  const realtime = await resolveConciergeRealtimeEngine();
+  if (realtime?.apiKey) {
+    const voiceTurn = await runNexusEngineVoiceTurn({
+      apiKey: realtime.apiKey,
+      model: realtime.modelId,
+      voiceName: realtime.voiceId || 'Kore',
+      systemInstruction:
+        'Read the user provided text aloud naturally in the exact language written without adding extra commentary.',
+      promptText: `Speak this naturally word-for-word: ${text}`,
+    });
+    if (voiceTurn.ok && voiceTurn.audioBase64) {
+      return {
+        audioBase64: voiceTurn.audioBase64,
+        mimeType: voiceTurn.mimeType || 'audio/wav',
+        engine: 'nexus-engine',
+      };
+    }
+  }
+  return synthesizeSpeechAudio(text);
+}
 
 function buildNexusCompanyContext(additionalKnowledge = ''): string {
   const featureLines = Object.values(FEATURE_CATALOG)
@@ -146,7 +180,27 @@ async function logConciergeEnquiry(params: {
   engineUsed: string;
   visitorName?: string | null;
   visitorContact?: string | null;
+  organizationId?: string | null;
+  syncToCrm?: boolean;
 }) {
+  if (params.organizationId) {
+    const callId =
+      params.syncToCrm !== false
+        ? await syncWidgetInteractionToCrm({
+            organizationId: params.organizationId,
+            sessionId: params.sessionId,
+            channel: params.channel,
+            visitorName: params.visitorName,
+            visitorContact: params.visitorContact,
+            question: params.question,
+            answer: params.answer,
+            engineUsed: params.engineUsed,
+          })
+        : null;
+    await deductOrgWidgetCredits(params.organizationId, callId);
+    return;
+  }
+
   try {
     const inferredContact = params.visitorContact?.trim() || extractContactFromText(params.question) || null;
     await prisma.conciergeEnquiry.create({
@@ -513,17 +567,44 @@ export async function POST(req: Request) {
       const sessionId = String(formData.get('sessionId') || '').trim() || null;
       const visitorName = String(formData.get('visitorName') || '').trim() || null;
       const visitorContact = String(formData.get('visitorContact') || '').trim() || null;
+      const organizationId = String(formData.get('organizationId') || '').trim() || null;
+
+      let orgCtx: OrgWidgetContext | null = null;
+      if (organizationId) {
+        orgCtx = await loadOrgWidgetContext(organizationId);
+        if (!orgCtx) {
+          return NextResponse.json({ error: 'Organization widget is unavailable.' }, { status: 404 });
+        }
+        if (!orgCtx.enabled || !orgCtx.voiceEnabled) {
+          return NextResponse.json({ error: 'Voice widget is disabled for this organization.' }, { status: 403 });
+        }
+        if (orgCtx.remainingMinutes <= 0) {
+          return NextResponse.json(
+            { error: 'Organization credit balance is exhausted. Please top up credits.' },
+            { status: 402 }
+          );
+        }
+      }
 
       const arrayBuffer = await audioFile.arrayBuffer();
       const audioBuffer = Buffer.from(arrayBuffer);
       const mimeType = (audioFile.type || 'audio/wav').toLowerCase();
 
-      const [realtimeEngine, additionalKnowledge] = await Promise.all([
+      const [realtimeEngine, globalKnowledge] = await Promise.all([
         resolveConciergeRealtimeEngine(),
-        loadConciergeKnowledge(),
+        orgCtx ? Promise.resolve(orgCtx.knowledgeText) : loadConciergeKnowledge(),
       ]);
 
-      const voiceInstruction = buildConciergeSystemInstruction(additionalKnowledge, true);
+      const voiceInstruction = orgCtx
+        ? [
+            `You are the official AI Assistant for ${orgCtx.organizationName}.`,
+            'STRICT LANGUAGE RULE: Always understand and reply in the EXACT same language the visitor speaks (Nepali, Romanized Nepali, Hindi, English, etc.).',
+            'VOICE STYLE: Keep replies natural, warm, concise (2-3 sentences), and answer accurately using the organization knowledge base below.',
+            globalKnowledge,
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+        : buildConciergeSystemInstruction(globalKnowledge, true);
 
       // 1. Direct Nexus Engine (REALTIME WebSocket speech-to-speech) when 16kHz PCM WAV + Nexus engine active
       const pcm16k = decodeWavToPcm16k(audioBuffer);
@@ -548,6 +629,8 @@ export async function POST(req: Request) {
             engineUsed: 'Nexus engine',
             visitorName,
             visitorContact,
+            organizationId,
+            syncToCrm: orgCtx?.syncToCrm,
           });
 
           return NextResponse.json({
@@ -590,6 +673,8 @@ export async function POST(req: Request) {
             engineUsed: realtimeEngine?.apiKey ? 'Nexus engine' : 'Google Cloud AI',
             visitorName,
             visitorContact,
+            organizationId,
+            syncToCrm: orgCtx?.syncToCrm,
           });
 
           return NextResponse.json({
@@ -663,7 +748,20 @@ export async function POST(req: Request) {
       sessionId?: string;
       visitorName?: string;
       visitorContact?: string;
+      organizationId?: string;
     };
+
+    const organizationId = typeof body.organizationId === 'string' ? body.organizationId.trim() || null : null;
+    let orgCtx: OrgWidgetContext | null = null;
+    if (organizationId) {
+      orgCtx = await loadOrgWidgetContext(organizationId);
+      if (!orgCtx) {
+        return NextResponse.json({ error: 'Organization widget is unavailable.' }, { status: 404 });
+      }
+      if (!orgCtx.enabled) {
+        return NextResponse.json({ error: 'Website AI widget is disabled for this organization.' }, { status: 403 });
+      }
+    }
 
     // Direct contact / enquiry submission
     if (body.action === 'enquiry') {
@@ -673,7 +771,7 @@ export async function POST(req: Request) {
       if (!contact && !name) {
         return NextResponse.json({ error: 'Please share your phone, WhatsApp, or email.' }, { status: 400 });
       }
-      if (body.sessionId) {
+      if (body.sessionId && !organizationId) {
         await prisma.conciergeEnquiry.updateMany({
           where: { sessionId: body.sessionId },
           data: {
@@ -690,6 +788,8 @@ export async function POST(req: Request) {
         engineUsed: 'Visitor Contact Form',
         visitorName: name,
         visitorContact: contact,
+        organizationId,
+        syncToCrm: orgCtx?.syncToCrm,
       });
       return NextResponse.json({ success: true });
     }
@@ -697,69 +797,68 @@ export async function POST(req: Request) {
     // Instant Welcome Greeting for "Let's Talk" (plays right after the 1-ring chime)
     if (body.action === 'welcome') {
       let welcomeText =
+        orgCtx?.welcomeMessage ||
         'नमस्ते! Nexus AI Call मा स्वागत छ। म तपाईंलाई कसरी सहयोग गर्न सक्छु? Welcome to Nexus AI Call! How can I help you?';
-      try {
-        const entries = await prisma.conciergeKnowledgeEntry.findMany({
-          where: { isActive: true },
-          orderBy: { updatedAt: 'desc' },
-          take: 8,
-        });
-        const greetingEntry =
-          entries.find((e) => /(?:welcome|स्वागत|namaste|नमस्ते|hello|greeting|helop)/i.test(`${e.title} ${e.content}`)) ||
-          (entries.length === 1 && entries[0].content.trim().length <= 260 ? entries[0] : null);
-        if (greetingEntry?.content.trim()) {
-          welcomeText = greetingEntry.content.trim().slice(0, 320);
+      if (!orgCtx) {
+        try {
+          const entries = await prisma.conciergeKnowledgeEntry.findMany({
+            where: { isActive: true },
+            orderBy: { updatedAt: 'desc' },
+            take: 8,
+          });
+          const greetingEntry =
+            entries.find((e) => /(?:welcome|स्वागत|namaste|नमस्ते|hello|greeting|helop)/i.test(`${e.title} ${e.content}`)) ||
+            (entries.length === 1 && entries[0].content.trim().length <= 260 ? entries[0] : null);
+          if (greetingEntry?.content.trim()) {
+            welcomeText = greetingEntry.content.trim().slice(0, 320);
+          }
+        } catch {
+          // Use default greeting if KB table is temporarily unavailable
         }
-      } catch {
-        // Use default greeting if KB table is temporarily unavailable
       }
 
-      const tts = await synthesizeSpeechAudio(welcomeText);
+      const cacheKey = `${organizationId || 'global'}:${welcomeText}`;
+      const cached = welcomeAudioCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return NextResponse.json({
+          reply: welcomeText,
+          audioBase64: cached.audioBase64,
+          mimeType: cached.mimeType,
+          engine: 'nexus-engine',
+        });
+      }
+
+      const tts = await synthesizeLockedConciergeSpeech(welcomeText);
       if (tts.audioBase64) {
+        welcomeAudioCache.set(cacheKey, {
+          audioBase64: tts.audioBase64,
+          mimeType: tts.mimeType || 'audio/wav',
+          expiresAt: Date.now() + 5 * 60 * 1000,
+        });
         return NextResponse.json({
           reply: welcomeText,
           audioBase64: tts.audioBase64,
-          mimeType: tts.mimeType || 'audio/mpeg',
+          mimeType: tts.mimeType || 'audio/wav',
           engine: tts.engine,
         });
       }
       return NextResponse.json({ reply: welcomeText, fallbackSpeech: true });
     }
 
-    // Text-to-Speech path
+    // Text-to-Speech path (locked to configured Nexus AI voice first)
     if (body.action === 'tts') {
       const speakText = (body.text || '').trim();
       if (!speakText) {
         return NextResponse.json({ error: 'No text provided.' }, { status: 400 });
       }
 
-      // Try Nexus engine (if configured) to speak text cleanly in the exact target language
-      const tts = await synthesizeSpeechAudio(speakText);
+      const tts = await synthesizeLockedConciergeSpeech(speakText);
       if (tts.audioBase64) {
         return NextResponse.json({
           audioBase64: tts.audioBase64,
-          mimeType: tts.mimeType || 'audio/mpeg',
+          mimeType: tts.mimeType || 'audio/wav',
           engine: tts.engine,
         });
-      }
-
-      const realtime = await resolveConciergeRealtimeEngine();
-      if (realtime?.apiKey) {
-        const voiceTurn = await runNexusEngineVoiceTurn({
-          apiKey: realtime.apiKey,
-          model: realtime.modelId,
-          voiceName: realtime.voiceId,
-          systemInstruction:
-            'Read the user provided text aloud naturally in the exact language written without adding extra commentary.',
-          promptText: `Speak this naturally word-for-word: ${speakText}`,
-        });
-        if (voiceTurn.ok && voiceTurn.audioBase64) {
-          return NextResponse.json({
-            audioBase64: voiceTurn.audioBase64,
-            mimeType: voiceTurn.mimeType || 'audio/wav',
-            engine: 'nexus-engine',
-          });
-        }
       }
 
       return NextResponse.json({ fallbackSpeech: true });
@@ -790,8 +889,20 @@ export async function POST(req: Request) {
           .slice(-6)
       : [];
 
-    const links = suggestLinksForQuery(userMessage);
-    if (isHumanHandoffRequest(userMessage)) {
+    if (orgCtx) {
+      if (!orgCtx.chatEnabled) {
+        return NextResponse.json({ error: 'Chat widget is disabled for this organization.' }, { status: 403 });
+      }
+      if (orgCtx.remainingMinutes <= 0) {
+        return NextResponse.json(
+          { error: 'Organization credit balance is exhausted. Please top up credits.' },
+          { status: 402 }
+        );
+      }
+    }
+
+    const links = orgCtx ? [] : suggestLinksForQuery(userMessage);
+    if (!orgCtx && isHumanHandoffRequest(userMessage)) {
       const reply = humanHandoffReply(isNepaliText(userMessage));
       await logConciergeEnquiry({
         sessionId,
@@ -812,9 +923,18 @@ export async function POST(req: Request) {
 
     const [llmConfig, additionalKnowledge] = await Promise.all([
       resolveBestLlmConfig(),
-      loadConciergeKnowledge(),
+      orgCtx ? Promise.resolve(orgCtx.knowledgeText) : loadConciergeKnowledge(),
     ]);
-    const systemInstruction = buildConciergeSystemInstruction(additionalKnowledge, false);
+    const systemInstruction = orgCtx
+      ? [
+          `You are the official AI Assistant for ${orgCtx.organizationName}.`,
+          'STRICT LANGUAGE RULE: Understand and reply in the EXACT same language the visitor uses (Nepali, Romanized Nepali, Hindi, English, etc.).',
+          'CHAT STYLE: Be warm, concise (2-4 sentences), and answer using the organization knowledge base below.',
+          additionalKnowledge,
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+      : buildConciergeSystemInstruction(additionalKnowledge, false);
 
     const googleKey =
       llmConfig.apiKey || process.env.GOOGLE_CLOUD_API_KEY || process.env.GEMINI_API_KEY || '';
@@ -855,6 +975,8 @@ export async function POST(req: Request) {
             engineUsed: 'Google Cloud Dialogflow',
             visitorName,
             visitorContact,
+            organizationId,
+            syncToCrm: orgCtx?.syncToCrm,
           });
           return NextResponse.json({
             reply,
@@ -887,6 +1009,8 @@ export async function POST(req: Request) {
           engineUsed: label,
           visitorName,
           visitorContact,
+          organizationId,
+          syncToCrm: orgCtx?.syncToCrm,
         });
         return NextResponse.json({
           reply,
@@ -937,6 +1061,8 @@ export async function POST(req: Request) {
             engineUsed: label,
             visitorName,
             visitorContact,
+            organizationId,
+            syncToCrm: orgCtx?.syncToCrm,
           });
           return NextResponse.json({
             reply: cleanReply,
@@ -950,7 +1076,9 @@ export async function POST(req: Request) {
       }
     }
 
-    const fallback = builtInFallbackReply(userMessage);
+    const fallback = orgCtx
+      ? `नमस्ते! ${orgCtx.organizationName} मा स्वागत छ। कृपया आफ्नो प्रश्न वा फोन नम्बर लेख्नुहोस्, हाम्रो टोलीले तपाईंलाई सहयोग गर्नेछ।`
+      : builtInFallbackReply(userMessage);
     await logConciergeEnquiry({
       sessionId,
       channel: 'CHAT',
@@ -959,6 +1087,8 @@ export async function POST(req: Request) {
       engineUsed: 'Nexus Guided Assistant',
       visitorName,
       visitorContact,
+      organizationId,
+      syncToCrm: orgCtx?.syncToCrm,
     });
     return NextResponse.json({
       reply: fallback,

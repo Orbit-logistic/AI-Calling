@@ -24,9 +24,9 @@ const DEFAULT_MODEL = 'gemini-4-live';
 const DEFAULT_VOICE = 'Kore';
 const READY_TIMEOUT_MS = 8000;
 const FRAME_MS = 20;
-// Buffer ~60 ms of speech before a reply starts, and again after an underrun, so network jitter
-// from the model never turns into choppy audio.
-const PREBUFFER_SAMPLES = 480;
+// Buffer ~40 ms of speech before a reply starts, and again after an underrun, so network jitter
+// from the model never turns into choppy audio while keeping response latency fast.
+const PREBUFFER_SAMPLES = 320;
 const TRANSFER_TAG = /\[TRANSFER:([^\]]+)\]/i;
 
 const TOOL_DECLARATIONS = [
@@ -69,10 +69,10 @@ function readRapidXConfig(env = process.env) {
     model: env.RAPIDX_GEMINI_MODEL || DEFAULT_MODEL,
     voiceName: env.RAPIDX_GEMINI_VOICE || DEFAULT_VOICE,
     languageCode: env.RAPIDX_LANGUAGE_CODE || undefined,
-    silenceDurationMs: parseInt(env.RAPIDX_SILENCE_MS || '500', 10) || 500,
+    silenceDurationMs: parseInt(env.RAPIDX_SILENCE_MS || '350', 10) || 350,
     startSensitivity: sensitivity('START', env.RAPIDX_START_SENSITIVITY, 'LOW'),
     endSensitivity: sensitivity('END', env.RAPIDX_END_SENSITIVITY, 'HIGH'),
-    prefixPaddingMs: parseInt(env.RAPIDX_PREFIX_PADDING_MS || '100', 10) || 100,
+    prefixPaddingMs: parseInt(env.RAPIDX_PREFIX_PADDING_MS || '80', 10) || 80,
     endpoint: env.RAPIDX_LIVE_ENDPOINT || undefined,
   };
 }
