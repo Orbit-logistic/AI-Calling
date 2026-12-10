@@ -89,6 +89,7 @@ async function syncSelectedNodes(
 }
 
 async function getSelectedNodeIds(organizationId: string, data: {
+  botProvider?: string | null;
   aiEngineNodeId?: string;
   sttNodeId?: string;
   ttsNodeId?: string;
@@ -122,12 +123,15 @@ async function getSelectedNodeIds(organizationId: string, data: {
     STT: selectedNodes.stt,
     TTS: selectedNodes.tts,
   };
-  const unresolvedAssignments = (['LLM', 'STT', 'TTS'] as const).filter(
-    (nodeType) =>
-      !(typeof requestedByType[nodeType] === 'string' && requestedByType[nodeType]?.trim()) &&
-      assignedNodes.some((node) => node.nodeType === nodeType) &&
-      !selectedByType[nodeType]
-  );
+  const isRealtime = String(data.botProvider || '').toUpperCase() === 'RAPIDX';
+  const unresolvedAssignments = isRealtime
+    ? []
+    : (['LLM', 'STT', 'TTS'] as const).filter(
+        (nodeType) =>
+          !(typeof requestedByType[nodeType] === 'string' && requestedByType[nodeType]?.trim()) &&
+          assignedNodes.some((node) => node.nodeType === nodeType) &&
+          !selectedByType[nodeType]
+      );
 
   return {
     nodeIds: [selectedNodes.llm, selectedNodes.stt, selectedNodes.tts] as const,
@@ -223,6 +227,14 @@ async function createSipTrunk(request: Request) {
       [resolvedLlmNodeId, resolvedSttNodeId, resolvedTtsNodeId],
       encryptedCreds
     );
+    if (String(data.botProvider || '').toUpperCase() === 'RAPIDX' && (!resolvedSttNodeId || !resolvedTtsNodeId)) {
+      const staleTypes: string[] = [];
+      if (!resolvedSttNodeId) staleTypes.push('STT');
+      if (!resolvedTtsNodeId) staleTypes.push('TTS');
+      await prisma.organizationAiNode.deleteMany({
+        where: { organizationId: data.organizationId, nodeType: { in: staleTypes } },
+      });
+    }
     await notifySipGatewayRegister();
 
     return NextResponse.json({
@@ -360,6 +372,14 @@ async function updateSipTrunk(request: Request) {
       [resolvedLlmNodeId, resolvedSttNodeId, resolvedTtsNodeId],
       encryptedCreds
     );
+    if (String(data.botProvider || '').toUpperCase() === 'RAPIDX' && (!resolvedSttNodeId || !resolvedTtsNodeId)) {
+      const staleTypes: string[] = [];
+      if (!resolvedSttNodeId) staleTypes.push('STT');
+      if (!resolvedTtsNodeId) staleTypes.push('TTS');
+      await prisma.organizationAiNode.deleteMany({
+        where: { organizationId: data.organizationId, nodeType: { in: staleTypes } },
+      });
+    }
     await notifySipGatewayRegister();
 
     return NextResponse.json({

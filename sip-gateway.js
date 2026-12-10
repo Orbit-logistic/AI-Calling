@@ -2166,12 +2166,23 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
             if (transferExt) {
               const msgAfter = `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। कार्यालय समय ${bh.start} देखि ${bh.end} सम्म मात्र हो। तपाईंको कल अफ-आवर डेस्कमा पठाइँदैछ।`;
               callState.history.push({ role: 'agent', text: msgAfter });
+              if (callState.voiceEngine === ENGINES.RAPIDX) {
+                startRapidXEngine(callState, msgAfter);
+                setTimeout(() => {
+                  if (!callState.closed) sendSipRefer(callState, transferExt);
+                }, 7000);
+                return;
+              }
               await speakTextToCall(callState, msgAfter);
               sendSipRefer(callState, transferExt);
               return;
             }
             callState.voicemailMode = true;
-            const vmPrompt = `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। हाल कार्यालय समय समाप्त भएको छ (${bh.start} - ${bh.end})। कृपया आफ्नो सन्देश छोड्नुहोस्।`;
+            const vmPrompt = `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। हाल कार्यालय समय समाप्त भएको छ (${bh.start} - ${bh.end})। कृपया आफ्नो सन्देश छोड्नुहोस् वा आवश्यक जानकारी सोध्नुहोस्।`;
+            if (callState.voiceEngine === ENGINES.RAPIDX) {
+              startRapidXEngine(callState, vmPrompt);
+              return;
+            }
             callState.history.push({ role: 'agent', text: vmPrompt });
             await speakTextToCall(callState, vmPrompt);
             return;
