@@ -37,10 +37,11 @@ interface Organization {
 
 interface GlobalNode {
   id: string;
-  category: string; // 'LLM' | 'STT' | 'TTS'
+  category: string; // 'LLM' | 'STT' | 'TTS' | 'REALTIME'
   providerName: string;
   baseUrl: string;
   modelId: string;
+  voiceId?: string | null;
   isDefault: boolean;
   status: string;
 }
@@ -239,11 +240,12 @@ export function TelephonyClient({
     error?: string;
   } | null>(null);
 
-  const selectableNodes = (category: 'STT' | 'TTS' | 'LLM') =>
+  const selectableNodes = (category: 'STT' | 'TTS' | 'LLM' | 'REALTIME') =>
     getSelectableGlobalNodes(category, globalNodes, currentOrgAssignedNodes);
   const sttNodes = selectableNodes('STT');
   const ttsNodes = selectableNodes('TTS');
   const llmNodes = selectableNodes('LLM');
+  const realtimeNodes = selectableNodes('REALTIME');
 
   useEffect(() => {
     let active = true;
@@ -471,25 +473,38 @@ export function TelephonyClient({
       return getDefaultPresetForProvider(category, provider) || currentId;
     };
 
-    setFormData((prev) => ({
-      ...prev,
-      botProvider: provider,
-      sttNodeId:
-        resolveSelectValueForAssignedNode(
-          currentOrgAssignedNodes.find((node) => node.nodeType === 'STT'),
-          globalNodes
-        ) || pickMatching('STT', sttNodes, prev.sttNodeId),
-      ttsNodeId:
-        resolveSelectValueForAssignedNode(
-          currentOrgAssignedNodes.find((node) => node.nodeType === 'TTS'),
-          globalNodes
-        ) || pickMatching('TTS', ttsNodes, prev.ttsNodeId),
-      aiEngineNodeId:
-        resolveSelectValueForAssignedNode(
-          currentOrgAssignedNodes.find((node) => node.nodeType === 'LLM'),
-          globalNodes
-        ) || pickMatching('LLM', llmNodes, prev.aiEngineNodeId),
-    }));
+    setFormData((prev) => {
+      const assignedRealtimeId = resolveSelectValueForAssignedNode(
+        currentOrgAssignedNodes.find((node) => node.nodeType === 'REALTIME'),
+        globalNodes
+      );
+      const defaultRealtimeId =
+        assignedRealtimeId ||
+        realtimeNodes.find((n) => n.isDefault)?.id ||
+        realtimeNodes[0]?.id ||
+        '';
+
+      return {
+        ...prev,
+        botProvider: provider,
+        sttNodeId:
+          resolveSelectValueForAssignedNode(
+            currentOrgAssignedNodes.find((node) => node.nodeType === 'STT'),
+            globalNodes
+          ) || (isRealtimeBotProvider(provider) ? prev.sttNodeId : pickMatching('STT', sttNodes, prev.sttNodeId)),
+        ttsNodeId:
+          resolveSelectValueForAssignedNode(
+            currentOrgAssignedNodes.find((node) => node.nodeType === 'TTS'),
+            globalNodes
+          ) || (isRealtimeBotProvider(provider) ? prev.ttsNodeId : pickMatching('TTS', ttsNodes, prev.ttsNodeId)),
+        aiEngineNodeId: isRealtimeBotProvider(provider)
+          ? (realtimeNodes.some((n) => n.id === prev.aiEngineNodeId) ? prev.aiEngineNodeId : defaultRealtimeId)
+          : resolveSelectValueForAssignedNode(
+              currentOrgAssignedNodes.find((node) => node.nodeType === 'LLM'),
+              globalNodes
+            ) || pickMatching('LLM', llmNodes, prev.aiEngineNodeId),
+      };
+    });
   };
 
   const handleNodeSelect = (field: 'sttNodeId' | 'ttsNodeId' | 'aiEngineNodeId', nodeId: string) => {
@@ -755,6 +770,13 @@ export function TelephonyClient({
           const sttLabel = getNodeName(trunk.sttNodeId);
           const ttsLabel = getNodeName(trunk.ttsNodeId);
           const llmLabel = getNodeName(trunk.aiEngineNodeId);
+          const isNexusRealtime = isRealtimeBotProvider(trunk.botProvider);
+          const activeRealtimeNode = isNexusRealtime
+            ? globalNodes.find((n) => n.id === trunk.aiEngineNodeId && n.category === 'REALTIME') ||
+              globalNodes.find((n) => n.category === 'REALTIME' && n.isDefault && n.status === 'ACTIVE') ||
+              globalNodes.find((n) => n.category === 'REALTIME' && n.status === 'ACTIVE') ||
+              null
+            : null;
           const isIpTrunk =
             trunk.connectionMode === 'IP_TO_IP_TRUNK_MODE' || trunk.connectionMode === 'IP_TO_IP_TRUNK';
           const didList = getDidList(trunk.didsJson);
@@ -1024,31 +1046,58 @@ export function TelephonyClient({
                       </span>
                     </div>
                     <div className="grid grid-cols-1 gap-2">
-                      {[
-                        {
-                          label: 'STT',
-                          name: sttLabel,
-                          color: 'border-emerald-200 dark:border-emerald-500/20',
-                          labelColor: 'text-emerald-700 dark:text-emerald-300',
-                        },
-                        {
-                          label: 'TTS',
-                          name: ttsLabel,
-                          color: 'border-blue-200 dark:border-blue-500/20',
-                          labelColor: 'text-blue-700 dark:text-blue-300',
-                        },
-                        {
-                          label: 'LLM',
-                          name: llmLabel,
-                          color: 'border-purple-200 dark:border-purple-500/20',
-                          labelColor: 'text-purple-700 dark:text-purple-300',
-                        },
-                      ].map((node) => (
+                      {(isNexusRealtime
+                        ? [
+                            {
+                              label: 'ENGINE',
+                              name: `${activeRealtimeNode?.providerName || 'Nexus engine'}${
+                                activeRealtimeNode?.voiceId ? ` (Voice: ${activeRealtimeNode.voiceId})` : ''
+                              }`,
+                              color: 'border-emerald-200 dark:border-emerald-500/20',
+                              labelColor: 'text-emerald-700 dark:text-emerald-300',
+                            },
+                            {
+                              label: 'PIPELINE',
+                              name: 'All-in-One (STT + LLM + TTS)',
+                              color: 'border-indigo-200 dark:border-indigo-500/20',
+                              labelColor: 'text-indigo-700 dark:text-indigo-300',
+                            },
+                            {
+                              label: 'MODE',
+                              name:
+                                sttLabel || ttsLabel
+                                  ? `Realtime S2S (Fallback: ${[sttLabel, ttsLabel].filter(Boolean).join(' / ')})`
+                                  : 'Realtime Speech-to-Speech (Locked)',
+                              color: 'border-purple-200 dark:border-purple-500/20',
+                              labelColor: 'text-purple-700 dark:text-purple-300',
+                            },
+                          ]
+                        : [
+                            {
+                              label: 'STT',
+                              name: sttLabel,
+                              color: 'border-emerald-200 dark:border-emerald-500/20',
+                              labelColor: 'text-emerald-700 dark:text-emerald-300',
+                            },
+                            {
+                              label: 'TTS',
+                              name: ttsLabel,
+                              color: 'border-blue-200 dark:border-blue-500/20',
+                              labelColor: 'text-blue-700 dark:text-blue-300',
+                            },
+                            {
+                              label: 'LLM',
+                              name: llmLabel,
+                              color: 'border-purple-200 dark:border-purple-500/20',
+                              labelColor: 'text-purple-700 dark:text-purple-300',
+                            },
+                          ]
+                      ).map((node) => (
                         <div
                           key={node.label}
                           className={`flex min-w-0 items-start gap-2 rounded-lg border bg-white/90 px-3 py-2 dark:bg-slate-900/70 ${node.color}`}
                         >
-                          <span className={`w-8 shrink-0 pt-0.5 text-[10px] font-bold uppercase tracking-wide ${node.labelColor}`}>
+                          <span className={`w-14 shrink-0 pt-0.5 text-[10px] font-bold uppercase tracking-wide ${node.labelColor}`}>
                             {node.label}
                           </span>
                           <span className="min-w-0 break-words text-xs font-medium text-slate-700 dark:text-slate-200">
@@ -1304,19 +1353,102 @@ export function TelephonyClient({
                   {isRealtimeBotProvider(formData.botProvider) && (
                     <div
                       data-testid="realtime-engine-note"
-                      className="mb-4 flex items-start gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-xs text-emerald-800 dark:text-emerald-300"
+                      className="mb-4 space-y-3 p-4 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-xs text-emerald-800 dark:text-emerald-300"
                     >
-                      <Info className="w-4 h-4 mt-0.5 shrink-0" />
-                      <span>
-                        {REALTIME_ENGINE_LABEL} answers calls with one live speech-to-speech session: faster replies, more
-                        natural voice and interruptions. Add its key and voice once in AI Engines (Create Global Node,
-                        type {REALTIME_ENGINE_LABEL}). Your other providers stay available, and the STT, TTS and LLM
-                        nodes below are used as the automatic fallback.
-                      </span>
+                      <div className="flex items-start gap-2">
+                        <Info className="w-4 h-4 mt-0.5 shrink-0" />
+                        <span>
+                          <strong>{REALTIME_ENGINE_LABEL} (All-in-One Pipeline):</strong> Handles STT + LLM + TTS in
+                          one live session — no separate STT/TTS/LLM selection needed. Lock your organization directly to
+                          the Nexus Engine node below.
+                        </span>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-emerald-900 dark:text-emerald-200 mb-1 uppercase">
+                          Select Nexus Engine Node (Locked for this Organization)
+                        </label>
+                        <select
+                          value={realtimeNodes.some((n) => n.id === formData.aiEngineNodeId) ? formData.aiEngineNodeId : ''}
+                          onChange={(e) => handleNodeSelect('aiEngineNodeId', e.target.value)}
+                          className="w-full bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-500/30 rounded-lg px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                        >
+                          <option value="">-- Auto-use Default Active Nexus Engine --</option>
+                          {realtimeNodes.map((n) => (
+                            <option key={n.id} value={n.id}>
+                              {n.providerName}
+                              {n.voiceId ? ` · Voice: ${n.voiceId}` : ''}
+                              {n.modelId ? ` · ${n.modelId}` : ''}
+                              {n.isDefault ? ' (Default)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
                   )}
 
                   {/* Global AI Nodes Linking */}
+                  {isRealtimeBotProvider(formData.botProvider) ? (
+                    <details className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-white/10 mb-4">
+                      <summary className="cursor-pointer text-xs font-semibold text-slate-600 dark:text-slate-300 select-none">
+                        Optional: Fallback Cascade Nodes (Google / ElevenLabs STT, TTS, LLM)
+                      </summary>
+                      <div className="mt-3 space-y-3">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">
+                              STT Node
+                            </label>
+                            <select
+                              value={formData.sttNodeId}
+                              onChange={(e) => handleNodeSelect('sttNodeId', e.target.value)}
+                              className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                            >
+                              <option value="">-- None (Nexus Only) --</option>
+                              {sttNodes.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.providerName}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">
+                              TTS Node
+                            </label>
+                            <select
+                              value={formData.ttsNodeId}
+                              onChange={(e) => handleNodeSelect('ttsNodeId', e.target.value)}
+                              className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                            >
+                              <option value="">-- None (Nexus Only) --</option>
+                              {ttsNodes.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.providerName}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">
+                              Fallback LLM Node
+                            </label>
+                            <select
+                              value={llmNodes.some((n) => n.id === formData.aiEngineNodeId) ? formData.aiEngineNodeId : ''}
+                              onChange={(e) => handleNodeSelect('aiEngineNodeId', e.target.value)}
+                              className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                            >
+                              <option value="">-- None (Nexus Only) --</option>
+                              {llmNodes.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.providerName}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    </details>
+                  ) : (
                   <div className="p-4 rounded-xl bg-indigo-50/70 dark:bg-slate-950/60 border border-indigo-200 dark:border-indigo-500/20 mb-4 space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
@@ -1450,6 +1582,7 @@ export function TelephonyClient({
                       </div>
                     )}
                   </div>
+                  )}
 
                   {/* Google Credentials JSON / Service Account Key / API Credentials */}
                   <div className="p-4 rounded-xl bg-gray-50 dark:bg-slate-950/70 border border-slate-200 dark:border-white/10 mb-4 space-y-3">

@@ -67,6 +67,7 @@ export default async function TelephonyConfigPage() {
       providerName: true,
       baseUrl: true,
       modelId: true,
+      voiceId: true,
       isDefault: true,
       status: true,
     },

@@ -71,9 +71,11 @@ async function syncSelectedNodes(
 
   await prisma.organizationAiNode.createMany({
     data: globalNodes.map((node) => {
-      const isGoogle = `${node.providerName} ${node.baseUrl}`.toLowerCase().includes('google') ||
+      const isGoogle = node.category !== 'REALTIME' && (
+        `${node.providerName} ${node.baseUrl}`.toLowerCase().includes('google') ||
         `${node.providerName} ${node.baseUrl}`.toLowerCase().includes('gemini') ||
-        `${node.providerName} ${node.baseUrl}`.toLowerCase().includes('dialogflow');
+        `${node.providerName} ${node.baseUrl}`.toLowerCase().includes('dialogflow')
+      );
       return {
         organizationId,
         nodeType: node.category,
@@ -97,7 +99,7 @@ async function getSelectedNodeIds(organizationId: string, data: {
       select: { nodeType: true, nodeName: true, baseUrl: true, modelId: true },
     }),
     prisma.aIEngineConfig.findMany({
-      where: { category: { in: ['LLM', 'STT', 'TTS'] } },
+      where: { category: { in: ['LLM', 'STT', 'TTS', 'REALTIME'] } },
       select: { id: true, category: true, providerName: true, baseUrl: true, modelId: true },
     }),
   ]);

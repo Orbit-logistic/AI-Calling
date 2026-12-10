@@ -15,7 +15,7 @@ export interface SipNodeSelections {
 }
 
 export function getSelectableGlobalNodes<T extends SelectableGlobalNode>(
-  category: 'LLM' | 'STT' | 'TTS',
+  category: 'LLM' | 'STT' | 'TTS' | 'REALTIME',
   globalNodes: T[],
   assignedNodes: AssignedOrgNodeSummary[]
 ): T[] {
