@@ -1,3 +1,4 @@
+import zlib from 'zlib';
 import { prisma } from '@/lib/db';
 
 export const URGENT_NOTICE_PREFIX = '[URGENT_NOTICE]';
@@ -28,6 +29,142 @@ export interface KnowledgeDocSummary {
   updatedAt: string;
 }
 
+function decodePdfStringLiteral(raw: string): string {
+  const unescaped = raw
+    .replace(/\\n/g, '\n')
+    .replace(/\\r/g, '\r')
+    .replace(/\\t/g, '\t')
+    .replace(/\\([()\\])/g, '$1')
+    .replace(/\\([0-7]{1,3})/g, (_, oct: string) => String.fromCharCode(parseInt(oct, 8)));
+
+  if (unescaped.startsWith('\xfe\xff') && unescaped.length >= 4) {
+    let out = '';
+    for (let i = 2; i + 1 < unescaped.length; i += 2) {
+      out += String.fromCharCode((unescaped.charCodeAt(i) << 8) | unescaped.charCodeAt(i + 1));
+    }
+    return out;
+  }
+  return unescaped;
+}
+
+function extractTextFromPdfStreamText(streamText: string, out: string[]) {
+  // Match both literal strings `(hello)` and hex strings `<00480069>` inside BT..ET text blocks or Tj/TJ
+  const textBlocks = streamText.match(/BT[\s\S]*?ET/g) || [streamText];
+  for (const block of textBlocks) {
+    const literalRegex = /\(((?:\\.|[^()\\])*)\)/g;
+    let m: RegExpExecArray | null = literalRegex.exec(block);
+    while (m !== null && out.length < 4000) {
+      const decoded = decodePdfStringLiteral(m[1])
+        .replace(/[^\x20-\x7E\n\r\t\u0900-\u097F]/g, ' ')
+        .trim();
+      if (decoded.length >= 1) out.push(decoded);
+      m = literalRegex.exec(block);
+    }
+  }
+}
+
+function extractPdfText(buffer: Buffer): string {
+  const latin1 = buffer.toString('latin1');
+  const extracted: string[] = [];
+
+  // 1. Decompress FlateDecode PDF streams using Node's built-in zlib
+  let pos = 0;
+  while (pos < buffer.length && extracted.length < 4000) {
+    const streamIdx = latin1.indexOf('stream', pos);
+    if (streamIdx === -1) break;
+    let dataStart = streamIdx + 6;
+    if (latin1[dataStart] === '\r' && latin1[dataStart + 1] === '\n') dataStart += 2;
+    else if (latin1[dataStart] === '\n' || latin1[dataStart] === '\r') dataStart += 1;
+
+    const endIdx = latin1.indexOf('endstream', dataStart);
+    if (endIdx === -1) break;
+
+    let dataEnd = endIdx;
+    if (latin1[dataEnd - 1] === '\n') dataEnd -= 1;
+    if (latin1[dataEnd - 1] === '\r') dataEnd -= 1;
+
+    if (dataEnd > dataStart) {
+      const slice = buffer.subarray(dataStart, dataEnd);
+      let decodedStream: string | null = null;
+      try {
+        decodedStream = zlib.inflateSync(slice).toString('latin1');
+      } catch {
+        try {
+          decodedStream = zlib.inflateRawSync(slice).toString('latin1');
+        } catch {
+          // Not zlib-compressed (or already plain text stream)
+          if (slice.toString('latin1').includes('BT') && slice.toString('latin1').includes('Tj')) {
+            decodedStream = slice.toString('latin1');
+          }
+        }
+      }
+      if (decodedStream) {
+        extractTextFromPdfStreamText(decodedStream, extracted);
+      }
+    }
+    pos = endIdx + 9;
+  }
+
+  // 2. Fallback: uncompressed literal strings in raw PDF
+  if (extracted.length === 0) {
+    extractTextFromPdfStreamText(latin1, extracted);
+  }
+
+  return extracted.join(' ').replace(/\s+/g, ' ').trim().slice(0, 40000);
+}
+
+function extractZipXmlText(buffer: Buffer): string {
+  const texts: string[] = [];
+  let offset = 0;
+  // Walk ZIP local file headers (PK\x03\x04)
+  while (offset + 30 <= buffer.length && texts.length < 200) {
+    if (buffer.readUInt32LE(offset) !== 0x04034b50) break;
+    const compression = buffer.readUInt16LE(offset + 8);
+    const compressedSize = buffer.readUInt32LE(offset + 18);
+    const fileNameLen = buffer.readUInt16LE(offset + 26);
+    const extraLen = buffer.readUInt16LE(offset + 28);
+    const nameStart = offset + 30;
+    const dataStart = nameStart + fileNameLen + extraLen;
+    const fileName = buffer.subarray(nameStart, nameStart + fileNameLen).toString('utf8').toLowerCase();
+
+    if (compressedSize > 0 && dataStart + compressedSize <= buffer.length) {
+      const isTextXml =
+        fileName.endsWith('word/document.xml') ||
+        fileName.endsWith('xl/sharedstrings.xml') ||
+        (fileName.startsWith('xl/worksheets/') && fileName.endsWith('.xml'));
+      if (isTextXml) {
+        const rawSlice = buffer.subarray(dataStart, dataStart + compressedSize);
+        let xml = '';
+        try {
+          xml =
+            compression === 8
+              ? zlib.inflateRawSync(rawSlice).toString('utf8')
+              : compression === 0
+                ? rawSlice.toString('utf8')
+                : '';
+        } catch {
+          xml = '';
+        }
+        if (xml) {
+          const clean = xml
+            .replace(/<w:p\b[^>]*>/g, '\n')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/[ \t]{2,}/g, ' ')
+            .trim();
+          if (clean) texts.push(clean);
+        }
+      }
+      offset = dataStart + compressedSize;
+    } else {
+      break;
+    }
+  }
+  return texts.join('\n').trim().slice(0, 40000);
+}
+
 export function extractReadableFileText(fileName: string, buffer: Buffer): string {
   const lower = fileName.toLowerCase();
   const rawUtf8 = buffer.toString('utf8');
@@ -44,23 +181,21 @@ export function extractReadableFileText(fileName: string, buffer: Buffer): strin
     return rawUtf8.replace(/\u0000/g, '').trim().slice(0, 60000);
   }
 
-  // Fallback for PDF / DOC / DOCX binary streams: extract clean printable text sequences
-  const latin1 = buffer.toString('latin1');
   if (lower.endsWith('.pdf')) {
-    const literalMatches: string[] = [];
-    const regex = /\(([^()\\]{2,200})\)/g;
-    let m: RegExpExecArray | null = regex.exec(latin1);
-    while (m !== null && literalMatches.length < 600) {
-      const cleaned = m[1].replace(/[^\x20-\x7E\u0900-\u097F\s]/g, ' ').trim();
-      if (cleaned.length >= 3) literalMatches.push(cleaned);
-      m = regex.exec(latin1);
-    }
-    if (literalMatches.length > 0) {
-      return literalMatches.join(' ').replace(/\s+/g, ' ').trim().slice(0, 40000);
+    const pdfText = extractPdfText(buffer);
+    if (pdfText.length >= 10) {
+      return pdfText;
     }
   }
 
-  // Generic UTF-8 readable segment extraction (supports DOCX XML text / Nepali text / ASCII text)
+  if (lower.endsWith('.docx') || lower.endsWith('.xlsx')) {
+    const zipText = extractZipXmlText(buffer);
+    if (zipText.length >= 10) {
+      return zipText;
+    }
+  }
+
+  // Generic UTF-8 readable segment extraction
   const stripped = rawUtf8
     .replace(/<[^>]+>/g, ' ')
     .replace(/[^\x20-\x7E\n\r\t\u0900-\u097F]/g, ' ')
