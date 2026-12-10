@@ -103,6 +103,7 @@ export interface VisitorConciergeWidgetProps {
   initialTitle?: string;
   initialWelcome?: string;
   embedded?: boolean;
+  avatarSrc?: string;
 }
 
 export function VisitorConciergeWidget({
@@ -111,7 +112,10 @@ export function VisitorConciergeWidget({
   initialTitle,
   initialWelcome,
   embedded = false,
+  avatarSrc,
 }: VisitorConciergeWidgetProps = {}) {
+  const resolvedAvatarSrc =
+    avatarSrc || (organizationId ? '/images/nepali-ai-avatar.svg' : '/images/nexus-concierge-avatar.jpg');
   const [minimized, setMinimized] = useState(!embedded);
   const [view, setView] = useState<WidgetView>('launcher');
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -627,10 +631,11 @@ export function VisitorConciergeWidget({
         >
           <span className="relative w-10 h-10 rounded-full overflow-hidden border border-white/60 shrink-0">
             <Image
-              src="/images/nexus-concierge-avatar.jpg"
-              alt="Nexus AI Advisor"
+              src={resolvedAvatarSrc}
+              alt={organizationName ? `${organizationName} AI Assistant` : 'Nexus AI Advisor'}
               fill
               sizes="40px"
+              unoptimized={resolvedAvatarSrc.endsWith('.svg')}
               className="object-cover"
             />
           </span>
@@ -675,10 +680,11 @@ export function VisitorConciergeWidget({
             {/* Portrait Visual */}
             <div className="relative h-36 w-full overflow-hidden">
               <Image
-                src="/images/nexus-concierge-avatar.jpg"
-                alt="Nexus AI Advisor"
+                src={resolvedAvatarSrc}
+                alt={organizationName ? `${organizationName} AI Assistant` : 'Nexus AI Advisor'}
                 fill
                 sizes="240px"
+                unoptimized={resolvedAvatarSrc.endsWith('.svg')}
                 className="object-cover object-top"
               />
               <div
@@ -742,10 +748,11 @@ export function VisitorConciergeWidget({
                 </button>
                 <div className="relative w-8 h-8 rounded-full overflow-hidden border border-purple-300/60 shrink-0">
                   <Image
-                    src="/images/nexus-concierge-avatar.jpg"
-                    alt="Nexus AI Advisor"
+                    src={resolvedAvatarSrc}
+                    alt={organizationName ? `${organizationName} AI Assistant` : 'Nexus AI Advisor'}
                     fill
                     sizes="32px"
+                    unoptimized={resolvedAvatarSrc.endsWith('.svg')}
                     className="object-cover"
                   />
                 </div>
