@@ -23,6 +23,7 @@ export default async function EmbeddedOrgWidgetPage({
 
   return (
     <div className="min-h-screen bg-transparent">
+      <style>{`html, body { background: transparent !important; background-image: none !important; }`}</style>
       <VisitorConciergeWidget
         organizationId={ctx.organizationId}
         organizationName={ctx.organizationName}

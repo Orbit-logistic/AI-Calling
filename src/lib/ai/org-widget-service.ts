@@ -48,7 +48,7 @@ export async function loadOrgWidgetContext(organizationId: string): Promise<OrgW
   ]);
 
   const cfg = (chatbotFeature?.configData as Record<string, unknown> | null) || {};
-  const enabled = chatbotFeature?.isEnabledByAdmin ?? true;
+  const enabled = org.isActive && cfg.widgetEnabled !== false;
   const widgetTitle =
     (typeof cfg.widgetTitle === 'string' && cfg.widgetTitle.trim()) ||
     `${org.name} AI Assistant`;
