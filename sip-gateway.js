@@ -1083,6 +1083,94 @@ async function finalizeCallRecord(callState, prismaClient = prisma) {
     });
     console.log(`[DB] Saved Call Summary & Transcript for ${callState.callId} (${durationSeconds}s)`);
 
+    // Automatic Round-up Call Minute & Balance Deduction (per-org custom Rs/min rate)
+    const hadAiConversation =
+      durationSeconds > 0 &&
+      (Number(callState.rtpPacketsOut) > 0 || (Array.isArray(callState.history) && callState.history.length > 0));
+    if (
+      hadAiConversation &&
+      callState.organizationId &&
+      callState.dbCallId &&
+      prismaClient?.organizationBalance &&
+      prismaClient?.usageRecord
+    ) {
+      try {
+        const alreadyBilled = await prismaClient.usageRecord.findFirst({
+          where: { callId: callState.dbCallId },
+          select: { id: true },
+        });
+        if (!alreadyBilled) {
+          const billedMinutes = Math.max(1, Math.ceil(durationSeconds / 60));
+          const [activePkg, billingCfg, currentBal] = await Promise.all([
+            prismaClient.packageAssignment?.findFirst
+              ? prismaClient.packageAssignment.findFirst({
+                  where: { organizationId: callState.organizationId, status: 'ACTIVE' },
+                  orderBy: { purchasedAt: 'desc' },
+                  select: { ratePerMinuteAtPurchase: true },
+                })
+              : null,
+            prismaClient.billingConfig?.findFirst
+              ? prismaClient.billingConfig.findFirst({ select: { customerPricePerMinute: true } })
+              : null,
+            prismaClient.organizationBalance.findUnique({
+              where: { organizationId: callState.organizationId },
+              select: { remainingMinutes: true },
+            }),
+          ]);
+          const ratePerMin =
+            (activePkg?.ratePerMinuteAtPurchase && activePkg.ratePerMinuteAtPurchase > 0
+              ? activePkg.ratePerMinuteAtPurchase
+              : null) ??
+            billingCfg?.customerPricePerMinute ??
+            8;
+          const prevRemaining = currentBal?.remainingMinutes ?? 0;
+          const deductAmount = Math.min(prevRemaining, billedMinutes);
+          const nextRemaining = Math.max(0, prevRemaining - billedMinutes);
+          const costAmount = Number((billedMinutes * ratePerMin).toFixed(2));
+
+          if (deductAmount > 0 && prismaClient.organizationBalance.updateMany) {
+            await prismaClient.organizationBalance.updateMany({
+              where: { organizationId: callState.organizationId, remainingMinutes: { gte: deductAmount } },
+              data: { remainingMinutes: { decrement: deductAmount } },
+            });
+          } else if (prevRemaining > 0 && prismaClient.organizationBalance.update) {
+            await prismaClient.organizationBalance.update({
+              where: { organizationId: callState.organizationId },
+              data: { remainingMinutes: 0 },
+            });
+          }
+
+          await prismaClient.usageRecord.create({
+            data: {
+              organizationId: callState.organizationId,
+              callId: callState.dbCallId,
+              billableMinutes: billedMinutes,
+              providerCost: 0,
+              customerPrice: costAmount,
+            },
+          });
+
+          if (prismaClient.billingTransaction?.create) {
+            await prismaClient.billingTransaction.create({
+              data: {
+                organizationId: callState.organizationId,
+                type: 'DEDUCTION',
+                minutes: -billedMinutes,
+                balanceAfter: nextRemaining,
+                description: `AI Voice Call (${durationSeconds}s -> ${billedMinutes} min @ Rs ${ratePerMin}/min)`,
+                referenceId: callState.dbCallId,
+              },
+            });
+          }
+          console.log(
+            `[BILLING] Deducted ${billedMinutes} min (Rs ${costAmount}) for ${callState.organizationId}; remaining: ${nextRemaining} min`
+          );
+        }
+      } catch (billErr) {
+        console.error('[BILLING] Failed to deduct call minutes:', billErr.message);
+      }
+    }
+
     // AI Auto-CRM Sync: Contact + Call Note + Automatic Support Ticket
     if (callState.organizationId && callState.callerId && callState.callerId !== 'Unknown') {
       const cleanDigits = String(callState.callerId).replace(/\D/g, '');

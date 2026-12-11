@@ -95,6 +95,29 @@ export async function deductOrgWidgetCredits(
 
   if (updated.count === 0) return false;
 
+  const [activePkg, billingCfg] = await Promise.all([
+    prisma.packageAssignment?.findFirst
+      ? prisma.packageAssignment
+          .findFirst({
+            where: { organizationId, status: 'ACTIVE' },
+            orderBy: { purchasedAt: 'desc' },
+            select: { ratePerMinuteAtPurchase: true },
+          })
+          .catch(() => null)
+      : Promise.resolve(null),
+    prisma.billingConfig?.findFirst
+      ? prisma.billingConfig
+          .findFirst({ select: { customerPricePerMinute: true } })
+          .catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  const orgRate =
+    (activePkg?.ratePerMinuteAtPurchase && activePkg.ratePerMinuteAtPurchase > 0
+      ? activePkg.ratePerMinuteAtPurchase
+      : null) ??
+    billingCfg?.customerPricePerMinute ??
+    8;
+
   await prisma.usageRecord
     .create({
       data: {
@@ -102,7 +125,7 @@ export async function deductOrgWidgetCredits(
         callId: callId || null,
         billableMinutes: 1,
         providerCost: 0,
-        customerPrice: 8,
+        customerPrice: orgRate,
       },
     })
     .catch((err) => {

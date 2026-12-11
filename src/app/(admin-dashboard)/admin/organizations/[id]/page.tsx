@@ -5,8 +5,9 @@ import { getOrganizationEntitlements, NEXUS_MODULES } from "@/lib/billing/entitl
 import { prisma } from "@/lib/db";
 import AdjustBalanceClient from "./AdjustBalanceClient";
 import OrgEntitlementsClient from "./OrgEntitlementsClient";
+import OrgUsersAccessClient from "./OrgUsersAccessClient";
 import OrgWidgetEmbedClient from "./OrgWidgetEmbedClient";
-import { Database, Phone, Link2, UserCircle, Users } from "lucide-react";
+import { Database, Phone, Link2, UserCircle } from "lucide-react";
 
 export default async function OrgDetailPage(props: { params: Promise<{ id: string }> }) {
   await requireSuperAdmin();
@@ -25,7 +26,17 @@ export default async function OrgDetailPage(props: { params: Promise<{ id: strin
 
   if (!org) return <div>Org not found</div>;
 
-  const [sipMappings, sipTrunks, orgUsers, clientDetails, entitlements, reqHeaders] = await Promise.all([
+  const [
+    sipMappings,
+    sipTrunks,
+    orgUsers,
+    clientDetails,
+    entitlements,
+    usageSummary,
+    addedSummary,
+    billingConfig,
+    reqHeaders,
+  ] = await Promise.all([
     prisma.phoneNumberMapping.findMany({
       where: { organizationId: org.id },
     }),
@@ -63,8 +74,32 @@ export default async function OrgDetailPage(props: { params: Promise<{ id: strin
       orderBy: { createdAt: "desc" },
     }),
     getOrganizationEntitlements(org.id),
+    prisma.usageRecord.aggregate({
+      where: { organizationId: org.id },
+      _sum: { billableMinutes: true, customerPrice: true },
+    }),
+    prisma.billingTransaction.aggregate({
+      where: { organizationId: org.id, minutes: { gt: 0 } },
+      _sum: { minutes: true },
+    }),
+    prisma.billingConfig.findFirst(),
     headers(),
   ]);
+
+  const activePackage = org.packageAssignments.find((p) => p.status === "ACTIVE") || org.packageAssignments[0];
+  const ratePerMinute = activePackage?.ratePerMinuteAtPurchase || billingConfig?.customerPricePerMinute || 8;
+  const remainingMinutes = org.organizationBalance?.remainingMinutes ?? 0;
+  const totalUsedMinutes = usageSummary?._sum?.billableMinutes ?? 0;
+  const totalUsedCost = usageSummary?._sum?.customerPrice ?? totalUsedMinutes * ratePerMinute;
+  const totalAllocatedMinutes = Math.max(
+    addedSummary?._sum?.minutes ?? 0,
+    remainingMinutes + totalUsedMinutes
+  );
+  const serializedUsers = orgUsers.map((u) => ({
+    ...u,
+    createdAt: u.createdAt.toISOString(),
+  }));
+  const modulesCatalogForUsers = NEXUS_MODULES.map((m) => ({ slug: m.slug, name: m.label }));
 
   const proto = reqHeaders.get("x-forwarded-proto") || "https";
   const host = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
@@ -115,75 +150,43 @@ export default async function OrgDetailPage(props: { params: Promise<{ id: strin
         </div>
       )}
 
-      <div className="bg-white p-6 rounded shadow border">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-xl font-bold flex items-center gap-2">
-            <Users className="h-5 w-5 text-indigo-600" />
-            Organization Users &amp; Team Members ({orgUsers.length})
-          </h2>
-        </div>
-        {orgUsers.length === 0 ? (
-          <p className="text-gray-500 text-sm">No users assigned to this organization yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left border-collapse">
-              <thead>
-                <tr className="border-b bg-gray-50 text-xs uppercase text-gray-500">
-                  <th className="py-2.5 px-3">Name</th>
-                  <th className="py-2.5 px-3">Email</th>
-                  <th className="py-2.5 px-3">Phone</th>
-                  <th className="py-2.5 px-3">Role</th>
-                  <th className="py-2.5 px-3">Title / Dept</th>
-                  <th className="py-2.5 px-3">Access</th>
-                  <th className="py-2.5 px-3">Joined</th>
-                </tr>
-              </thead>
-              <tbody>
-                {orgUsers.map((u) => (
-                  <tr key={u.id} className="border-b last:border-0 hover:bg-gray-50/70">
-                    <td className="py-2.5 px-3 font-medium text-gray-900">{u.name || "—"}</td>
-                    <td className="py-2.5 px-3 text-gray-700">{u.email}</td>
-                    <td className="py-2.5 px-3 text-gray-700">{u.phone || "—"}</td>
-                    <td className="py-2.5 px-3">
-                      <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700">
-                        {u.role}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-gray-600">
-                      {[u.jobTitle, u.department].filter(Boolean).join(" · ") || "—"}
-                    </td>
-                    <td className="py-2.5 px-3 text-xs">
-                      {u.restrictModules ? (
-                        <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-medium">
-                          Restricted ({u.allowedModules.length} modules)
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium">
-                          Full Access
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-xs text-gray-500">
-                      {new Date(u.createdAt).toLocaleDateString()}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      <OrgUsersAccessClient
+        initialUsers={serializedUsers}
+        modulesCatalog={modulesCatalogForUsers}
+      />
 
       <OrgWidgetEmbedClient orgId={org.id} orgName={org.name} origin={origin} />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
         <div className="bg-white p-6 rounded shadow border">
-          <h2 className="text-xl font-bold mb-4 flex items-center gap-2"><Database className="h-5 w-5 text-indigo-600"/> Balance & Credits</h2>
-          <p className="text-gray-600">Remaining Minutes:</p>
-          <p className="text-3xl font-bold text-gray-900 mt-2">{org.organizationBalance?.remainingMinutes || 0} <span className="text-sm font-normal text-gray-500">mins</span></p>
-          <div className="mt-6 pt-6 border-t border-gray-100">
-            <h3 className="font-semibold text-gray-700 mb-2">Adjust Balance</h3>
-            <AdjustBalanceClient orgId={org.id} />
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-xl font-bold flex items-center gap-2"><Database className="h-5 w-5 text-indigo-600"/> Balance &amp; Credits</h2>
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">
+              Rs {ratePerMinute}/min
+            </span>
+          </div>
+          <p className="text-gray-600 text-sm">Remaining Balance:</p>
+          <p className="text-3xl font-bold text-gray-900 mt-1">
+            {remainingMinutes.toLocaleString()} <span className="text-sm font-normal text-gray-500">mins</span>
+            <span className="ml-2 text-sm font-semibold text-indigo-700">
+              (Rs {(remainingMinutes * ratePerMinute).toLocaleString()})
+            </span>
+          </p>
+          <div className="mt-4 grid grid-cols-2 gap-2 text-xs bg-gray-50 p-3 rounded border">
+            <div>
+              <span className="text-gray-500 block">Total Allocated</span>
+              <span className="font-bold text-gray-900">{totalAllocatedMinutes.toLocaleString()} mins</span>
+            </div>
+            <div>
+              <span className="text-gray-500 block">Total Used (Calls/Widget)</span>
+              <span className="font-bold text-rose-700">
+                {totalUsedMinutes.toLocaleString()} mins (Rs {totalUsedCost.toLocaleString()})
+              </span>
+            </div>
+          </div>
+          <div className="mt-5 pt-5 border-t border-gray-100">
+            <h3 className="font-semibold text-gray-700 mb-2 text-sm">Adjust Balance &amp; Per-Minute Rate</h3>
+            <AdjustBalanceClient orgId={org.id} initialRate={ratePerMinute} />
           </div>
         </div>
 

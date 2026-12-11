@@ -11,7 +11,7 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
     const body = await req.json();
     
     // Only allow updating specific fields
-    const { role, organizationId, name, phone } = body;
+    const { role, organizationId, name, phone, restrictModules, allowedModules } = body;
     
     const user = await prisma.user.update({
       where: { id },
@@ -20,12 +20,15 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
         ...(organizationId !== undefined && { organizationId }),
         ...(name && { name }),
         ...(phone && { phone }),
+        ...(typeof restrictModules === 'boolean' && { restrictModules }),
+        ...(Array.isArray(allowedModules) && { allowedModules }),
       }
     });
 
     return NextResponse.json({ success: true, user });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Request failed';
+    return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }
 
@@ -40,7 +43,8 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     });
 
     return NextResponse.json({ success: true });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Request failed';
+    return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }

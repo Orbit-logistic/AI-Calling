@@ -27,7 +27,7 @@ async function getBillingSummaryHandler() {
 
   return NextResponse.json({
     remainingMinutes: balance?.remainingMinutes || 0,
-    ratePerMinute: billingConfig?.customerPricePerMinute || 8,
+    ratePerMinute: activeAssignments[0]?.ratePerMinuteAtPurchase || billingConfig?.customerPricePerMinute || 8,
     activeAssignments,
     recentUsage,
   });

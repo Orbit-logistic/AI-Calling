@@ -55,7 +55,7 @@ export async function GET() {
     return NextResponse.json({
       org,
       remainingMinutes: balance?.remainingMinutes ?? 0,
-      ratePerMinute: billingConfig?.customerPricePerMinute || 8,
+      ratePerMinute: activeAssignment?.ratePerMinuteAtPurchase || billingConfig?.customerPricePerMinute || 8,
       activeAssignment,
       planRequest: latestEvent
         ? {
