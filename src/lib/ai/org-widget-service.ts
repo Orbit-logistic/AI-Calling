@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db';
+import { buildOrganizationKnowledgeContext } from '@/lib/knowledge/urgentNotice';
 
 export interface OrgWidgetContext {
   organizationId: string;
@@ -25,7 +26,7 @@ export async function loadOrgWidgetContext(organizationId: string): Promise<OrgW
   });
   if (!org || !org.isActive) return null;
 
-  const [chatbotFeature, kbEntries, primaryAgent] = await Promise.all([
+  const [chatbotFeature, kbContext, primaryAgent] = await Promise.all([
     prisma.featureConfiguration.findUnique({
       where: {
         organizationId_featureKey: {
@@ -34,12 +35,7 @@ export async function loadOrgWidgetContext(organizationId: string): Promise<OrgW
         },
       },
     }),
-    prisma.knowledgeBase.findMany({
-      where: { organizationId },
-      orderBy: { updatedAt: 'desc' },
-      take: 15,
-      select: { name: true, content: true },
-    }),
+    buildOrganizationKnowledgeContext(organizationId),
     prisma.aIAgent.findFirst({
       where: { organizationId },
       orderBy: { updatedAt: 'desc' },
@@ -61,11 +57,8 @@ export async function loadOrgWidgetContext(organizationId: string): Promise<OrgW
   if (primaryAgent?.systemPrompt) {
     knowledgeParts.push(`ORGANIZATION AGENT INSTRUCTIONS (${org.name}):\n${primaryAgent.systemPrompt}`);
   }
-  if (kbEntries.length > 0) {
-    knowledgeParts.push(
-      `ORGANIZATION KNOWLEDGE BASE (${org.name}):\n` +
-        kbEntries.map((k) => `[${k.name}]\n${k.content}`).join('\n\n')
-    );
+  if (kbContext.contextText) {
+    knowledgeParts.push(kbContext.contextText);
   }
 
   return {

@@ -1,5 +1,6 @@
 import zlib from 'zlib';
 import { prisma } from '@/lib/db';
+import { scrapeWebsiteToKnowledge } from '@/lib/knowledge/webScraper';
 
 export const URGENT_NOTICE_PREFIX = '[URGENT_NOTICE]';
 export const FILE_DOC_PREFIX = '[FILE]';
@@ -311,6 +312,47 @@ export async function buildOrganizationKnowledgeContext(organizationId: string):
       updatedAt: true,
     },
   });
+
+  // Auto-hydrate any [WEB] / [URL source] entries that only have a placeholder URL or are >30m stale
+  const THIRTY_MINS_MS = 30 * 60 * 1000;
+  for (const r of rows) {
+    const isWebDoc = r.name.startsWith(WEB_DOC_PREFIX) || r.content.startsWith('[URL source]');
+    if (!isWebDoc) continue;
+    const isPlaceholder =
+      r.content.startsWith('Indexed website source URL:') ||
+      r.content.startsWith('[URL source]') ||
+      r.content.trim().length < 220;
+    const isStale = Date.now() - r.updatedAt.getTime() > THIRTY_MINS_MS;
+    if (!isPlaceholder && !isStale) continue;
+
+    const rawUrl = r.name.startsWith(WEB_DOC_PREFIX)
+      ? r.name.slice(WEB_DOC_PREFIX.length).trim()
+      : r.content.replace(/^\[URL source\]\s*/i, '').trim();
+    if (!/^https?:\/\/|^[a-z0-9.-]+\.[a-z]{2,}/i.test(rawUrl)) continue;
+
+    if (isPlaceholder) {
+      const scraped = await scrapeWebsiteToKnowledge(rawUrl).catch(() => null);
+      if (scraped?.ok) {
+        r.content = scraped.content;
+        await prisma.knowledgeBase
+          .update({ where: { id: r.id }, data: { content: scraped.content } })
+          .catch(() => {});
+      }
+    } else if (isStale) {
+      // Refresh stale website content in background so live queries never block
+      void scrapeWebsiteToKnowledge(rawUrl)
+        .then((scraped) => {
+          if (scraped.ok) {
+            return prisma.knowledgeBase.update({
+              where: { id: r.id },
+              data: { content: scraped.content },
+            });
+          }
+          return null;
+        })
+        .catch(() => {});
+    }
+  }
 
   const urgentRows = rows.filter((r) => r.name.startsWith(URGENT_NOTICE_PREFIX));
   const regularRows = rows.filter((r) => !r.name.startsWith(URGENT_NOTICE_PREFIX));

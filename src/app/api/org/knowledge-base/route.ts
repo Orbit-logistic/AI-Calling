@@ -13,6 +13,7 @@ import {
   URGENT_NOTICE_PREFIX,
   WEB_DOC_PREFIX,
 } from '@/lib/knowledge/urgentNotice';
+import { scrapeWebsiteToKnowledge } from '@/lib/knowledge/webScraper';
 
 async function getKnowledgeBaseHandler() {
   const { user, organizationId } = await requireOrganizationMember();
@@ -206,34 +207,29 @@ async function createOrUpdateKnowledgeBaseHandler(req: Request) {
     }
 
     let fetchedText = textContent;
-    if (!fetchedText && /^https?:\/\//i.test(cleanUrl)) {
-      try {
-        const res = await fetch(cleanUrl, { signal: AbortSignal.timeout(5000) });
-        if (res.ok) {
-          const html = await res.text();
-          fetchedText = html
-            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-            .replace(/<[^>]+>/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim()
-            .slice(0, 20000);
-        }
-      } catch {
-        // Store reference URL cleanly if site is unreachable
-      }
+    let finalUrl = cleanUrl;
+    let pagesScraped = 0;
+    if (!fetchedText) {
+      const scraped = await scrapeWebsiteToKnowledge(cleanUrl);
+      finalUrl = scraped.url;
+      fetchedText = scraped.content;
+      pagesScraped = scraped.pagesScraped;
     }
 
     const created = await prisma.knowledgeBase.create({
       data: {
         organizationId,
-        name: `${WEB_DOC_PREFIX} ${cleanUrl}`,
-        content: fetchedText || `Indexed website source URL: ${cleanUrl}`,
+        name: `${WEB_DOC_PREFIX} ${finalUrl}`,
+        content: fetchedText || `Indexed website source URL: ${finalUrl}`,
       },
     });
     return NextResponse.json({
       success: true,
-      message: 'Website source indexed into Knowledge Base.',
+      pagesScraped,
+      message:
+        pagesScraped > 0
+          ? `Website indexed (${pagesScraped} page${pagesScraped === 1 ? '' : 's'} scraped into Knowledge Base).`
+          : 'Website URL saved, but the site did not return readable HTML text.',
       document: classifyKnowledgeDoc(created),
     });
   }
