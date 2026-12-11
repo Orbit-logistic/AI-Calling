@@ -14,6 +14,16 @@ import {
   WEB_DOC_PREFIX,
 } from '@/lib/knowledge/urgentNotice';
 import { scrapeWebsiteToKnowledge } from '@/lib/knowledge/webScraper';
+import {
+  buildCalendarEventsKbContent,
+  buildOfficeHoursKbContent,
+  CALENDAR_EVENTS_PREFIX,
+  type CalendarEventItem,
+  type DaySchedule,
+  OFFICE_HOURS_PREFIX,
+  parseCalendarEventsFromKbContent,
+  parseOfficeHoursFromKbContent,
+} from '@/lib/knowledge/nepaliCalendar';
 
 async function getKnowledgeBaseHandler() {
   const { user, organizationId } = await requireOrganizationMember();
@@ -42,11 +52,15 @@ async function getKnowledgeBaseHandler() {
 
   const urgentRow = items.find((item) => item.name.startsWith(URGENT_NOTICE_PREFIX));
   const urgentNotice = urgentRow ? parseUrgentNoticeRecord(urgentRow) : null;
+  const officeHoursRow = items.find((item) => item.name.startsWith(OFFICE_HOURS_PREFIX));
+  const calendarRow = items.find((item) => item.name.startsWith(CALENDAR_EVENTS_PREFIX));
   const documents = items.map(classifyKnowledgeDoc);
 
   return NextResponse.json({
     data: items,
     urgentNotice,
+    officeHours: parseOfficeHoursFromKbContent(officeHoursRow?.content),
+    calendarEvents: parseCalendarEventsFromKbContent(calendarRow?.content),
     documents,
     voiceProfile: voiceProfileFromRecord(voiceSettings),
     canEditVoiceProfile: user.role === Role.ORGANIZATION_ADMIN,
@@ -71,6 +85,8 @@ async function createOrUpdateKnowledgeBaseHandler(req: Request) {
   let attachmentName: string | null = null;
   let attachmentText: string | null = null;
   let clearAttachment = false;
+  let schedulePayload: DaySchedule[] | null = null;
+  let eventsPayload: CalendarEventItem[] | null = null;
 
   if (contentType.includes('multipart/form-data')) {
     const form = await req.formData();
@@ -101,6 +117,8 @@ async function createOrUpdateKnowledgeBaseHandler(req: Request) {
       attachmentName?: string | null;
       attachmentText?: string | null;
       clearAttachment?: boolean;
+      schedule?: DaySchedule[];
+      events?: CalendarEventItem[];
     };
 
     kind = String(body.kind || 'CUSTOM').toUpperCase();
@@ -112,6 +130,8 @@ async function createOrUpdateKnowledgeBaseHandler(req: Request) {
     attachmentName = body.attachmentName || null;
     attachmentText = body.attachmentText || null;
     clearAttachment = Boolean(body.clearAttachment);
+    schedulePayload = Array.isArray(body.schedule) ? body.schedule : null;
+    eventsPayload = Array.isArray(body.events) ? body.events : null;
   }
 
   if (kind === 'VOICE_PROFILE') {
@@ -250,6 +270,62 @@ async function createOrUpdateKnowledgeBaseHandler(req: Request) {
       success: true,
       message: 'Q&A pair added to Knowledge Base.',
       document: classifyKnowledgeDoc(created),
+    });
+  }
+
+  // 4b. OFFICE OPEN/CLOSE HOURS (Sunday - Saturday) synced to Knowledge Base + BUSINESS_HOURS
+  if (kind === 'OFFICE_HOURS') {
+    if (!schedulePayload || schedulePayload.length !== 7) {
+      return NextResponse.json({ error: 'Valid 7-day schedule is required' }, { status: 400 });
+    }
+    const existing = await prisma.knowledgeBase.findFirst({
+      where: { organizationId, name: { startsWith: OFFICE_HOURS_PREFIX } },
+      orderBy: { updatedAt: 'desc' },
+    });
+    const recordName = `${OFFICE_HOURS_PREFIX} Office Opening & Closing Hours`;
+    const content = buildOfficeHoursKbContent(schedulePayload);
+    const saved = existing
+      ? await prisma.knowledgeBase.update({
+          where: { id: existing.id },
+          data: { name: recordName, content },
+        })
+      : await prisma.knowledgeBase.create({
+          data: { organizationId, name: recordName, content },
+        });
+
+    return NextResponse.json({
+      success: true,
+      message: 'Office hours saved and synced to AI Knowledge Base.',
+      officeHours: schedulePayload,
+      document: classifyKnowledgeDoc(saved),
+    });
+  }
+
+  // 4c. CALENDAR HOLIDAYS & EVENTS (AD / BS) synced to Knowledge Base
+  if (kind === 'CALENDAR_EVENTS') {
+    if (!eventsPayload) {
+      return NextResponse.json({ error: 'Events list is required' }, { status: 400 });
+    }
+    const existing = await prisma.knowledgeBase.findFirst({
+      where: { organizationId, name: { startsWith: CALENDAR_EVENTS_PREFIX } },
+      orderBy: { updatedAt: 'desc' },
+    });
+    const recordName = `${CALENDAR_EVENTS_PREFIX} Office Holidays & Events Calendar`;
+    const content = buildCalendarEventsKbContent(eventsPayload);
+    const saved = existing
+      ? await prisma.knowledgeBase.update({
+          where: { id: existing.id },
+          data: { name: recordName, content },
+        })
+      : await prisma.knowledgeBase.create({
+          data: { organizationId, name: recordName, content },
+        });
+
+    return NextResponse.json({
+      success: true,
+      message: 'Calendar holidays & events synced to AI Knowledge Base.',
+      calendarEvents: eventsPayload,
+      document: classifyKnowledgeDoc(saved),
     });
   }
 

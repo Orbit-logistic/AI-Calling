@@ -18,7 +18,13 @@ import {
   X,
 } from 'lucide-react';
 import VoiceCharacterSettings from '@/components/VoiceCharacterSettings';
+import { OfficeScheduleAndCalendar } from '@/components/knowledge/OfficeScheduleAndCalendar';
 import { normalizeVoiceProfile, type VoiceProfile } from '@/lib/ai/voice-profile';
+import {
+  type CalendarEventItem,
+  type DaySchedule,
+  DEFAULT_OFFICE_HOURS,
+} from '@/lib/knowledge/nepaliCalendar';
 
 interface UrgentNoticeState {
   id: string;
@@ -74,6 +80,9 @@ export default function KnowledgeBasePage() {
 
   // Indexed Docs + Status
   const [documents, setDocuments] = useState<KnowledgeDocItem[]>([]);
+  const [officeHours, setOfficeHours] = useState<DaySchedule[]>(DEFAULT_OFFICE_HOURS);
+  const [calendarEvents, setCalendarEvents] = useState<CalendarEventItem[]>([]);
+  const [loadedSchedule, setLoadedSchedule] = useState(false);
   const [voiceProfile, setVoiceProfile] = useState<VoiceProfile | null>(null);
   const [canEditVoiceProfile, setCanEditVoiceProfile] = useState(false);
   const [loadingDocs, setLoadingDocs] = useState(true);
@@ -87,6 +96,8 @@ export default function KnowledgeBasePage() {
   const applyPayload = useCallback(
     (payload: {
       urgentNotice?: UrgentNoticeState | null;
+      officeHours?: DaySchedule[];
+      calendarEvents?: CalendarEventItem[];
       documents?: KnowledgeDocItem[];
       voiceProfile?: unknown;
       canEditVoiceProfile?: boolean;
@@ -101,6 +112,13 @@ export default function KnowledgeBasePage() {
         setExistingAttachmentName(null);
         setNoticeUpdatedAt(null);
       }
+      if (Array.isArray(payload.officeHours) && payload.officeHours.length === 7) {
+        setOfficeHours(payload.officeHours);
+      }
+      if (Array.isArray(payload.calendarEvents)) {
+        setCalendarEvents(payload.calendarEvents);
+      }
+      setLoadedSchedule(true);
       if (Array.isArray(payload.documents)) {
         setDocuments(payload.documents);
       }
@@ -673,70 +691,80 @@ export default function KnowledgeBasePage() {
         </div>
       </div>
 
-      {/* Right side: Live RAG AI Playground */}
-      <div className="w-full xl:w-96 crystal-glass-box rounded-3xl flex flex-col relative overflow-hidden h-[640px] xl:h-auto shrink-0">
-        <div className="p-5 border-b border-purple-900/10 bg-white/55 relative z-10">
-          <h2 className="text-base font-black text-[#1e1b4b] flex items-center gap-2">
-            <BrainCircuit className="w-5 h-5 text-purple-700" /> AI Bot &amp; RAG Playground
-          </h2>
-          <p className="text-xs font-medium text-purple-950/70 mt-1">
-            Ask a question to verify that your AI Bot reads today&apos;s Urgent Notice &amp; KB documents.
-          </p>
-          <div className="flex flex-wrap gap-1.5 mt-3">
-            <button
-              type="button"
-              onClick={() => void handleTest('आजको अर्जेन्ट नोटिस के छ?')}
-              className="px-2.5 py-1 rounded-full bg-white/90 border border-purple-200 text-[10px] font-black text-purple-900 hover:bg-purple-50"
-            >
-              आजको अर्जेन्ट नोटिस के छ?
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleTest("What is today's urgent notice?")}
-              className="px-2.5 py-1 rounded-full bg-white/90 border border-purple-200 text-[10px] font-black text-purple-900 hover:bg-purple-50"
-            >
-              Today&apos;s Urgent Notice?
-            </button>
-          </div>
-        </div>
+      {/* Right side: Office Hours, AD/BS Calendar, & Compact AI Bot Playground (~30% height) */}
+      <div className="w-full xl:w-96 flex flex-col gap-5 shrink-0">
+        {loadedSchedule && (
+          <OfficeScheduleAndCalendar
+            initialHours={officeHours}
+            initialEvents={calendarEvents}
+            onSynced={(msg) => {
+              setToast(msg);
+              void refreshKnowledgeBase();
+            }}
+          />
+        )}
 
-        <div className="flex-1 p-5 flex flex-col gap-3.5 overflow-y-auto relative z-10">
-          {turns.length === 0 ? (
-            <div className="m-auto text-center text-xs font-semibold text-purple-950/60 px-4">
-              Save an Urgent Notice on the left, then ask anything here to test how your AI Voice &amp; Chat Bot responds to clients.
+        <div className="w-full crystal-glass-box rounded-3xl flex flex-col relative overflow-hidden h-[290px] shrink-0">
+          <div className="px-4 py-3 border-b border-purple-900/10 bg-white/55 relative z-10">
+            <h2 className="text-sm font-black text-[#1e1b4b] flex items-center gap-2">
+              <BrainCircuit className="w-4 h-4 text-purple-700" /> AI Bot &amp; RAG Playground
+            </h2>
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              <button
+                type="button"
+                onClick={() => void handleTest('आजको अर्जेन्ट नोटिस के छ?')}
+                className="px-2 py-0.5 rounded-full bg-white/90 border border-purple-200 text-[10px] font-black text-purple-900 hover:bg-purple-50"
+              >
+                आजको नोटिस?
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleTest('कार्यालय खुल्ने र बन्द हुने समय के हो?')}
+                className="px-2 py-0.5 rounded-full bg-white/90 border border-purple-200 text-[10px] font-black text-purple-900 hover:bg-purple-50"
+              >
+                Office Hours?
+              </button>
             </div>
-          ) : (
-            turns.map((turn) => (
-              <div key={turn.id} className="space-y-2.5">
-                <div className="bg-white/95 border border-purple-200 p-3.5 rounded-2xl rounded-tr-sm text-[#1e1b4b] text-xs font-bold ml-6 shadow-sm">
-                  {turn.question}
-                </div>
-                <div className="bg-gradient-to-br from-purple-700/12 to-violet-600/15 border border-purple-400/35 p-3.5 rounded-2xl rounded-tl-sm text-[#1e1b4b] text-xs font-semibold mr-4 shadow-sm whitespace-pre-wrap">
-                  {turn.answer}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
+          </div>
 
-        <div className="p-4 bg-white/75 border-t border-purple-900/10 relative z-10">
-          <div className="relative">
-            <input
-              type="text"
-              placeholder="Ask AI Bot about Urgent Notice or KB..."
-              value={testQuery}
-              onChange={(e) => setTestQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void handleTest()}
-              className="w-full bg-white border border-purple-200 rounded-xl pl-3.5 pr-12 py-3 text-xs font-bold text-[#1e1b4b] focus:border-purple-600 outline-none shadow-sm"
-            />
-            <button
-              type="button"
-              disabled={queryingBot}
-              onClick={() => void handleTest()}
-              className="absolute right-2 top-2 p-1.5 bg-gradient-to-r from-purple-700 to-violet-700 hover:opacity-95 text-white rounded-lg transition-opacity shadow-sm disabled:opacity-60"
-            >
-              <PlayCircle className="w-5 h-5" />
-            </button>
+          <div className="flex-1 p-3.5 flex flex-col gap-2.5 overflow-y-auto relative z-10">
+            {turns.length === 0 ? (
+              <div className="m-auto text-center text-[11px] font-semibold text-purple-950/60 px-3">
+                Test how your AI Bot reads Urgent Notice, Office Hours, Calendar &amp; KB documents.
+              </div>
+            ) : (
+              turns.map((turn) => (
+                <div key={turn.id} className="space-y-1.5">
+                  <div className="bg-white/95 border border-purple-200 p-2.5 rounded-xl rounded-tr-sm text-[#1e1b4b] text-[11px] font-bold ml-6 shadow-sm">
+                    {turn.question}
+                  </div>
+                  <div className="bg-gradient-to-br from-purple-700/12 to-violet-600/15 border border-purple-400/35 p-2.5 rounded-xl rounded-tl-sm text-[#1e1b4b] text-[11px] font-semibold mr-4 shadow-sm whitespace-pre-wrap">
+                    {turn.answer}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="p-3 bg-white/75 border-t border-purple-900/10 relative z-10">
+            <div className="relative">
+              <input
+                type="text"
+                placeholder="Ask AI Bot..."
+                value={testQuery}
+                onChange={(e) => setTestQuery(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void handleTest()}
+                className="w-full bg-white border border-purple-200 rounded-xl pl-3 pr-10 py-2 text-xs font-bold text-[#1e1b4b] focus:border-purple-600 outline-none shadow-sm"
+              />
+              <button
+                type="button"
+                disabled={queryingBot}
+                onClick={() => void handleTest()}
+                className="absolute right-1.5 top-1.5 p-1 bg-gradient-to-r from-purple-700 to-violet-700 hover:opacity-95 text-white rounded-lg transition-opacity shadow-sm disabled:opacity-60"
+              >
+                <PlayCircle className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
