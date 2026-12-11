@@ -4,9 +4,12 @@ import { requireOrganizationMember, AuthorizationError } from '@/lib/authorizati
 
 interface IntentRule {
   id: string;
-  spokenPhrase: string;
-  targetExtension: string;
-  label: string;
+  intent?: string;
+  extensionNumber?: string;
+  department?: string;
+  spokenPhrase?: string;
+  targetExtension?: string;
+  label?: string;
 }
 
 function extractPublicNumbers(didsJson: unknown): string[] {
@@ -83,40 +86,61 @@ export async function GET() {
       intentRules?: IntentRule[];
     }) || {};
 
-    const defaultRules: IntentRule[] =
+    const defaultRules =
       savedCfg.intentRules && savedCfg.intentRules.length > 0
-        ? savedCfg.intentRules
+        ? savedCfg.intentRules.map((r, idx) => ({
+            id: r.id || `rule-${idx + 1}`,
+            intent: r.intent || r.spokenPhrase || '',
+            extensionNumber: r.extensionNumber || r.targetExtension || extensions[0]?.extensionNumber || '101',
+            department: r.department || r.label || 'General Desk',
+          }))
         : [
             {
               id: 'rule-1',
-              spokenPhrase: 'Support, complaint, or helpdesk',
-              targetExtension: extensions[0]?.extensionNumber || '101',
-              label: extensions[0]?.label || 'Support Desk',
+              intent: 'Support, complaint, or helpdesk',
+              extensionNumber: extensions[0]?.extensionNumber || '101',
+              department: extensions[0]?.label || 'Support Desk',
             },
             {
               id: 'rule-2',
-              spokenPhrase: 'Billing, fee, or payment inquiry',
-              targetExtension: extensions[1]?.extensionNumber || extensions[0]?.extensionNumber || '102',
-              label: extensions[1]?.label || 'Billing Desk',
+              intent: 'Billing, fee, or payment inquiry',
+              extensionNumber: extensions[1]?.extensionNumber || extensions[0]?.extensionNumber || '102',
+              department: extensions[1]?.label || 'Billing Desk',
             },
           ];
 
+    const mappedExtensions = extensions.map((ext) => ({
+      id: ext.id,
+      extensionNumber: ext.extensionNumber,
+      name: ext.label || `Ext ${ext.extensionNumber}`,
+      department: ext.department,
+      isOnline: ext.status === 'ONLINE' || ext.status === 'ACTIVE',
+      forwardToPhone: null,
+    }));
+
     return NextResponse.json({
-      organizationName: org?.name || 'Organization',
+      org: {
+        name: org?.name || 'Organization',
+        isActive: trunks.length > 0 || aiNodesCount > 0,
+      },
       readiness: {
-        isLineActive: trunks.length > 0,
+        hasActiveLine: trunks.length > 0,
         activeLinesCount: trunks.length,
-        channelCapacity,
-        assignedNumbers,
-        isAiReady: aiNodesCount > 0,
-        flowActive: Boolean(flowRecord?.isActive),
+        publicNumbers: assignedNumbers,
+        totalChannelCapacity: channelCapacity,
+        isVoiceAiReady: aiNodesCount > 0,
+        hasSavedFlow: Boolean(flowRecord),
+        activeFlowName: flowRecord?.isActive ? 'Active Voice Flow' : null,
         receptionistActive: receptionistFeature?.isEnabledByAdmin ?? true,
+      },
+      connectedEcosystem: {
         extensionsCount: extensions.length,
+        onlineExtensionsCount: mappedExtensions.filter((e) => e.isOnline).length,
         crmContactsCount,
         campaignsCount,
       },
-      extensions,
-      pbxSettings: {
+      extensions: mappedExtensions,
+      config: {
         conversationalRoutingEnabled: savedCfg.conversationalRoutingEnabled ?? true,
         afterHoursToReceptionist: savedCfg.afterHoursToReceptionist ?? true,
         recordCallsToCrm: savedCfg.recordCallsToCrm ?? true,
@@ -169,7 +193,7 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json({ ok: true, pbxSettings: saved.configData });
+    return NextResponse.json({ success: true, config: saved.configData });
   } catch (error) {
     if (error instanceof AuthorizationError) {
       return NextResponse.json({ error: error.message }, { status: 403 });

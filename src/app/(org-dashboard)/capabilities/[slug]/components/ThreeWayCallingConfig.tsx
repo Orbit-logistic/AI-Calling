@@ -14,6 +14,7 @@ import {
   Save,
   Settings,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 
@@ -65,6 +66,9 @@ export default function ThreeWayCallingConfig() {
   const [busyCallId, setBusyCallId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [showGuide, setShowGuide] = useState(false);
+  const [showCallLogsModal, setShowCallLogsModal] = useState(false);
+  const [logDirectionFilter, setLogDirectionFilter] = useState('ALL');
+  const [logStatusFilter, setLogStatusFilter] = useState('ALL');
 
   const fetchControlRoom = useCallback(async (isInitial = false) => {
     try {
@@ -551,55 +555,137 @@ export default function ThreeWayCallingConfig() {
         </div>
       </div>
 
-      {/* Recent Database Calls Audit Log */}
-      <div className="crystal-glass-box rounded-3xl overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-purple-900/10 flex items-center justify-between bg-white/50">
-          <h4 className="text-sm font-black text-[#1e1b4b] flex items-center gap-2">
-            <PhoneCall className="w-4 h-4 text-purple-700" />
-            <span>Recent Company Call Logs (Database Synced)</span>
-          </h4>
+      {/* Recent Database Calls Audit Log (Compact Trigger + Scrollable Dialog Box) */}
+      <div className="crystal-glass-box rounded-3xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-purple-700/12 border border-purple-400/25 flex items-center justify-center text-purple-800">
+            <PhoneCall className="w-5 h-5" />
+          </div>
+          <div>
+            <h4 className="text-sm font-black text-[#1e1b4b]">
+              Recent Company Call Logs (Database Synced)
+            </h4>
+            <p className="text-xs font-semibold text-purple-950/65">
+              {recentCalls.length} recent call record{recentCalls.length === 1 ? '' : 's'} synced — open dialog to filter &amp; scroll.
+            </p>
+          </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-purple-50/50 border-b border-purple-900/10 text-purple-950/65 uppercase">
-              <tr>
-                <th className="px-5 py-2.5 font-black">Direction</th>
-                <th className="px-5 py-2.5 font-black">From</th>
-                <th className="px-5 py-2.5 font-black">To / Ext</th>
-                <th className="px-5 py-2.5 font-black">Status</th>
-                <th className="px-5 py-2.5 font-black">Duration</th>
-                <th className="px-5 py-2.5 font-black">Summary</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-purple-900/10">
-              {recentCalls.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-5 py-5 text-center text-purple-950/60 font-semibold">
-                    No calls logged yet for this company.
-                  </td>
-                </tr>
-              ) : (
-                recentCalls.map((rc) => (
-                  <tr key={rc.id}>
-                    <td className="px-5 py-3 font-black text-purple-900">{rc.direction}</td>
-                    <td className="px-5 py-3 font-mono font-bold text-[#1e1b4b]">{rc.fromNumber}</td>
-                    <td className="px-5 py-3 font-mono font-bold text-slate-700">{rc.toNumber}</td>
-                    <td className="px-5 py-3">
-                      <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-900 font-black">
-                        {rc.status}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3 font-mono font-bold">{formatDuration(rc.durationSeconds)}</td>
-                    <td className="px-5 py-3 max-w-xs truncate text-purple-950/75">
-                      {rc.summaryText || '—'}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+        <button
+          type="button"
+          onClick={() => setShowCallLogsModal(true)}
+          className="px-4 py-2.5 rounded-2xl bg-purple-800 text-white text-xs font-black hover:bg-purple-900 shadow-sm inline-flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-purple-500"
+        >
+          <PhoneCall className="w-3.5 h-3.5" />
+          <span>View Call Logs ({recentCalls.length})</span>
+        </button>
       </div>
+
+      {showCallLogsModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="call-logs-dialog-title"
+          className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-purple-950/40 backdrop-blur-md"
+        >
+          <div className="crystal-glass-box rounded-3xl w-full max-w-5xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl border border-white/80">
+            <div className="p-4 sm:p-5 border-b border-purple-900/10 flex flex-wrap items-center justify-between gap-3 bg-white/75">
+              <div className="flex items-center gap-2.5">
+                <PhoneCall className="w-4 h-4 text-purple-700" />
+                <h4 id="call-logs-dialog-title" className="text-base font-black text-[#1e1b4b]">
+                  Recent Company Call Logs ({recentCalls.length})
+                </h4>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="call-log-dir-filter" className="sr-only">
+                  Filter by direction
+                </label>
+                <select
+                  id="call-log-dir-filter"
+                  value={logDirectionFilter}
+                  onChange={(e) => setLogDirectionFilter(e.target.value)}
+                  className="bg-white border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-bold text-[#1e1b4b] outline-none focus:ring-2 focus:ring-purple-500"
+                >
+                  <option value="ALL">All Directions</option>
+                  <option value="INBOUND">INBOUND</option>
+                  <option value="OUTBOUND">OUTBOUND</option>
+                </select>
+                <label htmlFor="call-log-status-filter" className="sr-only">
+                  Filter by status
+                </label>
+                <select
+                  id="call-log-status-filter"
+                  value={logStatusFilter}
+                  onChange={(e) => setLogStatusFilter(e.target.value)}
+                  className="bg-white border border-purple-200 rounded-xl px-3 py-1.5 text-xs font-bold text-[#1e1b4b] outline-none focus:ring-2 focus:ring-purple-500"
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="COMPLETED">COMPLETED</option>
+                  <option value="RINGING">RINGING</option>
+                  <option value="FAILED">FAILED</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setShowCallLogsModal(false)}
+                  aria-label="Close Call Logs dialog"
+                  className="p-2 rounded-xl bg-purple-100 hover:bg-purple-200 text-purple-900"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-y-auto overflow-x-auto flex-1 bg-white/40">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 z-10 bg-purple-50 border-b border-purple-900/10 text-purple-950/75 uppercase">
+                  <tr>
+                    <th className="px-5 py-3 font-black">Direction</th>
+                    <th className="px-5 py-3 font-black">From</th>
+                    <th className="px-5 py-3 font-black">To / Ext</th>
+                    <th className="px-5 py-3 font-black">Status</th>
+                    <th className="px-5 py-3 font-black">Duration</th>
+                    <th className="px-5 py-3 font-black">Summary</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-purple-900/10">
+                  {recentCalls
+                    .filter(
+                      (rc) =>
+                        (logDirectionFilter === 'ALL' || rc.direction === logDirectionFilter) &&
+                        (logStatusFilter === 'ALL' || rc.status === logStatusFilter)
+                    )
+                    .map((rc) => (
+                      <tr key={rc.id} className="hover:bg-white/60">
+                        <td className="px-5 py-3 font-black text-purple-900">{rc.direction}</td>
+                        <td className="px-5 py-3 font-mono font-bold text-[#1e1b4b]">{rc.fromNumber}</td>
+                        <td className="px-5 py-3 font-mono font-bold text-slate-700">{rc.toNumber}</td>
+                        <td className="px-5 py-3">
+                          <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-900 font-black">
+                            {rc.status}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3 font-mono font-bold">{formatDuration(rc.durationSeconds)}</td>
+                        <td className="px-5 py-3 max-w-sm text-purple-950/75 whitespace-normal">
+                          {rc.summaryText || '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  {recentCalls.filter(
+                    (rc) =>
+                      (logDirectionFilter === 'ALL' || rc.direction === logDirectionFilter) &&
+                      (logStatusFilter === 'ALL' || rc.status === logStatusFilter)
+                  ).length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-5 py-8 text-center text-purple-950/60 font-semibold">
+                        No call logs match the selected filter.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
