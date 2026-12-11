@@ -2,9 +2,36 @@ import type { Metadata } from 'next';
 import './globals.css';
 import { ThemeProvider } from '@/components/ThemeProvider';
 
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://nexusaicall.com';
+
 export const metadata: Metadata = {
-  title: 'Voice AI SaaS',
-  description: 'AI-powered voice conversation platform',
+  metadataBase: new URL(APP_URL),
+  title: 'Nexus AI — 24/7 Voice AI Calling, Smart PBX & Customer 360° CRM',
+  description:
+    'Enterprise Voice AI SaaS platform for automated inbound reception, AI cold calling, SIP/PABX integration, omnichannel inbox, and Customer 360° CRM.',
+  openGraph: {
+    type: 'website',
+    url: APP_URL,
+    siteName: 'Nexus AI',
+    title: 'Nexus AI — 24/7 Voice AI Calling & Smart PBX Platform',
+    description:
+      'Automate inbound & outbound phone calls, office extensions, website voice/chat widgets, and Customer 360° CRM with Nexus Engine.',
+    images: [
+      {
+        url: '/images/nexus-hero-visual.jpg',
+        width: 1200,
+        height: 630,
+        alt: 'Nexus AI Voice Calling & Smart PBX Platform',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Nexus AI — 24/7 Voice AI Calling & Smart PBX Platform',
+    description:
+      'Automate inbound & outbound phone calls, office extensions, website voice/chat widgets, and Customer 360° CRM with Nexus Engine.',
+    images: ['/images/nexus-hero-visual.jpg'],
+  },
 };
 
 export default function RootLayout({
