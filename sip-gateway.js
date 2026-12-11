@@ -991,7 +991,14 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
         : '';
     const kbPart =
       regularKbs.length > 0
-        ? 'USE THIS KNOWLEDGE BASE CONTEXT TO ANSWER:\n' + regularKbs.map((k) => `[${k.name}]\n${k.content}`).join('\n')
+        ? 'USE THIS KNOWLEDGE BASE CONTEXT TO ANSWER:\n' +
+          regularKbs
+            .map((k) => {
+              const text = String(k.content || '');
+              const capped = String(k.name || '').startsWith('[WEB]') ? text.slice(0, 10000) : text.slice(0, 12000);
+              return `[${k.name}]\n${capped}`;
+            })
+            .join('\n\n')
         : '';
     const promptPart = primaryAgent?.systemPrompt ? `BEHAVIOR INSTRUCTIONS:\n${primaryAgent.systemPrompt}` : '';
     const fallbackExt = resolveTargetExtensionNumber(effectiveFallback, extensions);

@@ -30,6 +30,22 @@ interface ExtensionItem {
   status: string;
 }
 
+interface KbDocItem {
+  id: string;
+  name: string;
+  preview: string;
+  updatedAt: string;
+}
+
+interface OpenTicketItem {
+  id: string;
+  title: string;
+  priority: string;
+  status: string;
+  createdAt: string;
+  contact?: { name?: string | null; phone?: string | null } | null;
+}
+
 export default function AiReceptionistPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -38,6 +54,10 @@ export default function AiReceptionistPage() {
 
   const [orgName, setOrgName] = useState('Organization');
   const [extensions, setExtensions] = useState<ExtensionItem[]>([]);
+  const [kbDocs, setKbDocs] = useState<KbDocItem[]>([]);
+  const [openTickets, setOpenTickets] = useState<OpenTicketItem[]>([]);
+  const [activeStatPanel, setActiveStatPanel] = useState<'kb' | 'desks' | 'tickets' | null>('tickets');
+  const [resolvingTicketId, setResolvingTicketId] = useState<string | null>(null);
   const [stats, setStats] = useState({ kbCount: 0, pendingRemindersCount: 0, openTicketsCount: 0 });
 
   const [enabled, setEnabled] = useState(true);
@@ -61,6 +81,8 @@ export default function AiReceptionistPage() {
         if (!data.error) {
           setOrgName(data.organizationName || 'Organization');
           setExtensions(data.extensions || []);
+          setKbDocs(Array.isArray(data.kbDocs) ? data.kbDocs : []);
+          setOpenTickets(Array.isArray(data.openTickets) ? data.openTickets : []);
           setStats(data.stats || { kbCount: 0, pendingRemindersCount: 0, openTicketsCount: 0 });
           setEnabled(Boolean(data.receptionist?.enabled ?? true));
           const cfg = data.receptionist?.config || {};
@@ -82,6 +104,26 @@ export default function AiReceptionistPage() {
       })
       .catch(() => setLoading(false));
   }, []);
+
+  const handleResolveTicket = async (ticketId: string) => {
+    setResolvingTicketId(ticketId);
+    try {
+      const res = await fetch('/api/org/receptionist-chatbot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'resolve_ticket', ticketId }),
+      });
+      if (res.ok) {
+        setOpenTickets((prev) => prev.filter((t) => t.id !== ticketId));
+        setStats((prev) => ({
+          ...prev,
+          openTicketsCount: Math.max(0, prev.openTicketsCount - 1),
+        }));
+      }
+    } finally {
+      setResolvingTicketId(null);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -206,19 +248,135 @@ export default function AiReceptionistPage() {
           </div>
 
           <div className="p-5 grid grid-cols-3 gap-3 text-center">
-            <div className="crystal-glass-box rounded-2xl p-3">
+            <button
+              type="button"
+              onClick={() => setActiveStatPanel((p) => (p === 'kb' ? null : 'kb'))}
+              className={`crystal-glass-box rounded-2xl p-3 transition-all text-center cursor-pointer ${
+                activeStatPanel === 'kb' ? 'ring-2 ring-purple-600 bg-white/90' : 'hover:bg-white/75'
+              }`}
+            >
               <div className="text-xl font-black text-[#1e1b4b]">{stats.kbCount}</div>
               <div className="text-[10px] font-bold text-purple-950/65 mt-0.5">KB Guides</div>
-            </div>
-            <div className="crystal-glass-box rounded-2xl p-3">
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveStatPanel((p) => (p === 'desks' ? null : 'desks'))}
+              className={`crystal-glass-box rounded-2xl p-3 transition-all text-center cursor-pointer ${
+                activeStatPanel === 'desks' ? 'ring-2 ring-purple-600 bg-white/90' : 'hover:bg-white/75'
+              }`}
+            >
               <div className="text-xl font-black text-[#1e1b4b]">{extensions.length}</div>
               <div className="text-[10px] font-bold text-purple-950/65 mt-0.5">Staff Desks</div>
-            </div>
-            <div className="crystal-glass-box rounded-2xl p-3">
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveStatPanel((p) => (p === 'tickets' ? null : 'tickets'))}
+              className={`crystal-glass-box rounded-2xl p-3 transition-all text-center cursor-pointer ${
+                activeStatPanel === 'tickets' ? 'ring-2 ring-rose-600 bg-white/90' : 'hover:bg-white/75'
+              }`}
+            >
               <div className="text-xl font-black text-rose-700">{stats.openTicketsCount}</div>
               <div className="text-[10px] font-bold text-purple-950/65 mt-0.5">Open Tickets</div>
-            </div>
+            </button>
           </div>
+
+          {activeStatPanel && (
+            <div className="px-5 pb-5">
+              <div className="rounded-2xl bg-white/85 border border-purple-200/80 p-3.5 space-y-2.5 max-h-72 overflow-y-auto">
+                {activeStatPanel === 'kb' && (
+                  <>
+                    <div className="flex items-center justify-between text-xs font-black text-[#1e1b4b]">
+                      <span className="flex items-center gap-1.5">
+                        <BookOpen className="w-3.5 h-3.5 text-purple-700" /> Knowledge Base Guides ({kbDocs.length})
+                      </span>
+                      <Link href="/capabilities/knowledge-base" className="text-purple-700 hover:underline inline-flex items-center gap-0.5">
+                        Manage <ArrowUpRight className="w-3 h-3" />
+                      </Link>
+                    </div>
+                    {kbDocs.length === 0 ? (
+                      <p className="text-xs text-slate-500">No KB guides uploaded yet.</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {kbDocs.map((doc) => (
+                          <div key={doc.id} className="rounded-xl bg-purple-50/70 border border-purple-100 p-2 text-xs">
+                            <div className="font-bold text-[#1e1b4b] truncate">{doc.name}</div>
+                            <div className="text-[11px] text-slate-600 line-clamp-2 mt-0.5">{doc.preview}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {activeStatPanel === 'desks' && (
+                  <>
+                    <div className="flex items-center justify-between text-xs font-black text-[#1e1b4b]">
+                      <span className="flex items-center gap-1.5">
+                        <PhoneCall className="w-3.5 h-3.5 text-purple-700" /> Staff Desks ({extensions.length})
+                      </span>
+                      <Link href="/capabilities/extensions" className="text-purple-700 hover:underline inline-flex items-center gap-0.5">
+                        Manage <ArrowUpRight className="w-3 h-3" />
+                      </Link>
+                    </div>
+                    {extensions.length === 0 ? (
+                      <p className="text-xs text-slate-500">No staff extensions configured yet.</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {extensions.map((ext) => (
+                          <div key={ext.id} className="flex items-center justify-between rounded-xl bg-purple-50/70 border border-purple-100 px-3 py-2 text-xs">
+                            <div>
+                              <span className="font-bold text-[#1e1b4b]">Ext {ext.extensionNumber}</span>
+                              <span className="text-slate-600 ml-1.5">— {ext.label}</span>
+                            </div>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                              {ext.status}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {activeStatPanel === 'tickets' && (
+                  <>
+                    <div className="flex items-center justify-between text-xs font-black text-[#1e1b4b]">
+                      <span className="flex items-center gap-1.5">
+                        <Ticket className="w-3.5 h-3.5 text-rose-600" /> Open Tickets ({openTickets.length})
+                      </span>
+                      <Link href="/capabilities/customer-crm" className="text-purple-700 hover:underline inline-flex items-center gap-0.5">
+                        Open CRM <ArrowUpRight className="w-3 h-3" />
+                      </Link>
+                    </div>
+                    {openTickets.length === 0 ? (
+                      <p className="text-xs text-emerald-700 font-semibold">All tickets resolved!</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {openTickets.map((t) => (
+                          <div key={t.id} className="flex items-center justify-between gap-2 rounded-xl bg-rose-50/70 border border-rose-100 px-3 py-2 text-xs">
+                            <div className="min-w-0">
+                              <div className="font-bold text-[#1e1b4b] truncate">{t.title}</div>
+                              <div className="text-[11px] text-slate-600">
+                                {t.contact?.name || t.contact?.phone || 'Caller'} &bull; {t.priority}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={resolvingTicketId === t.id}
+                              onClick={() => void handleResolveTicket(t.id)}
+                              className="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold disabled:opacity-60"
+                            >
+                              {resolvingTicketId === t.id ? '...' : 'Resolve'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Receptionist Rules & Integrations Form */}

@@ -25,6 +25,8 @@ export async function GET() {
       openTicketsCount,
       org,
       kbScheduleRows,
+      kbDocsRaw,
+      openTicketsRaw,
     ] = await Promise.all([
       prisma.featureConfiguration.findUnique({
         where: {
@@ -69,6 +71,25 @@ export async function GET() {
         orderBy: { updatedAt: 'desc' },
         select: { name: true, content: true },
       }),
+      prisma.knowledgeBase.findMany({
+        where: { organizationId: user.organizationId },
+        orderBy: { updatedAt: 'desc' },
+        take: 25,
+        select: { id: true, name: true, content: true, updatedAt: true },
+      }),
+      prisma.crmTicket.findMany({
+        where: { organizationId: user.organizationId, status: 'OPEN' },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+        select: {
+          id: true,
+          title: true,
+          priority: true,
+          status: true,
+          createdAt: true,
+          contact: { select: { name: true, phone: true } },
+        },
+      }),
     ]);
 
     const officeHoursRow = kbScheduleRows.find((r) => r.name.startsWith(OFFICE_HOURS_PREFIX));
@@ -95,6 +116,13 @@ export async function GET() {
       organizationId: user.organizationId,
       organizationName: org?.name || 'Organization',
       extensions,
+      kbDocs: kbDocsRaw.map((d) => ({
+        id: d.id,
+        name: d.name,
+        preview: (d.content || '').slice(0, 120),
+        updatedAt: d.updatedAt,
+      })),
+      openTickets: openTicketsRaw,
       stats: {
         kbCount,
         pendingRemindersCount,
@@ -147,10 +175,20 @@ export async function POST(request: Request) {
     }
 
     const body = (await request.json()) as {
+      action?: string;
+      ticketId?: string;
       section?: 'receptionist' | 'website-chatbot';
       enabled?: boolean;
       config?: Record<string, unknown>;
     };
+
+    if (body.action === 'resolve_ticket' && body.ticketId) {
+      await prisma.crmTicket.updateMany({
+        where: { id: body.ticketId, organizationId: user.organizationId },
+        data: { status: 'RESOLVED' },
+      });
+      return NextResponse.json({ success: true });
+    }
 
     if (body.section !== 'receptionist' && body.section !== 'website-chatbot') {
       return NextResponse.json({ error: 'Invalid section' }, { status: 400 });

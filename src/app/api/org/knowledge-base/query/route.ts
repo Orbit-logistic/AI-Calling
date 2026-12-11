@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { prisma } from '@/lib/db';
+import { decryptSecret } from '@/lib/encryption';
 import { requireOrganizationMember, withAuth } from '@/lib/authorization';
 import { resolveEngineConfig } from '@/lib/ai/resolveEngine';
 import { getGoogleAuthHeaders } from '@/lib/ai/googleAuth';
@@ -102,18 +104,41 @@ async function queryKnowledgeBaseHandler(req: Request) {
 ${contextText || 'No knowledge base documents or urgent notices uploaded yet.'}`;
 
   try {
-    const config = await resolveEngineConfig('LLM', { organizationId: user.organizationId });
+    const [config, realtimeNode] = await Promise.all([
+      resolveEngineConfig('LLM', { organizationId: user.organizationId }),
+      prisma.aIEngineConfig.findFirst({
+        where: { category: 'REALTIME', status: 'ACTIVE' },
+        orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+        select: { apiKey: true },
+      }),
+    ]);
     const target = `${config.baseUrl || ''} ${config.provider || ''}`.toLowerCase();
+    let realtimeApiKey = '';
+    if (realtimeNode?.apiKey) {
+      try {
+        realtimeApiKey = decryptSecret(realtimeNode.apiKey);
+      } catch {
+        realtimeApiKey = realtimeNode.apiKey;
+      }
+    }
+    const geminiKey =
+      config.apiKey ||
+      realtimeApiKey ||
+      process.env.GEMINI_API_KEY ||
+      process.env.RAPIDX_GEMINI_API_KEY ||
+      '';
     const useGemini =
       target.includes('gemini') ||
       target.includes('generativelanguage.googleapis.com') ||
-      (!config.baseUrl && Boolean(process.env.GEMINI_API_KEY) && !process.env.GROQ_API_KEY && !process.env.OPENAI_API_KEY);
+      (Boolean(geminiKey) && !process.env.GROQ_API_KEY && !process.env.OPENAI_API_KEY);
 
     if (useGemini) {
-      const geminiKey = config.apiKey || process.env.GEMINI_API_KEY || '';
       if (geminiKey) {
         const { headers: googleAuthHeaders } = await getGoogleAuthHeaders(geminiKey);
-        const model = config.modelId && config.modelId !== 'default' ? config.modelId : 'gemini-2.0-flash';
+        const model =
+          config.modelId && config.modelId !== 'default' && !config.modelId.includes('live')
+            ? config.modelId
+            : 'gemini-2.0-flash';
         const endpoint =
           config.baseUrl && config.baseUrl.includes('generativelanguage.googleapis.com')
             ? config.baseUrl
