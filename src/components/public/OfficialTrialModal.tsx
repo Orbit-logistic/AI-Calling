@@ -393,7 +393,7 @@ export function OfficialTrialFormContent({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor={`${titleId}-orgName`} className="block text-xs font-bold text-[#1e1b4b] mb-1">
-                Official Organization / Company Name <span className="text-rose-600">*</span>
+                Your Company Name <span className="text-rose-600">*</span>
               </label>
               <input
                 id={`${titleId}-orgName`}
@@ -406,7 +406,7 @@ export function OfficialTrialFormContent({
                 className="nexus-trial-field w-full px-3.5 py-2.5 rounded-xl bg-white/80 border border-purple-300/60 text-sm text-[#1e1b4b] placeholder:text-purple-950/40 focus:outline-none focus:ring-2 focus:ring-purple-600"
               />
               <p id={`${titleId}-orgName-err`} className="nexus-field-error items-center gap-1 text-[11px] text-rose-600 font-semibold mt-1">
-                <span role="img" aria-label="Error">!</span> Official organization name is required.
+                <span role="img" aria-label="Error">!</span> Your company name is required.
               </p>
             </div>
 
@@ -457,7 +457,7 @@ export function OfficialTrialFormContent({
 
             <div>
               <label htmlFor={`${titleId}-address`} className="block text-xs font-bold text-[#1e1b4b] mb-1">
-                Official Address &amp; City <span className="text-rose-600">*</span>
+                Your Official Address <span className="text-rose-600">*</span>
               </label>
               <input
                 id={`${titleId}-address`}
@@ -470,7 +470,7 @@ export function OfficialTrialFormContent({
                 className="nexus-trial-field w-full px-3.5 py-2.5 rounded-xl bg-white/80 border border-purple-300/60 text-sm text-[#1e1b4b] placeholder:text-purple-950/40 focus:outline-none focus:ring-2 focus:ring-purple-600"
               />
               <p id={`${titleId}-address-err`} className="nexus-field-error items-center gap-1 text-[11px] text-rose-600 font-semibold mt-1">
-                <span role="img" aria-label="Error">!</span> Official address &amp; city is required.
+                <span role="img" aria-label="Error">!</span> Your official address is required.
               </p>
             </div>
 
