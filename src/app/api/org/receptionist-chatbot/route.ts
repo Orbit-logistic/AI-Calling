@@ -2,6 +2,12 @@ import { NextResponse } from 'next/server';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { requireOrganizationMember } from '@/lib/authorization';
+import {
+  CALENDAR_EVENTS_PREFIX,
+  OFFICE_HOURS_PREFIX,
+  parseCalendarEventsFromKbContent,
+  parseOfficeHoursFromKbContent,
+} from '@/lib/knowledge/nepaliCalendar';
 
 export async function GET() {
   try {
@@ -18,6 +24,7 @@ export async function GET() {
       pendingRemindersCount,
       openTicketsCount,
       org,
+      kbScheduleRows,
     ] = await Promise.all([
       prisma.featureConfiguration.findUnique({
         where: {
@@ -51,7 +58,38 @@ export async function GET() {
         where: { id: user.organizationId },
         select: { id: true, name: true },
       }),
+      prisma.knowledgeBase.findMany({
+        where: {
+          organizationId: user.organizationId,
+          OR: [
+            { name: { startsWith: OFFICE_HOURS_PREFIX } },
+            { name: { startsWith: CALENDAR_EVENTS_PREFIX } },
+          ],
+        },
+        orderBy: { updatedAt: 'desc' },
+        select: { name: true, content: true },
+      }),
     ]);
+
+    const officeHoursRow = kbScheduleRows.find((r) => r.name.startsWith(OFFICE_HOURS_PREFIX));
+    const calendarRow = kbScheduleRows.find((r) => r.name.startsWith(CALENDAR_EVENTS_PREFIX));
+    const parsedSchedule = officeHoursRow ? parseOfficeHoursFromKbContent(officeHoursRow.content) : null;
+    const firstOpenDay = parsedSchedule?.find((d) => d.open);
+    const closedDays = parsedSchedule
+      ? parsedSchedule.filter((d) => !d.open).map((d) => d.day.slice(0, 3))
+      : [];
+    const kbWorkingHours = parsedSchedule
+      ? firstOpenDay
+        ? `${firstOpenDay.openTime} - ${firstOpenDay.closeTime}`
+        : 'Closed'
+      : null;
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const upcomingHolidays = calendarRow
+      ? parseCalendarEventsFromKbContent(calendarRow.content)
+          .filter((ev) => ev.adDate >= todayIso)
+          .slice(0, 3)
+      : [];
 
     return NextResponse.json({
       organizationId: user.organizationId,
@@ -74,8 +112,11 @@ export async function GET() {
           defaultTransferExt: extensions[0]?.extensionNumber || '',
           autoBookReminders: true,
           autoCreateTickets: true,
-          workingHours: '10:00 - 17:00',
+          workingHours: kbWorkingHours || '10:00 - 17:00',
+          closedDays,
+          upcomingHolidays,
           ...((receptionistFeature?.configData as Record<string, unknown>) || {}),
+          ...(kbWorkingHours ? { workingHours: kbWorkingHours } : {}),
         },
       },
       chatbot: {

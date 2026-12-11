@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { Role } from '@prisma/client';
+import { Prisma, Role } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { requireOrganizationMember, withAuth } from '@/lib/authorization';
 import { voiceProfileFromRecord } from '@/lib/ai/voice-profile';
@@ -292,6 +292,60 @@ async function createOrUpdateKnowledgeBaseHandler(req: Request) {
       : await prisma.knowledgeBase.create({
           data: { organizationId, name: recordName, content },
         });
+
+    // Also sync primary open hours + closed days into Organization.businessHours & AI Receptionist (TRANSFERS)
+    const firstOpen = schedulePayload.find((d) => d.open);
+    const closedDays = schedulePayload.filter((d) => !d.open).map((d) => d.day);
+    const workingHoursStr = firstOpen
+      ? `${firstOpen.openTime} - ${firstOpen.closeTime}`
+      : 'Closed';
+
+    await Promise.all([
+      prisma.organization.update({
+        where: { id: organizationId },
+        data: {
+          businessHours: {
+            start: firstOpen?.openTime || '09:00',
+            end: firstOpen?.closeTime || '17:00',
+            closedDays,
+          },
+        },
+      }),
+      prisma.featureConfiguration
+        .findUnique({
+          where: {
+            organizationId_featureKey: {
+              organizationId,
+              featureKey: 'TRANSFERS',
+            },
+          },
+        })
+        .then((existingFeat) => {
+          const prevCfg = (existingFeat?.configData as Record<string, unknown> | null) || {};
+          const nextCfg = {
+            ...prevCfg,
+            workingHours: workingHoursStr,
+            closedDays,
+          } as Prisma.InputJsonValue;
+          return prisma.featureConfiguration.upsert({
+            where: {
+              organizationId_featureKey: {
+                organizationId,
+                featureKey: 'TRANSFERS',
+              },
+            },
+            update: { configData: nextCfg },
+            create: {
+              organizationId,
+              featureKey: 'TRANSFERS',
+              isEnabledByAdmin: true,
+              configData: nextCfg,
+            },
+          });
+        }),
+    ]).catch((err) => {
+      console.warn('[KB Office Hours Sync] Could not sync receptionist hours:', err);
+    });
 
     return NextResponse.json({
       success: true,

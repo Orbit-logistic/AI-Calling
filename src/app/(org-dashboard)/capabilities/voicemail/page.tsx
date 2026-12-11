@@ -1,221 +1,452 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Voicemail, Play, Pause, Trash2, Archive, User, PhoneIncoming, MessageSquareText, Search, Download, FileText, Volume2, FastForward, Sparkles, Phone, MessageSquare } from 'lucide-react';
-import { Button } from '@/components/Button';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Voicemail,
+  Play,
+  Pause,
+  Trash2,
+  User,
+  PhoneIncoming,
+  MessageSquareText,
+  Search,
+  Download,
+  FileText,
+  Volume2,
+  VolumeX,
+  FastForward,
+  Sparkles,
+  RefreshCw,
+} from 'lucide-react';
+
+interface VoicemailItem {
+  id: string;
+  from: string;
+  to: string;
+  direction: string;
+  name: string;
+  status: string;
+  duration: string;
+  durationSeconds: number;
+  time: string;
+  recordingUrl: string | null;
+  transcript: string;
+  summary: string;
+  read: boolean;
+  sentiment: string;
+  urgency: string;
+}
 
 export default function VoicemailPage() {
-  const [selectedVm, setSelectedVm] = useState<any>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [voicemails, setVoicemails] = useState<VoicemailItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedVm, setSelectedVm] = useState<VoicemailItem | null>(null);
+  const [filterMode, setFilterMode] = useState<'ALL' | 'VOICEMAIL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [playbackSpeed, setPlaybackSpeed] = useState('1x');
 
-  const [voicemails, setVoicemails] = useState([
-    { 
-      id: '1', from: '9841234567', name: 'Unknown Caller', duration: '0:45', time: '10:15 AM, Today', 
-      transcript: "Hi, I tried calling you earlier. I need help resetting my password. Please call me back on this number. Thank you.", 
-      read: false,
-      summary: "Customer needs help resetting their password.",
-      sentiment: "Neutral",
-      urgency: "Normal"
-    },
-    { 
-      id: '2', from: '9801122334', name: 'Aashish', duration: '1:12', time: 'Yesterday', 
-      transcript: "Hello! This is regarding the invoice you sent last week. There seems to be a mismatch in the total amount. Give me a call when you're free. It's quite urgent as accounting needs to close the books.", 
-      read: true,
-      summary: "Discrepancy in the invoice amount. Needs callback for accounting.",
-      sentiment: "Frustrated",
-      urgency: "High"
-    },
-  ]);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<1 | 1.5 | 2>(1);
+  const [currentTime, setCurrentTime] = useState(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  const filteredVms = voicemails.filter(vm => 
-    vm.from.includes(searchQuery) || vm.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-
-  const handleDownloadAudio = () => alert("Downloading Audio (MP3)...");
-  const handleExportPdf = () => alert("Exporting Transcript as PDF...");
-  
-  const handleArchive = () => {
-    alert("Voicemail Archived.");
-    setVoicemails(vms => vms.filter(v => v.id !== selectedVm.id));
-    setSelectedVm(null);
+  const loadVoicemails = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/org/voicemail', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { voicemails?: VoicemailItem[] };
+      const list = Array.isArray(data.voicemails) ? data.voicemails : [];
+      setVoicemails(list);
+      setSelectedVm((prev) => (prev ? list.find((v) => v.id === prev.id) || list[0] || null : list[0] || null));
+    } finally {
+      setLoading(false);
+    }
   };
-  
-  const handleDelete = () => {
-    if (confirm("Are you sure you want to delete this voicemail?")) {
-      setVoicemails(vms => vms.filter(v => v.id !== selectedVm.id));
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/org/voicemail', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { voicemails?: VoicemailItem[] } | null) => {
+        if (!active || !data) return;
+        const list = Array.isArray(data.voicemails) ? data.voicemails : [];
+        setVoicemails(list);
+        setSelectedVm(list[0] || null);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackSpeed;
+    }
+  }, [playbackSpeed]);
+
+  const filteredVms = voicemails.filter((vm) => {
+    if (filterMode === 'VOICEMAIL' && vm.status !== 'VOICEMAIL') return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      vm.from.toLowerCase().includes(q) ||
+      vm.name.toLowerCase().includes(q) ||
+      vm.transcript.toLowerCase().includes(q)
+    );
+  });
+
+  const togglePlay = () => {
+    const audio = audioRef.current;
+    if (!audio || !selectedVm?.recordingUrl) return;
+    if (isPlaying) {
+      audio.pause();
+      setIsPlaying(false);
+    } else {
+      audio.playbackRate = playbackSpeed;
+      void audio.play();
+      setIsPlaying(true);
+    }
+  };
+
+  const toggleMute = () => {
+    if (audioRef.current) {
+      audioRef.current.muted = !isMuted;
+    }
+    setIsMuted((m) => !m);
+  };
+
+  const cycleSpeed = () => {
+    const next: 1 | 1.5 | 2 = playbackSpeed === 1 ? 1.5 : playbackSpeed === 1.5 ? 2 : 1;
+    setPlaybackSpeed(next);
+    if (audioRef.current) audioRef.current.playbackRate = next;
+  };
+
+  const handleDownloadAudio = () => {
+    if (!selectedVm?.recordingUrl) {
+      alert('No audio recording file was saved for this call.');
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = selectedVm.recordingUrl;
+    a.download = `call-${selectedVm.from}-${selectedVm.id}.wav`;
+    a.click();
+  };
+
+  const handleExportTranscript = () => {
+    if (!selectedVm) return;
+    const content = [
+      `Caller: ${selectedVm.name} (${selectedVm.from})`,
+      `Date: ${selectedVm.time}`,
+      `Duration: ${selectedVm.duration}`,
+      `Status: ${selectedVm.status}`,
+      '',
+      'Summary:',
+      selectedVm.summary,
+      '',
+      'Transcript:',
+      selectedVm.transcript,
+    ].join('\n');
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `transcript-${selectedVm.from}-${selectedVm.id}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDelete = async () => {
+    if (!selectedVm) return;
+    if (!confirm('Are you sure you want to delete this call recording?')) return;
+    const res = await fetch(`/api/org/voicemail?id=${encodeURIComponent(selectedVm.id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      setVoicemails((vms) => vms.filter((v) => v.id !== selectedVm.id));
       setSelectedVm(null);
     }
   };
 
+  const formatSecs = (s: number) => {
+    const t = Math.max(0, Math.floor(s));
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  };
+
   return (
     <div className="h-full flex flex-col gap-6 overflow-y-auto pb-10 text-slate-700 dark:text-slate-300">
-      
       {/* Header */}
-      <div className="flex justify-between items-end bg-white dark:bg-slate-900/50 border border-gray-200 dark:border-white/10 rounded-2xl p-6 relative overflow-hidden shadow-sm dark:shadow-none">
+      <div className="flex flex-wrap justify-between items-center gap-4 bg-white dark:bg-slate-900/50 border border-gray-200 dark:border-white/10 rounded-2xl p-6 relative overflow-hidden shadow-sm dark:shadow-none">
         <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="relative z-10">
           <h1 className="text-3xl font-black text-slate-900 dark:text-white mb-2 flex items-center gap-2">
-            <Voicemail className="w-8 h-8 text-indigo-500 dark:text-indigo-400" /> Visual Voicemail
+            <Voicemail className="w-8 h-8 text-indigo-500 dark:text-indigo-400" /> Visual Voicemail &amp; Recordings
           </h1>
-          <p className="text-slate-500 dark:text-slate-400">Listen to messages and read AI-generated transcripts.</p>
+          <p className="text-slate-500 dark:text-slate-400">
+            Listen to recorded calls, voicemails, and read AI-generated transcripts.
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={() => void loadVoicemails()}
+          className="relative z-10 inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 text-xs font-bold hover:bg-indigo-100"
+        >
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          Refresh Recordings
+        </button>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1">
-        
         {/* Inbox List */}
         <div className="lg:col-span-1 bg-white dark:bg-slate-900/50 border border-gray-200 dark:border-white/10 rounded-2xl overflow-hidden flex flex-col shadow-sm dark:shadow-none">
           <div className="p-4 border-b border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-slate-900/80 space-y-3">
             <div className="flex justify-between items-center">
-              <h3 className="font-bold text-slate-900 dark:text-white text-sm uppercase tracking-wider">Inbox</h3>
-              <div className="flex gap-2">
-                 <button className="text-xs text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 font-bold bg-indigo-50 dark:bg-indigo-500/10 px-2 py-1 rounded">All</button>
-                 <button className="text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white px-2 py-1">Unread</button>
+              <h3 className="font-bold text-slate-900 dark:text-white text-sm uppercase tracking-wider">
+                Inbox ({filteredVms.length})
+              </h3>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setFilterMode('ALL')}
+                  className={`text-xs font-bold px-2.5 py-1 rounded ${
+                    filterMode === 'ALL'
+                      ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  All Calls
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterMode('VOICEMAIL')}
+                  className={`text-xs font-bold px-2.5 py-1 rounded ${
+                    filterMode === 'VOICEMAIL'
+                      ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/10'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  Voicemail Only
+                </button>
               </div>
             </div>
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400 dark:text-slate-500" />
-              <input 
-                type="text" 
+              <input
+                type="text"
+                placeholder="Search number, name, or transcript..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search number or name..." 
-                className="w-full bg-white dark:bg-black/20 border border-gray-300 dark:border-white/10 rounded-lg pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white outline-none focus:border-indigo-500" 
+                className="w-full bg-white dark:bg-slate-950 border border-gray-300 dark:border-white/10 rounded-lg pl-9 pr-3 py-1.5 text-sm text-slate-900 dark:text-white focus:border-indigo-500 outline-none"
               />
             </div>
           </div>
-          
-          <div className="flex-1 overflow-y-auto">
-            <div className="divide-y divide-gray-100 dark:divide-white/5">
-              {filteredVms.map(vm => (
-                <div 
-                  key={vm.id} 
-                  onClick={() => setSelectedVm(vm)}
-                  className={`p-4 cursor-pointer transition-all hover:bg-gray-50 dark:hover:bg-slate-800/50 ${selectedVm?.id === vm.id ? 'bg-indigo-50 dark:bg-indigo-500/10 border-l-2 border-indigo-500' : ''}`}
+
+          <div className="flex-1 overflow-y-auto divide-y divide-gray-200 dark:divide-white/5 max-h-[540px]">
+            {loading ? (
+              <div className="p-8 text-center text-sm text-slate-400">Loading recorded calls...</div>
+            ) : filteredVms.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-400">
+                No recorded calls or voicemails found yet.
+              </div>
+            ) : (
+              filteredVms.map((vm) => (
+                <button
+                  type="button"
+                  key={vm.id}
+                  onClick={() => {
+                    if (audioRef.current) {
+                      audioRef.current.pause();
+                      audioRef.current.currentTime = 0;
+                    }
+                    setIsPlaying(false);
+                    setCurrentTime(0);
+                    setSelectedVm(vm);
+                  }}
+                  className={`w-full text-left p-4 hover:bg-gray-50 dark:hover:bg-white/[0.02] transition-colors flex flex-col gap-1.5 ${
+                    selectedVm?.id === vm.id
+                      ? 'bg-indigo-50 dark:bg-indigo-500/10 border-l-2 border-indigo-500'
+                      : ''
+                  }`}
                 >
-                  <div className="flex justify-between items-start mb-1">
-                    <div className={`font-bold ${vm.read ? 'text-slate-600 dark:text-slate-300' : 'text-slate-900 dark:text-white'}`}>{vm.name}</div>
-                    <div className="text-[10px] text-slate-400 dark:text-slate-500 font-bold">{vm.time}</div>
+                  <div className="flex justify-between items-start gap-2">
+                    <span className="font-bold text-slate-900 dark:text-white truncate">{vm.name}</span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 shrink-0">{vm.time}</span>
                   </div>
-                  <div className="flex justify-between items-center text-xs">
-                    <div className="text-slate-500 flex items-center gap-1"><PhoneIncoming className="w-3 h-3"/> {vm.from}</div>
-                    <div className="bg-gray-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 px-2 rounded-full font-mono">{vm.duration}</div>
+                  <div className="flex justify-between items-center text-xs text-slate-500 dark:text-slate-400">
+                    <span className="flex items-center gap-1">
+                      <PhoneIncoming className="w-3 h-3" /> {vm.from}
+                    </span>
+                    <span className="font-mono font-semibold">{vm.duration}</span>
                   </div>
-                  {!vm.read && (
-                    <div className="mt-2 text-xs font-bold text-indigo-600 dark:text-indigo-400">New Message</div>
-                  )}
-                </div>
-              ))}
-            </div>
+                  <div className="flex items-center gap-2 mt-0.5">
+                    {vm.status === 'VOICEMAIL' && (
+                      <span className="text-[10px] text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded font-bold uppercase">
+                        Voicemail
+                      </span>
+                    )}
+                    {vm.recordingUrl ? (
+                      <span className="text-[10px] text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded font-bold">
+                        Audio Recorded
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded font-semibold">
+                        Transcript Only
+                      </span>
+                    )}
+                  </div>
+                </button>
+              ))
+            )}
           </div>
         </div>
 
-        {/* Detail View */}
-        <div className="lg:col-span-2 bg-white dark:bg-slate-900/50 border border-gray-200 dark:border-white/10 rounded-2xl overflow-hidden flex flex-col shadow-sm dark:shadow-none">
+        {/* Message Detail & Player */}
+        <div className="lg:col-span-2 bg-white dark:bg-slate-900/50 border border-gray-200 dark:border-white/10 rounded-2xl p-6 flex flex-col shadow-sm dark:shadow-none">
           {selectedVm ? (
-            <div className="flex flex-col h-full">
-              {/* Top Bar */}
-              <div className="p-6 border-b border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-slate-900/80 flex justify-between items-center">
+            <div className="flex-1 flex flex-col gap-6">
+              {selectedVm.recordingUrl && (
+                <audio
+                  ref={audioRef}
+                  src={selectedVm.recordingUrl}
+                  onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                  onEnded={() => setIsPlaying(false)}
+                />
+              )}
+
+              {/* Detail Header */}
+              <div className="flex flex-wrap justify-between items-start gap-3 pb-6 border-b border-gray-200 dark:border-white/10">
                 <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 bg-indigo-100 dark:bg-indigo-500/20 rounded-full flex items-center justify-center">
-                    <User className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
+                  <div className="w-14 h-14 rounded-full bg-indigo-50 dark:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+                    <User className="w-7 h-7" />
                   </div>
                   <div>
-                    <h2 className="text-xl font-bold text-slate-900 dark:text-white">{selectedVm.name}</h2>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">{selectedVm.from}</p>
+                    <h2 className="text-2xl font-bold text-slate-900 dark:text-white">{selectedVm.name}</h2>
+                    <p className="text-slate-500 dark:text-slate-400 text-sm">
+                      {selectedVm.from} &bull; {selectedVm.time}
+                    </p>
                   </div>
                 </div>
                 <div className="flex gap-2">
-                  <button onClick={handleDownloadAudio} className="w-10 h-10 rounded-xl bg-gray-200 dark:bg-slate-800 hover:bg-gray-300 dark:hover:bg-slate-700 flex items-center justify-center transition-colors text-slate-700 dark:text-slate-300" title="Download Audio (MP3)"><Download className="w-4 h-4" /></button>
-                  <button onClick={handleExportPdf} className="w-10 h-10 rounded-xl bg-gray-200 dark:bg-slate-800 hover:bg-gray-300 dark:hover:bg-slate-700 flex items-center justify-center transition-colors text-slate-700 dark:text-slate-300" title="Export Transcript (PDF)"><FileText className="w-4 h-4" /></button>
-                  <button onClick={handleArchive} className="w-10 h-10 rounded-xl bg-gray-200 dark:bg-slate-800 hover:bg-gray-300 dark:hover:bg-slate-700 flex items-center justify-center transition-colors text-slate-700 dark:text-slate-300" title="Archive"><Archive className="w-4 h-4" /></button>
-                  <button onClick={handleDelete} className="w-10 h-10 rounded-xl bg-red-50 dark:bg-red-500/10 hover:bg-red-100 dark:hover:bg-red-500/20 text-red-600 dark:text-red-400 flex items-center justify-center transition-colors" title="Delete"><Trash2 className="w-4 h-4" /></button>
-                </div>
-              </div>
-
-              {/* Player */}
-              <div className="p-8 border-b border-gray-100 dark:border-white/5 bg-white dark:bg-slate-950/30">
-                <div className="flex items-center gap-6">
-                  <button 
-                    onClick={() => setIsPlaying(!isPlaying)}
-                    className="w-16 h-16 rounded-full bg-indigo-600 hover:bg-indigo-500 flex items-center justify-center text-white shadow-lg dark:shadow-[0_0_20px_rgba(79,70,229,0.4)] transition-all flex-shrink-0"
+                  <button
+                    type="button"
+                    onClick={handleDownloadAudio}
+                    title="Download Audio"
+                    className="p-2.5 bg-gray-50 dark:bg-slate-950 border border-gray-200 dark:border-white/10 hover:bg-gray-100 dark:hover:bg-white/5 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
                   >
-                    {isPlaying ? <Pause className="w-6 h-6" /> : <Play className="w-6 h-6 ml-1" />}
+                    <Download className="w-4 h-4" />
                   </button>
-                  
-                  <div className="flex-1">
-                    <div className="flex justify-between text-xs font-bold text-slate-400 dark:text-slate-500 mb-2 font-mono">
-                      <span>0:00</span>
-                      <span>{selectedVm.duration}</span>
+                  <button
+                    type="button"
+                    onClick={handleExportTranscript}
+                    title="Export Transcript"
+                    className="p-2.5 bg-gray-50 dark:bg-slate-950 border border-gray-200 dark:border-white/10 hover:bg-gray-100 dark:hover:bg-white/5 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors"
+                  >
+                    <FileText className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete()}
+                    title="Delete"
+                    className="p-2.5 bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 rounded-xl text-red-500 dark:text-red-400 transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Audio Player */}
+              <div className="bg-gray-50 dark:bg-slate-950 border border-gray-200 dark:border-white/10 rounded-2xl p-6 flex items-center gap-6">
+                <button
+                  type="button"
+                  disabled={!selectedVm.recordingUrl}
+                  onClick={togglePlay}
+                  className="w-14 h-14 rounded-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(79,70,229,0.4)] transition-transform active:scale-95"
+                >
+                  {isPlaying ? <Pause className="w-6 h-6" /> : <Play className="w-6 h-6 ml-1" />}
+                </button>
+                <div className="flex-1 flex flex-col gap-2">
+                  <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400 font-mono">
+                    <span>{formatSecs(currentTime)}</span>
+                    <span>{selectedVm.duration}</span>
+                  </div>
+                  {selectedVm.recordingUrl ? (
+                    <div className="h-10 flex items-center gap-1">
+                      {Array.from({ length: 42 }).map((_, i) => {
+                        const progress =
+                          selectedVm.durationSeconds > 0
+                            ? currentTime / selectedVm.durationSeconds
+                            : 0;
+                        const active = i / 42 <= progress;
+                        return (
+                          <div
+                            key={i}
+                            className={`flex-1 rounded-full transition-colors ${
+                              active ? 'bg-indigo-500' : 'bg-slate-300 dark:bg-slate-700'
+                            }`}
+                            style={{ height: `${25 + ((i * 19) % 70)}%` }}
+                          />
+                        );
+                      })}
                     </div>
-                    {/* Fake Waveform */}
-                    <div className="h-10 w-full flex items-center gap-1 opacity-70 cursor-pointer hover:opacity-100 transition-opacity">
-                      {[...Array(40)].map((_, i) => (
-                        <div key={i} className={`flex-1 rounded-full bg-indigo-500/40 dark:bg-indigo-500/50 ${isPlaying ? 'animate-pulse' : ''}`} style={{ height: `${Math.max(10, Math.random() * 100)}%` }} />
-                      ))}
+                  ) : (
+                    <div className="text-xs text-slate-400 italic py-2">
+                      Audio recording file unavailable for this call — transcript &amp; summary shown below.
                     </div>
-                    
-                    {/* Audio Controls */}
-                    <div className="flex justify-between items-center mt-3 pt-3 border-t border-gray-100 dark:border-white/5">
-                       <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 font-bold">
-                          <button className="hover:text-slate-900 dark:hover:text-white flex items-center gap-1 transition-colors"><Volume2 className="w-4 h-4"/> Volume</button>
-                          <button onClick={() => setPlaybackSpeed(s => s === '1x' ? '1.5x' : '1x')} className="hover:text-slate-900 dark:hover:text-white flex items-center gap-1 transition-colors"><FastForward className="w-4 h-4"/> {playbackSpeed} Speed</button>
-                       </div>
-                    </div>
+                  )}
+                  <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    <button
+                      type="button"
+                      onClick={toggleMute}
+                      className="flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
+                    >
+                      {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                      {isMuted ? 'Muted' : 'Volume'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={cycleSpeed}
+                      className="flex items-center gap-1 hover:text-slate-900 dark:hover:text-white"
+                    >
+                      <FastForward className="w-3.5 h-3.5" /> {playbackSpeed}x Speed
+                    </button>
                   </div>
                 </div>
               </div>
 
-              {/* Transcript & Summary */}
-              <div className="p-8 flex-1 overflow-y-auto space-y-6">
-                
-                {/* AI Summary Card */}
-                <div className="bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-100 dark:border-indigo-500/20 rounded-xl p-4 flex gap-4">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-500/20 flex items-center justify-center shrink-0">
-                    <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider mb-1">AI Smart Summary</h4>
-                    <p className="text-sm text-slate-700 dark:text-slate-300 mb-3">{selectedVm.summary}</p>
-                    <div className="flex gap-2">
-                       <span className="px-2 py-1 rounded bg-white dark:bg-black/20 border border-gray-200 dark:border-white/5 text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">Sentiment: {selectedVm.sentiment}</span>
-                       <span className={`px-2 py-1 rounded bg-white dark:bg-black/20 border border-gray-200 dark:border-white/5 text-[10px] font-bold uppercase ${selectedVm.urgency === 'High' ? 'text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-500/30' : 'text-slate-500 dark:text-slate-400'}`}>Urgency: {selectedVm.urgency}</span>
-                    </div>
-                  </div>
-                </div>
-
+              {/* AI Smart Summary */}
+              <div className="bg-indigo-50 dark:bg-indigo-500/5 border border-indigo-200 dark:border-indigo-500/20 rounded-xl p-4 flex items-start gap-3">
+                <Sparkles className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
                 <div>
-                  <h3 className="text-sm font-bold text-slate-500 dark:text-slate-400 mb-3 flex items-center gap-2 uppercase tracking-wider">
-                    <MessageSquareText className="w-4 h-4" /> Full Transcript
-                  </h3>
-                  <div className="bg-gray-50 dark:bg-slate-950/80 border border-gray-200 dark:border-white/5 rounded-xl p-6 text-slate-700 dark:text-slate-300 leading-relaxed text-sm font-medium">
-                    "{selectedVm.transcript}"
-                  </div>
-                </div>
-
-                {/* Quick Actions */}
-                <div className="pt-4 flex gap-3">
-                  <Button className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl py-2 px-4 flex items-center gap-2 text-sm shadow-md">
-                    <Phone className="w-4 h-4" /> Call Back
-                  </Button>
-                  <Button className="bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-white font-bold rounded-xl py-2 px-4 flex items-center gap-2 text-sm">
-                    <MessageSquare className="w-4 h-4" /> Reply via SMS
-                  </Button>
+                  <h4 className="text-xs font-bold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider mb-1">
+                    AI Smart Summary
+                  </h4>
+                  <p className="text-sm text-slate-700 dark:text-slate-200">{selectedVm.summary}</p>
                 </div>
               </div>
 
+              {/* Transcript */}
+              <div className="flex-1 flex flex-col gap-2">
+                <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <MessageSquareText className="w-4 h-4" /> Full AI Transcript
+                </h4>
+                <div className="bg-gray-50 dark:bg-slate-950/60 border border-gray-200 dark:border-white/5 rounded-xl p-5 text-slate-700 dark:text-slate-300 leading-relaxed text-sm whitespace-pre-wrap max-h-64 overflow-y-auto">
+                  {selectedVm.transcript}
+                </div>
+              </div>
             </div>
           ) : (
-            <div className="flex-1 flex flex-col items-center justify-center text-slate-400 dark:text-slate-500 p-8 text-center">
-              <Voicemail className="w-16 h-16 mb-4 opacity-20" />
-              <h2 className="text-xl font-bold text-slate-500 dark:text-slate-400 mb-2">Select a Voicemail</h2>
-              <p className="text-sm">Click on a message from the inbox to listen and view the AI transcript.</p>
+            <div className="flex-1 flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
+              <Voicemail className="w-16 h-16 opacity-20 mb-4" />
+              <p className="text-lg font-medium text-slate-600 dark:text-slate-400">
+                Select a call or voicemail to listen
+              </p>
             </div>
           )}
         </div>
-
       </div>
     </div>
   );

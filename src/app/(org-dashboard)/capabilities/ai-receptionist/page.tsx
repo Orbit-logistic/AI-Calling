@@ -45,6 +45,10 @@ export default function AiReceptionistPage() {
   const [language, setLanguage] = useState('ne-NP');
   const [voiceTonePreset, setVoiceTonePreset] = useState<VoiceTonePreset>('neutral');
   const [workingHours, setWorkingHours] = useState('10:00 - 17:00');
+  const [closedDays, setClosedDays] = useState<string[]>([]);
+  const [upcomingHolidays, setUpcomingHolidays] = useState<
+    Array<{ id: string; adDate: string; bsDateLabel: string; title: string; type: string }>
+  >([]);
   const [defaultTransferExt, setDefaultTransferExt] = useState('');
   const [afterHoursAutoAnswer, setAfterHoursAutoAnswer] = useState(true);
   const [autoBookReminders, setAutoBookReminders] = useState(true);
@@ -67,6 +71,8 @@ export default function AiReceptionistPage() {
           setLanguage(cfg.language || 'ne-NP');
           setVoiceTonePreset(getVoiceTonePreset(cfg.voiceTonePreset));
           setWorkingHours(cfg.workingHours || '10:00 - 17:00');
+          setClosedDays(Array.isArray(cfg.closedDays) ? cfg.closedDays : []);
+          setUpcomingHolidays(Array.isArray(cfg.upcomingHolidays) ? cfg.upcomingHolidays : []);
           setDefaultTransferExt(cfg.defaultTransferExt || data.extensions?.[0]?.extensionNumber || '');
           setAfterHoursAutoAnswer(Boolean(cfg.afterHoursAutoAnswer ?? true));
           setAutoBookReminders(Boolean(cfg.autoBookReminders ?? true));
@@ -276,6 +282,20 @@ export default function AiReceptionistPage() {
                 onChange={(e) => setWorkingHours(e.target.value)}
                 className="w-full rounded-xl p-2.5 text-sm border border-purple-300/40"
               />
+              {(closedDays.length > 0 || upcomingHolidays.length > 0) && (
+                <div className="mt-1.5 space-y-1 text-[11px] font-semibold">
+                  {closedDays.length > 0 && (
+                    <div className="text-rose-700">
+                      Closed: {closedDays.join(', ')}
+                    </div>
+                  )}
+                  {upcomingHolidays.length > 0 && (
+                    <div className="text-purple-800">
+                      {upcomingHolidays.map((h) => `${h.bsDateLabel}: ${h.title} (${h.type})`).join(' • ')}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div>
