@@ -112,6 +112,27 @@ export function OfficeScheduleAndCalendar({
     return map;
   }, [events]);
 
+  const sundayOff = !(hours[0]?.open ?? true);
+  const saturdayOff = !(hours[6]?.open ?? false);
+
+  const toggleWeekendDay = async (dayIndex: 0 | 6) => {
+    const nextHours = hours.map((d, i) => (i === dayIndex ? { ...d, open: !d.open } : d));
+    setHours(nextHours);
+    setSavingHours(true);
+    try {
+      const res = await fetch('/api/org/knowledge-base', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'OFFICE_HOURS', schedule: nextHours }),
+      });
+      if (res.ok) {
+        onSynced?.('Weekly weekend holiday updated & synced to AI Knowledge Base!');
+      }
+    } finally {
+      setSavingHours(false);
+    }
+  };
+
   const calendarCells = useMemo(() => {
     const cells: Array<{
       empty?: boolean;
@@ -119,14 +140,14 @@ export function OfficeScheduleAndCalendar({
       isoDate: string;
       bsLabel: string;
       isToday: boolean;
-      isSaturday: boolean;
+      isWeekendOff: boolean;
     }> = [];
 
     if (calMode === 'BS') {
       const totalDays = getBsMonthDays(bsYear, bsMonth);
       const firstAd = bsToAd(bsYear, bsMonth, 1);
       for (let i = 0; i < firstAd.weekday; i += 1) {
-        cells.push({ empty: true, dayLabel: '', isoDate: '', bsLabel: '', isToday: false, isSaturday: false });
+        cells.push({ empty: true, dayLabel: '', isoDate: '', bsLabel: '', isToday: false, isWeekendOff: false });
       }
       for (let d = 1; d <= totalDays; d += 1) {
         const ad = bsToAd(bsYear, bsMonth, d);
@@ -135,14 +156,14 @@ export function OfficeScheduleAndCalendar({
           isoDate: ad.isoDate,
           bsLabel: `${BS_MONTHS_NP[bsMonth]} ${toNepaliDigits(d)}, ${toNepaliDigits(bsYear)}`,
           isToday: ad.isoDate === todayIso,
-          isSaturday: ad.weekday === 6,
+          isWeekendOff: (ad.weekday === 0 && sundayOff) || (ad.weekday === 6 && saturdayOff),
         });
       }
     } else {
       const firstDay = new Date(adYear, adMonth, 1).getDay();
       const totalDays = new Date(adYear, adMonth + 1, 0).getDate();
       for (let i = 0; i < firstDay; i += 1) {
-        cells.push({ empty: true, dayLabel: '', isoDate: '', bsLabel: '', isToday: false, isSaturday: false });
+        cells.push({ empty: true, dayLabel: '', isoDate: '', bsLabel: '', isToday: false, isWeekendOff: false });
       }
       for (let d = 1; d <= totalDays; d += 1) {
         const isoDate = `${adYear}-${String(adMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
@@ -153,12 +174,12 @@ export function OfficeScheduleAndCalendar({
           isoDate,
           bsLabel: `${BS_MONTHS_NP[bs.bsMonth]} ${toNepaliDigits(bs.bsDay)}, ${toNepaliDigits(bs.bsYear)}`,
           isToday: isoDate === todayIso,
-          isSaturday: weekday === 6,
+          isWeekendOff: (weekday === 0 && sundayOff) || (weekday === 6 && saturdayOff),
         });
       }
     }
     return cells;
-  }, [calMode, bsYear, bsMonth, adYear, adMonth, todayIso]);
+  }, [calMode, bsYear, bsMonth, adYear, adMonth, todayIso, sundayOff, saturdayOff]);
 
   const handlePrevMonth = () => {
     if (calMode === 'BS') {
@@ -356,6 +377,38 @@ export function OfficeScheduleAndCalendar({
           </div>
         </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-1.5 bg-white/75 border border-purple-200/70 rounded-xl px-2.5 py-1.5 text-[10px]">
+          <span className="font-bold text-purple-950/75">
+            {calMode === 'BS' ? 'साप्ताहिक बिदा:' : 'Weekly Off:'}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={savingHours}
+              onClick={() => void toggleWeekendDay(0)}
+              className={`px-2 py-0.5 rounded-md font-bold border transition-colors ${
+                sundayOff
+                  ? 'bg-rose-600 text-white border-rose-600'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-rose-50'
+              }`}
+            >
+              {calMode === 'BS' ? 'आइतबार बिदा' : 'Sun Off'}
+            </button>
+            <button
+              type="button"
+              disabled={savingHours}
+              onClick={() => void toggleWeekendDay(6)}
+              className={`px-2 py-0.5 rounded-md font-bold border transition-colors ${
+                saturdayOff
+                  ? 'bg-rose-600 text-white border-rose-600'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-rose-50'
+              }`}
+            >
+              {calMode === 'BS' ? 'शनिबार बिदा' : 'Sat Off'}
+            </button>
+          </div>
+        </div>
+
         <div className="flex items-center justify-between text-xs font-black text-[#1e1b4b] px-1">
           <button
             type="button"
@@ -398,7 +451,7 @@ export function OfficeScheduleAndCalendar({
                 className={`relative py-1 rounded-lg text-[11px] font-bold transition-colors ${
                   cell.isToday
                     ? 'bg-purple-700 text-white shadow-sm'
-                    : cell.isSaturday
+                    : cell.isWeekendOff
                       ? 'bg-rose-50 text-rose-700 hover:bg-rose-100'
                       : 'bg-white/80 text-[#1e1b4b] hover:bg-purple-100'
                 }`}
@@ -478,6 +531,38 @@ export function OfficeScheduleAndCalendar({
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-purple-50/70 border border-purple-100 rounded-2xl px-4 py-2.5 text-xs">
+              <span className="font-bold text-purple-950">
+                {calMode === 'BS' ? 'साप्ताहिक बिदा (Weekly Weekend):' : 'Weekly Weekend Holidays:'}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingHours}
+                  onClick={() => void toggleWeekendDay(0)}
+                  className={`px-3 py-1 rounded-lg font-bold border transition-colors ${
+                    sundayOff
+                      ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-rose-50'
+                  }`}
+                >
+                  {calMode === 'BS' ? `आइतबार: ${sundayOff ? 'बिदा (ON)' : 'खुला (OFF)'}` : `Sunday: ${sundayOff ? 'Holiday (ON)' : 'Open (OFF)'}`}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingHours}
+                  onClick={() => void toggleWeekendDay(6)}
+                  className={`px-3 py-1 rounded-lg font-bold border transition-colors ${
+                    saturdayOff
+                      ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-rose-50'
+                  }`}
+                >
+                  {calMode === 'BS' ? `शनिबार: ${saturdayOff ? 'बिदा (ON)' : 'खुला (OFF)'}` : `Saturday: ${saturdayOff ? 'Holiday (ON)' : 'Open (OFF)'}`}
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {/* Left: Interactive Calendar Grid */}
               <div className="bg-purple-50/50 border border-purple-100 rounded-2xl p-4 space-y-3">
@@ -514,7 +599,7 @@ export function OfficeScheduleAndCalendar({
                             ? 'bg-purple-700 text-white shadow'
                             : cell.isToday
                               ? 'bg-indigo-100 text-indigo-900 border border-indigo-300'
-                              : cell.isSaturday
+                              : cell.isWeekendOff
                                 ? 'bg-rose-50 text-rose-700 hover:bg-rose-100'
                                 : 'bg-white text-[#1e1b4b] hover:bg-purple-100'
                         }`}
