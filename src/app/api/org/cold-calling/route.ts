@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { requireOrganizationMember, AuthorizationError } from '@/lib/authorization';
 
@@ -48,15 +49,37 @@ export async function GET(req: Request) {
       ]);
 
     const activeCampaignId = campaignIdParam || campaigns[0]?.id || null;
-    const leads = activeCampaignId
-      ? await prisma.coldCallLead.findMany({
-          where: { organizationId, campaignId: activeCampaignId },
-          orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
-        })
-      : [];
+    const [leads, dialerFeature] = await Promise.all([
+      activeCampaignId
+        ? prisma.coldCallLead.findMany({
+            where: { organizationId, campaignId: activeCampaignId },
+            orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+          })
+        : Promise.resolve([]),
+      prisma.featureConfiguration.findUnique({
+        where: {
+          organizationId_featureKey: {
+            organizationId,
+            featureKey: 'SMART_DIALER',
+          },
+        },
+        select: { configData: true },
+      }),
+    ]);
+
+    const scheduleMap =
+      ((dialerFeature?.configData as {
+        campaignSchedules?: Record<string, { scheduledAt?: string; autoStart?: boolean }>;
+      } | null)?.campaignSchedules) || {};
+
+    const enrichedCampaigns = campaigns.map((c) => ({
+      ...c,
+      scheduledAt: scheduleMap[c.id]?.scheduledAt || null,
+      autoStart: Boolean(scheduleMap[c.id]?.autoStart),
+    }));
 
     return NextResponse.json({
-      campaigns,
+      campaigns: enrichedCampaigns,
       activeCampaignId,
       leads,
       extensions,
@@ -153,6 +176,39 @@ export async function POST(req: Request) {
         });
       }
 
+      const scheduledAt = body.scheduledAt ? String(body.scheduledAt).trim() : '';
+      if (scheduledAt) {
+        const existingDialer = await prisma.featureConfiguration.findUnique({
+          where: { organizationId_featureKey: { organizationId, featureKey: 'SMART_DIALER' } },
+          select: { configData: true },
+        });
+        const prevCfg = (existingDialer?.configData as Record<string, unknown> | null) || {};
+        const prevSchedules = (prevCfg.campaignSchedules as Record<string, unknown> | undefined) || {};
+        await prisma.featureConfiguration.upsert({
+          where: { organizationId_featureKey: { organizationId, featureKey: 'SMART_DIALER' } },
+          create: {
+            organizationId,
+            featureKey: 'SMART_DIALER',
+            configData: {
+              ...prevCfg,
+              campaignSchedules: {
+                ...prevSchedules,
+                [campaign.id]: { scheduledAt, autoStart: body.autoStart !== false },
+              },
+            } as Prisma.InputJsonValue,
+          },
+          update: {
+            configData: {
+              ...prevCfg,
+              campaignSchedules: {
+                ...prevSchedules,
+                [campaign.id]: { scheduledAt, autoStart: body.autoStart !== false },
+              },
+            } as Prisma.InputJsonValue,
+          },
+        });
+      }
+
       return NextResponse.json({ success: true, campaign, addedLeads: uniqueLeads.length });
     }
 
@@ -243,6 +299,38 @@ export async function POST(req: Request) {
           ...(body.workingHoursEnd !== undefined ? { workingHoursEnd: String(body.workingHoursEnd) } : {}),
         },
       });
+
+      if (body.scheduledAt !== undefined) {
+        const existingDialer = await prisma.featureConfiguration.findUnique({
+          where: { organizationId_featureKey: { organizationId, featureKey: 'SMART_DIALER' } },
+          select: { configData: true },
+        });
+        const prevCfg = (existingDialer?.configData as Record<string, unknown> | null) || {};
+        const prevSchedules = {
+          ...((prevCfg.campaignSchedules as Record<string, unknown> | undefined) || {}),
+        };
+        const schedVal = body.scheduledAt ? String(body.scheduledAt).trim() : '';
+        if (schedVal) {
+          prevSchedules[existing.id] = {
+            scheduledAt: schedVal,
+            autoStart: body.autoStart !== false,
+          };
+        } else {
+          delete prevSchedules[existing.id];
+        }
+        await prisma.featureConfiguration.upsert({
+          where: { organizationId_featureKey: { organizationId, featureKey: 'SMART_DIALER' } },
+          create: {
+            organizationId,
+            featureKey: 'SMART_DIALER',
+            configData: { ...prevCfg, campaignSchedules: prevSchedules } as Prisma.InputJsonValue,
+          },
+          update: {
+            configData: { ...prevCfg, campaignSchedules: prevSchedules } as Prisma.InputJsonValue,
+          },
+        });
+      }
+
       return NextResponse.json({ success: true, campaign: updated });
     }
 

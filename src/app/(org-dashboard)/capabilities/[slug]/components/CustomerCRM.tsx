@@ -21,6 +21,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { Button } from '@/components/Button';
+import { CrmAnalyticsDashboard } from '@/components/crm/CrmAnalyticsDashboard';
 
 interface ContactItem {
   id: string;
@@ -143,7 +144,7 @@ export default function CustomerCRM() {
     try {
       const [contactsData, billingRes] = await Promise.all([
         fetchEndpoint('contacts'),
-        fetch('/api/org/billing/summary').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch('/api/org/billing/plan-request').then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
       if (contactsData) setContacts(contactsData);
       if (billingRes && typeof billingRes.remainingMinutes === 'number') {
@@ -455,6 +456,15 @@ export default function CustomerCRM() {
           className="w-full bg-white/80 border border-white/95 rounded-2xl pl-11 pr-4 py-2.5 text-sm text-[#1e1b4b] outline-none focus:ring-2 focus:ring-purple-500/35 shadow-sm"
         />
       </div>
+
+      {/* Dashboard View */}
+      {view === 'dashboard' && (
+        <CrmAnalyticsDashboard
+          searchQuery={searchQuery}
+          onOpenContact={openCustomer360}
+          onCallPhone={handleClickToCall}
+        />
+      )}
 
       {/* Activity View */}
       {view === 'activity' && (

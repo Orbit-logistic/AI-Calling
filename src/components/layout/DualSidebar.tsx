@@ -16,6 +16,7 @@ import {
   Zap,
   Lock,
   UserPlus,
+  MailCheck,
 } from 'lucide-react';
 
 const MAIN_MODULES = [
@@ -70,6 +71,7 @@ const MAIN_MODULES = [
     ],
   },
   { id: 'knowledge', icon: Database, label: 'Knowledge Base', href: '/capabilities/knowledge-base' },
+  { id: 'email-otp', icon: MailCheck, label: 'Email & OTP', href: '/capabilities/email-otp' },
   { id: 'team', icon: UserPlus, label: 'Colleagues', href: '/team', adminOnly: true },
   { id: 'billing', icon: CreditCard, label: 'Billing', href: '/billing' },
 ];

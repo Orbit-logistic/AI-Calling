@@ -40,6 +40,8 @@ interface CampaignItem {
   workingHoursStart: string | null;
   workingHoursEnd: string | null;
   isDncRespect: boolean;
+  scheduledAt?: string | null;
+  autoStart?: boolean;
   _count?: { leads: number };
 }
 
@@ -123,6 +125,8 @@ export default function AiColdCallingPage() {
     concurrency: 1,
     workingHoursStart: '09:30',
     workingHoursEnd: '17:30',
+    scheduledAt: '',
+    autoStart: true,
     importFromCrm: true,
     rawLeadsText: '',
   });
@@ -139,6 +143,8 @@ export default function AiColdCallingPage() {
     language: 'ne-NP',
     transferExt: '',
     concurrency: 1,
+    scheduledAt: '',
+    autoStart: true,
   });
 
   const loadWorkspace = useCallback(
@@ -168,6 +174,8 @@ export default function AiColdCallingPage() {
             language: activeCamp.language || 'ne-NP',
             transferExt: activeCamp.transferExt || '',
             concurrency: activeCamp.concurrency || 1,
+            scheduledAt: activeCamp.scheduledAt ? activeCamp.scheduledAt.slice(0, 16) : '',
+            autoStart: activeCamp.autoStart !== false,
           });
         }
       } finally {
@@ -211,6 +219,8 @@ export default function AiColdCallingPage() {
           concurrency: createForm.concurrency,
           workingHoursStart: createForm.workingHoursStart,
           workingHoursEnd: createForm.workingHoursEnd,
+          scheduledAt: createForm.scheduledAt ? new Date(createForm.scheduledAt).toISOString() : '',
+          autoStart: createForm.autoStart,
           importFromCrm: createForm.importFromCrm,
           leads: parsedLeads,
         }),
@@ -244,6 +254,7 @@ export default function AiColdCallingPage() {
           action: 'update-campaign',
           campaignId: activeCampaign.id,
           ...pitchDraft,
+          scheduledAt: pitchDraft.scheduledAt ? new Date(pitchDraft.scheduledAt).toISOString() : '',
         }),
       });
       if (res.ok) {
@@ -327,6 +338,19 @@ export default function AiColdCallingPage() {
       await loadWorkspace(activeCampaign.id);
     }
   };
+
+  useEffect(() => {
+    if (!activeCampaign?.scheduledAt || !activeCampaign.autoStart || activeCampaign.status !== 'PENDING') {
+      return;
+    }
+    const timer = setInterval(() => {
+      const dueAt = new Date(activeCampaign.scheduledAt!).getTime();
+      if (!Number.isNaN(dueAt) && Date.now() >= dueAt && !runningBatch) {
+        void handleRunDialBatch();
+      }
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [activeCampaign?.id, activeCampaign?.scheduledAt, activeCampaign?.autoStart, activeCampaign?.status, runningBatch]);
 
   const handleMarkDnc = async (leadId: string) => {
     const res = await fetch('/api/org/cold-calling', {
@@ -658,6 +682,35 @@ export default function AiColdCallingPage() {
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white/60 border border-purple-200/70 rounded-2xl p-3.5">
+                  <div>
+                    <label
+                      htmlFor="pitch-schedule-datetime"
+                      className="block text-xs font-bold uppercase text-purple-950/75 mb-1"
+                    >
+                      Schedule Call Date &amp; Time (Optional)
+                    </label>
+                    <input
+                      id="pitch-schedule-datetime"
+                      type="datetime-local"
+                      value={pitchDraft.scheduledAt}
+                      onChange={(e) => setPitchDraft({ ...pitchDraft, scheduledAt: e.target.value })}
+                      className="w-full bg-white border border-purple-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500"
+                    />
+                  </div>
+                  <div className="flex items-end pb-1">
+                    <label className="flex items-center gap-2 text-xs font-bold text-[#1e1b4b] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pitchDraft.autoStart}
+                        onChange={(e) => setPitchDraft({ ...pitchDraft, autoStart: e.target.checked })}
+                        className="rounded border-purple-300 text-purple-700"
+                      />
+                      Auto-dispatch when scheduled time arrives
+                    </label>
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap justify-between items-center pt-2 gap-3">
                   <button
                     type="button"
@@ -937,6 +990,35 @@ export default function AiColdCallingPage() {
                   placeholder={'Ram Thapa, 9841000001, Everest Tech\nSita Gurung, 9851000002, Himalaya Mart'}
                   className="w-full bg-white/85 border border-white/95 rounded-xl p-3 text-xs font-mono outline-none min-h-[92px]"
                 />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-white/60 border border-purple-200/70 rounded-2xl p-3.5">
+                <div>
+                  <label
+                    htmlFor="create-schedule-datetime"
+                    className="block text-xs font-bold uppercase text-purple-950/75 mb-1"
+                  >
+                    Schedule Call Date &amp; Time (Optional)
+                  </label>
+                  <input
+                    id="create-schedule-datetime"
+                    type="datetime-local"
+                    value={createForm.scheduledAt}
+                    onChange={(e) => setCreateForm({ ...createForm, scheduledAt: e.target.value })}
+                    className="w-full bg-white border border-purple-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500"
+                  />
+                </div>
+                <div className="flex items-end pb-1">
+                  <label className="flex items-center gap-2 text-xs font-bold text-[#1e1b4b] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={createForm.autoStart}
+                      onChange={(e) => setCreateForm({ ...createForm, autoStart: e.target.checked })}
+                      className="rounded border-purple-300 text-purple-700"
+                    />
+                    Auto-dispatch at scheduled time
+                  </label>
+                </div>
               </div>
 
               <label className="flex items-center gap-2.5 text-sm font-semibold text-[#1e1b4b] cursor-pointer">

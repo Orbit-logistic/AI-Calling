@@ -597,6 +597,55 @@ function startRapidXEngine(callState, greeting) {
       sendSipRefer(callState, ext);
     },
     onHangup: () => sendSipBye(callState),
+    onToolCall: async (name, args) => {
+      const phone = String(args?.phone || callState.callerNumber || '').trim();
+      const email = String(args?.email || '').trim();
+      if (name === 'send_otp') {
+        const res = await fetchAppProxy('/api/org/otp/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organizationId: callState.organizationId,
+            phone: phone || undefined,
+            email: email || undefined,
+            purpose: String(args?.purpose || 'Voice Document Verification'),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        appendCallEvent(
+          callState,
+          'OTP_SENT',
+          res.ok ? 'info' : 'warn',
+          res.ok ? `OTP sent to ${phone || email}` : `OTP send failed: ${data.error || res.status}`
+        );
+        return data;
+      }
+      if (name === 'verify_otp_and_send_docs') {
+        const res = await fetchAppProxy('/api/org/otp/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organizationId: callState.organizationId,
+            phone: phone || undefined,
+            email: email || undefined,
+            code: String(args?.otpCode || '').trim(),
+            sendDocuments: true,
+            documentQuery: String(args?.documentQuery || '').trim(),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        appendCallEvent(
+          callState,
+          'OTP_DOCS_DISPATCH',
+          res.ok && data.verified ? 'info' : 'warn',
+          res.ok && data.verified
+            ? `OTP verified; documents dispatched (${(data.dispatch?.channels || []).join(', ') || 'CRM logged'})`
+            : `OTP verification failed: ${data.error || 'Invalid code'}`
+        );
+        return data;
+      }
+      return { error: 'Unsupported tool' };
+    },
   });
   callState.rapidx = session;
 

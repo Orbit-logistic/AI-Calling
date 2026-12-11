@@ -14,7 +14,13 @@
 
 export const GATEWAY_TOKEN_HEADER = 'x-nexus-gateway-token';
 export const GATEWAY_TOKEN_CONTEXT = 'nexus-sip-gateway-internal-v1';
-export const GATEWAY_PROXY_PATHS = ['/api/proxy/tts', '/api/proxy/stt', '/api/proxy/llm'] as const;
+export const GATEWAY_PROXY_PATHS = [
+  '/api/proxy/tts',
+  '/api/proxy/stt',
+  '/api/proxy/llm',
+  '/api/org/otp/send',
+  '/api/org/otp/verify',
+] as const;
 
 export function isGatewayProxyPath(pathname: string): boolean {
   return GATEWAY_PROXY_PATHS.some((p) => pathname === p || pathname === `${p}/`);

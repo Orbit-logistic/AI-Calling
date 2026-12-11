@@ -55,6 +55,34 @@ const TOOL_DECLARATIONS = [
       properties: { reason: { type: 'STRING', description: 'Short reason for ending the call.' } },
     },
   },
+  {
+    name: 'send_otp',
+    description:
+      'Send a 6-digit SMS/Email OTP verification code to a caller who requests personal documents, lab reports, statements, certificates, or receipts. Confirm or use their phone/email first.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        phone: { type: 'STRING', description: 'Caller mobile number (e.g. 98XXXXXXXX). Optional if email provided.' },
+        email: { type: 'STRING', description: 'Caller email address if provided.' },
+        purpose: { type: 'STRING', description: 'Short purpose such as Lab Report or Account Statement.' },
+      },
+    },
+  },
+  {
+    name: 'verify_otp_and_send_docs',
+    description:
+      'Verify the 6-digit OTP spoken by the caller and automatically send their requested report/document via WhatsApp and Email.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        otpCode: { type: 'STRING', description: 'The 6-digit OTP code spoken by the caller.' },
+        phone: { type: 'STRING', description: 'Caller mobile number.' },
+        email: { type: 'STRING', description: 'Caller email address if provided.' },
+        documentQuery: { type: 'STRING', description: 'Document or report name requested by caller (e.g. blood report, tax receipt, transcript).' },
+      },
+      required: ['otpCode'],
+    },
+  },
 ];
 
 /** 'low' | 'high' -> START_SENSITIVITY_LOW etc.; anything else uses the default. */
@@ -89,6 +117,7 @@ function buildSystemInstruction({ organizationName, knowledgeContext, direction 
     'Start replies with a brief natural acknowledgement and vary it.',
     "Whenever the caller asks about today's notices, announcements, schedules, rules or updates, check the URGENT ACTIVE NOTICE BOARD first and answer from it exactly.",
     'CALL CONTROL: Where any instruction below says to append [TRANSFER:<ext>], do NOT say the tag. Instead say one short handoff sentence and call the transfer_call tool with that extension. When the conversation is finished and you have said goodbye, call the end_call tool.',
+    'DOCUMENT VERIFICATION & DELIVERY: If a caller asks for personal reports, certificates, statements, receipts, or files, first ask/confirm their mobile number or email, call send_otp, ask them to speak the 6-digit OTP they received, and then call verify_otp_and_send_docs to deliver the file on WhatsApp and Email.',
     knowledgeContext || '',
   ]
     .filter(Boolean)
@@ -112,6 +141,7 @@ class RapidXSession extends EventEmitter {
     this.sendFrame = opts.sendFrame;
     this.onTransfer = opts.onTransfer || (() => {});
     this.onHangup = opts.onHangup || (() => {});
+    this.onToolCall = opts.onToolCall || null;
     const overrides = Object.fromEntries(
       Object.entries(opts.config || {}).filter(([, v]) => v !== undefined && v !== null && v !== '')
     );
@@ -335,7 +365,7 @@ class RapidXSession extends EventEmitter {
     this.logger.log(`[CALL ${this.callState.callId}] AI Reply: ${text}`);
   }
 
-  _onToolCalls(calls) {
+  async _onToolCalls(calls) {
     const responses = [];
     for (const call of calls) {
       const args = call.args || {};
@@ -345,11 +375,25 @@ class RapidXSession extends EventEmitter {
       } else if (call.name === 'end_call') {
         if (!this.pendingAction) this.pendingAction = { type: 'hangup' };
         responses.push({ id: call.id, name: call.name, response: { result: 'call ending' } });
+      } else if (
+        (call.name === 'send_otp' || call.name === 'verify_otp_and_send_docs') &&
+        typeof this.onToolCall === 'function'
+      ) {
+        try {
+          const result = await this.onToolCall(call.name, args);
+          responses.push({ id: call.id, name: call.name, response: result || { ok: true } });
+        } catch (err) {
+          responses.push({
+            id: call.id,
+            name: call.name,
+            response: { ok: false, error: err?.message || 'tool execution failed' },
+          });
+        }
       } else {
         responses.push({ id: call.id, name: call.name, response: { error: 'unknown or invalid tool call' } });
       }
     }
-    if (responses.length) this.client.sendToolResponse(responses);
+    if (responses.length && this.client && !this.closed) this.client.sendToolResponse(responses);
     // Tool calls end the model's speech for this turn; act once queued audio has played out.
     this.modelTurnActive = false;
   }
