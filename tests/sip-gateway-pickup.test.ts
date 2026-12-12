@@ -514,4 +514,14 @@ describe('SIP gateway inbound pickup fixes', () => {
     expect(holidayRes.reason).toBe('HOLIDAY');
     expect(holidayRes.holidayName).toBe('Udhauli Parba');
   });
+
+  it('10. builds REGISTER with per-process Call-ID and monotonic CSeq support', () => {
+    const trunk = { id: 'trunk-175', host: '124.41.240.205', port: 5060, username: '175' };
+    const r1 = gateway.buildRegisterRequest(trunk, 1);
+    const r2 = gateway.buildRegisterRequest(trunk, 2, null, r1.callId);
+    expect(r1.callId).toMatch(/^reg-trunk-175-[0-9a-f]{8}@/);
+    expect(r1.msg).toContain('CSeq: 1 REGISTER');
+    expect(r2.callId).toBe(r1.callId);
+    expect(r2.msg).toContain('CSeq: 2 REGISTER');
+  });
 });

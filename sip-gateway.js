@@ -473,13 +473,16 @@ function parseDigestChallenge(headerVal) {
   return params;
 }
 
+const PROCESS_REGISTER_ID = crypto.randomBytes(4).toString('hex');
+const registerCseqMap = new Map();
+
 function buildRegisterRequest(trunk, cseqNum = 1, authHeader = null, callIdOverride = null) {
   const host = trunk.host;
   const port = trunk.port || 5060;
   const user = trunk.username;
   const branch = `z9hG4bK-${crypto.randomBytes(6).toString('hex')}`;
   const tag = crypto.randomBytes(4).toString('hex');
-  const callId = callIdOverride || `reg-${trunk.id}@${LOCAL_IP}`;
+  const callId = callIdOverride || `reg-${trunk.id}-${PROCESS_REGISTER_ID}@${LOCAL_IP}`;
 
   const lines = [
     `REGISTER sip:${host}:${port} SIP/2.0`,
@@ -510,8 +513,10 @@ async function registerSipTrunks() {
 
     for (const trunk of trunks) {
       if (!trunk.username || !trunk.host) continue;
-      const { msg, callId } = buildRegisterRequest(trunk, 1);
-      pendingRegistrations.set(callId, { trunk, cseq: 1 });
+      const nextCseq = (registerCseqMap.get(trunk.id) || 0) + 1;
+      registerCseqMap.set(trunk.id, nextCseq);
+      const { msg, callId } = buildRegisterRequest(trunk, nextCseq);
+      pendingRegistrations.set(callId, { trunk, cseq: nextCseq });
       sipServer.send(msg, trunk.port || 5060, trunk.host, (err) => {
         if (err) console.error(`[SIP REGISTER] Error sending to ${trunk.host}:`, err.message);
       });
@@ -1850,7 +1855,8 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
         const password = safeDecrypt(trunk.encryptedPassword);
         const uri = `sip:${trunk.host}:${trunk.port || 5060}`;
         const authValue = buildDigestAuthHeader(headerName, trunk.username, password, 'REGISTER', uri, challenge);
-        const nextCseq = cseq + 1;
+        const nextCseq = Math.max(cseq, registerCseqMap.get(trunk.id) || 0) + 1;
+        registerCseqMap.set(trunk.id, nextCseq);
         const { msg: regMsg } = buildRegisterRequest(trunk, nextCseq, authValue, callId);
         pendingRegistrations.set(callId, { trunk, cseq: nextCseq });
         sendFn(regMsg, trunk.port || 5060, trunk.host);
@@ -2773,5 +2779,7 @@ module.exports = {
   fetchAppProxy,
   speakTextToCall,
   isWithinBusinessHours,
+  buildRegisterRequest,
+  registerCseqMap,
   GATEWAY_TOKEN_HEADER,
 };
