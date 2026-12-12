@@ -516,7 +516,7 @@ async function registerSipTrunks() {
       const nextCseq = (registerCseqMap.get(trunk.id) || 0) + 1;
       registerCseqMap.set(trunk.id, nextCseq);
       const { msg, callId } = buildRegisterRequest(trunk, nextCseq);
-      pendingRegistrations.set(callId, { trunk, cseq: nextCseq });
+      pendingRegistrations.set(callId, { trunk, cseq: nextCseq, authAttempts: 0 });
       sipServer.send(msg, trunk.port || 5060, trunk.host, (err) => {
         if (err) console.error(`[SIP REGISTER] Error sending to ${trunk.host}:`, err.message);
       });
@@ -1851,21 +1851,38 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
 
       const pendingReg = pendingRegistrations.get(callId);
       if (pendingReg) {
-        const { trunk, cseq } = pendingReg;
+        const { trunk, cseq, authAttempts = 0 } = pendingReg;
+        if (authAttempts >= 1) {
+          pendingRegistrations.delete(callId);
+          console.error(
+            `[SIP REGISTER] Auth rejected (401/407) for ${trunk.username}@${trunk.host}; stopping retry loop until next cycle.`
+          );
+          return;
+        }
         const password = safeDecrypt(trunk.encryptedPassword);
+        if (!password) {
+          pendingRegistrations.delete(callId);
+          console.error(`[SIP REGISTER] Missing or unreadable password for ${trunk.username}@${trunk.host}`);
+          return;
+        }
         const uri = `sip:${trunk.host}:${trunk.port || 5060}`;
         const authValue = buildDigestAuthHeader(headerName, trunk.username, password, 'REGISTER', uri, challenge);
         const nextCseq = Math.max(cseq, registerCseqMap.get(trunk.id) || 0) + 1;
         registerCseqMap.set(trunk.id, nextCseq);
         const { msg: regMsg } = buildRegisterRequest(trunk, nextCseq, authValue, callId);
-        pendingRegistrations.set(callId, { trunk, cseq: nextCseq });
+        pendingRegistrations.set(callId, { trunk, cseq: nextCseq, authAttempts: authAttempts + 1 });
         sendFn(regMsg, trunk.port || 5060, trunk.host);
         return;
       }
 
       const pendingOut = pendingOutboundCalls.get(callId);
       if (pendingOut && pendingOut.trunk.username) {
-        const { trunk, dialNumber, rtpPort, fromTag, cseq } = pendingOut;
+        const { trunk, dialNumber, rtpPort, fromTag, cseq, authAttempts = 0 } = pendingOut;
+        if (authAttempts >= 1) {
+          pendingOutboundCalls.delete(callId);
+          console.error(`[SIP OUTBOUND] Auth rejected (401/407) for ${dialNumber}; stopping retry loop.`);
+          return;
+        }
         const password = safeDecrypt(trunk.encryptedPassword);
         const uri = `sip:${dialNumber}@${trunk.host}:${trunk.port || 5060}`;
         // ACK the 401/407 before retrying INVITE
@@ -2781,5 +2798,6 @@ module.exports = {
   isWithinBusinessHours,
   buildRegisterRequest,
   registerCseqMap,
+  pendingRegistrations,
   GATEWAY_TOKEN_HEADER,
 };

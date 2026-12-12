@@ -524,4 +524,39 @@ describe('SIP gateway inbound pickup fixes', () => {
     expect(r2.callId).toBe(r1.callId);
     expect(r2.msg).toContain('CSeq: 2 REGISTER');
   });
+
+  it('11. stops SIP REGISTER 401 retry loop after 1 auth attempt (prevents packet flood)', async () => {
+    const sent: Array<{ payload: string; port: number; address: string }> = [];
+    const callId = 'reg-flood-test-1@163.47.151.149';
+    gateway.pendingRegistrations.set(callId, {
+      trunk: { id: 'trunk-175', host: '124.41.240.205', port: 5060, username: '175', encryptedPassword: 'secret' },
+      cseq: 1,
+      authAttempts: 0,
+    });
+    const unauthMsg = [
+      'SIP/2.0 401 Unauthorized',
+      'Via: SIP/2.0/UDP 163.47.151.149:45060;branch=z9hG4bK-1',
+      'From: <sip:175@124.41.240.205>;tag=111',
+      'To: <sip:175@124.41.240.205>;tag=222',
+      `Call-ID: ${callId}`,
+      'CSeq: 1 REGISTER',
+      'WWW-Authenticate: Digest realm="asterisk", nonce="abc123"',
+      'Content-Length: 0',
+      '',
+      '',
+    ].join('\r\n');
+    const rinfo = { address: '124.41.240.205', port: 5060 };
+
+    await gateway.handleSipMessage(Buffer.from(unauthMsg), rinfo, {
+      sendFn: (payload, port, address) => sent.push({ payload, port, address }),
+    });
+    expect(sent.length).toBe(1);
+
+    // Second 401 on the same Call-ID must NOT resend REGISTER
+    await gateway.handleSipMessage(Buffer.from(unauthMsg), rinfo, {
+      sendFn: (payload, port, address) => sent.push({ payload, port, address }),
+    });
+    expect(sent.length).toBe(1);
+    expect(gateway.pendingRegistrations.has(callId)).toBe(false);
+  });
 });
