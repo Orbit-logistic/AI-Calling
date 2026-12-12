@@ -85,7 +85,21 @@ async function loadRealtimeNodeConfig({ prisma, trunk, decrypt, orgAssignment = 
     if (!node) return null;
     const rawKey = node.apiKey ? decrypt(node.apiKey) : '';
     // RapidX WebSocket BidiGenerateContent requires a Google AI Studio API key, not a Service Account JSON
-    const apiKey = rawKey && !String(rawKey).trim().startsWith('{') ? rawKey : '';
+    let apiKey = rawKey && !String(rawKey).trim().startsWith('{') ? rawKey : '';
+    if (!apiKey && prisma && prisma.aIEngineConfig) {
+      const llmNodes = await prisma.aIEngineConfig.findMany({
+        where: { category: 'LLM', status: 'ACTIVE' },
+        orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+        take: 5,
+      });
+      for (const llmNode of llmNodes) {
+        const candidate = llmNode.apiKey ? String(decrypt(llmNode.apiKey) || '').trim() : '';
+        if (candidate.startsWith('AIza')) {
+          apiKey = candidate;
+          break;
+        }
+      }
+    }
     if (!apiKey) {
       logger.warn(`[VOICE ENGINE] Nexus engine node "${node.providerName}" has no readable realtime API key; using env key if set.`);
     }

@@ -249,6 +249,18 @@ export async function POST(req: Request) {
     const voiceId =
       savedProfile?.voice?.id || (typeof body.voice === 'string' ? body.voice : '') || config.voiceId;
     if (!voiceId) {
+      if (isSipUlaw || !String(config.provider || '').toLowerCase().includes('elevenlabs')) {
+        return await synthesizeGoogleSpeech({
+          text: stripVoiceAudioTags(normalizedText),
+          organizationId,
+          config,
+          isSipUlaw,
+          tonePreset,
+          language: savedProfile?.voice?.language,
+          speed: savedProfile?.speed,
+          gender: savedProfile?.voice?.gender,
+        });
+      }
       return NextResponse.json(
         {
           error:

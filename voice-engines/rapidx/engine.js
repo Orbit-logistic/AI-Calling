@@ -93,7 +93,12 @@ function sensitivity(kind, value, fallback) {
 
 function readRapidXConfig(env = process.env) {
   return {
-    apiKey: env.RAPIDX_GEMINI_API_KEY || env.GEMINI_API_KEY || '',
+    apiKey:
+      env.RAPIDX_GEMINI_API_KEY ||
+      env.GEMINI_API_KEY ||
+      env.GOOGLE_API_KEY ||
+      env.GOOGLE_GENERATIVE_AI_API_KEY ||
+      '',
     model: env.RAPIDX_GEMINI_MODEL || DEFAULT_MODEL,
     voiceName: env.RAPIDX_GEMINI_VOICE || DEFAULT_VOICE,
     languageCode: env.RAPIDX_LANGUAGE_CODE || undefined,
