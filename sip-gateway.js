@@ -234,22 +234,59 @@ function stripVoiceAudioTags(text) {
     .trim();
 }
 
-function isWithinBusinessHours(businessHours) {
-  if (!businessHours || !businessHours.start || !businessHours.end) {
-    return { isOpen: true, start: '09:00', end: '17:00' };
-  }
+function isWithinBusinessHours(businessHours, calendarKbContent = '') {
   const offsetMin =
-    typeof businessHours.timezoneOffsetMinutes === 'number'
+    typeof businessHours?.timezoneOffsetMinutes === 'number'
       ? businessHours.timezoneOffsetMinutes
       : 345; // Default Nepal Standard Time (+05:45)
   const nowUtcMs = Date.now() + offsetMin * 60_000;
   const localNow = new Date(nowUtcMs);
-  const currentMins = localNow.getUTCHours() * 60 + localNow.getUTCMinutes();
+  const startStr = String(businessHours?.start || '09:00');
+  const endStr = String(businessHours?.end || '17:00');
 
-  const [sH, sM] = String(businessHours.start).split(':').map(Number);
-  const [eH, eM] = String(businessHours.end).split(':').map(Number);
+  // 1. Check public holidays in [OFFICE_CALENDAR] KB entries
+  if (calendarKbContent) {
+    const yyyy = localNow.getUTCFullYear();
+    const mm = String(localNow.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(localNow.getUTCDate()).padStart(2, '0');
+    const todayYmd = `${yyyy}-${mm}-${dd}`;
+    const calLines = String(calendarKbContent).split(/\r?\n/);
+    for (const line of calLines) {
+      if (line.includes(todayYmd) && /(holiday|office closed|सार्वजनिक बिदा|बन्द)/i.test(line)) {
+        const titleMatch = line.match(/Title:\s*([^|]+)/i) || line.match(/-\s*([^|:(]+)/);
+        return {
+          isOpen: false,
+          reason: 'HOLIDAY',
+          holidayName: titleMatch ? titleMatch[1].trim() : 'सार्वजनिक बिदा',
+          start: startStr,
+          end: endStr,
+        };
+      }
+    }
+  }
+
+  // 2. Check weekly closed days (e.g. ["Sun", "Sat"])
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const todayName = dayNames[localNow.getUTCDay()];
+  if (Array.isArray(businessHours?.closedDays) && businessHours.closedDays.includes(todayName)) {
+    return {
+      isOpen: false,
+      reason: 'WEEKLY_CLOSED',
+      dayName: todayName,
+      start: startStr,
+      end: endStr,
+    };
+  }
+
+  if (!businessHours || !businessHours.start || !businessHours.end) {
+    return { isOpen: true, reason: 'OPEN', start: startStr, end: endStr };
+  }
+
+  const currentMins = localNow.getUTCHours() * 60 + localNow.getUTCMinutes();
+  const [sH, sM] = startStr.split(':').map(Number);
+  const [eH, eM] = endStr.split(':').map(Number);
   if (Number.isNaN(sH) || Number.isNaN(eH)) {
-    return { isOpen: true, start: String(businessHours.start), end: String(businessHours.end) };
+    return { isOpen: true, reason: 'OPEN', start: startStr, end: endStr };
   }
   const startMins = sH * 60 + (sM || 0);
   const endMins = eH * 60 + (eM || 0);
@@ -259,8 +296,9 @@ function isWithinBusinessHours(businessHours) {
       : currentMins >= startMins || currentMins <= endMins;
   return {
     isOpen,
-    start: String(businessHours.start),
-    end: String(businessHours.end),
+    reason: isOpen ? 'OPEN' : 'AFTER_HOURS',
+    start: startStr,
+    end: endStr,
   };
 }
 
@@ -1026,7 +1064,7 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
     const effectiveAfterHours =
       recpCfg.afterHoursAutoAnswer === false
         ? matched.organization?.afterHoursTarget || 'Voicemail'
-        : matched.organization?.afterHoursTarget || 'Voicemail';
+        : 'Voicemail';
     const effectiveFallback =
       recpCfg.defaultTransferExt
         ? `Ext ${recpCfg.defaultTransferExt}`
@@ -1060,6 +1098,8 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
             .map((e) => `- Ext ${e.extensionNumber}: ${e.label}${e.assignedName ? ` (${e.assignedName})` : ''} [${e.status}]`)
             .join('\n')
         : '';
+    const calendarKbs = kbs.filter((k) => String(k.name || '').startsWith('[OFFICE_CALENDAR]'));
+    const calendarKbContent = calendarKbs.map((k) => String(k.content || '')).join('\n');
     const recCfg = (recordingFeature && recordingFeature.configData) || {};
     return {
       trusted: true,
@@ -1069,6 +1109,7 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
       agentGreeting: receptionistGreeting,
       routing: {
         businessHours: matched.organization?.businessHours || null,
+        calendarKbContent,
         afterHoursTarget: effectiveAfterHours,
         confidenceThreshold: primaryAgent?.confidenceThreshold ?? 0.8,
         fallbackTarget: effectiveFallback,
@@ -2300,7 +2341,10 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
           }
           if (callState.greeted || callState.closed) return;
           callState.greeted = true;
-          const bh = isWithinBusinessHours(callState.routing?.businessHours);
+          const bh = isWithinBusinessHours(
+            callState.routing?.businessHours,
+            callState.routing?.calendarKbContent
+          );
           if (!bh.isOpen) {
             const afterTarget = callState.routing?.afterHoursTarget || 'Voicemail';
             const transferExt = resolveTargetExtensionNumber(
@@ -2322,7 +2366,12 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
               return;
             }
             callState.voicemailMode = true;
-            const vmPrompt = `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। हाल कार्यालय समय समाप्त भएको छ (${bh.start} - ${bh.end})। कृपया आफ्नो सन्देश छोड्नुहोस् वा आवश्यक जानकारी सोध्नुहोस्।`;
+            const vmPrompt =
+              bh.reason === 'HOLIDAY'
+                ? `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। आज ${bh.holidayName || 'सार्वजनिक बिदा'} को कारण कार्यालय बन्द छ। म एआई सहायक हुँ, तपाईंको जिज्ञासा सोध्न वा सन्देश छोड्न सक्नुहुन्छ।`
+                : bh.reason === 'WEEKLY_CLOSED'
+                  ? `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। आज साप्ताहिक बिदाको दिन भएकाले कार्यालय बन्द छ। म एआई सहायक हुँ, तपाईंको जिज्ञासा सोध्न वा सन्देश छोड्न सक्नुहुन्छ।`
+                  : `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। हाल कार्यालय समय समाप्त भएको छ (${bh.start} - ${bh.end})। म एआई सहायक हुँ, तपाईंको जिज्ञासा सोध्न वा सन्देश छोड्न सक्नुहुन्छ।`;
             if (callState.voiceEngine === ENGINES.RAPIDX) {
               startRapidXEngine(callState, vmPrompt);
               return;
@@ -2723,5 +2772,6 @@ module.exports = {
   getAppProxyCandidates,
   fetchAppProxy,
   speakTextToCall,
+  isWithinBusinessHours,
   GATEWAY_TOKEN_HEADER,
 };

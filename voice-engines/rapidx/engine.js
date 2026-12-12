@@ -171,6 +171,7 @@ class RapidXSession extends EventEmitter {
     this.pendingAction = null; // { type: 'transfer', target } | { type: 'hangup' }
     this.pacer = null;
     this.readyTimer = null;
+    this.greetingAudioTimer = null;
   }
 
   get id() {
@@ -198,6 +199,11 @@ class RapidXSession extends EventEmitter {
         this.client.sendText(
           `[The phone call has just connected.] Greet the caller now by saying exactly this, then wait for them: "${greeting}"`
         );
+        this.greetingAudioTimer = this.setTimeoutImpl(() => {
+          if (!this.closed && !this.failed && !this.spokeAudio) {
+            this._fail('no greeting audio from realtime model within 5.5s');
+          }
+        }, 5500);
       }
     });
     this.client.on('audio', (pcm, rate) => this._enqueueModelAudio(pcm, rate));
@@ -271,6 +277,10 @@ class RapidXSession extends EventEmitter {
     const { pcm8k, carry } = downsampleTo8k(pcm, rate, this.downsampleCarry);
     this.downsampleCarry = carry;
     if (pcm8k.length) {
+      if (this.greetingAudioTimer) {
+        this.clearTimeoutImpl(this.greetingAudioTimer);
+        this.greetingAudioTimer = null;
+      }
       this.queue.push(pcm8k);
       this.queuedSamples += pcm8k.length;
       this.spokeAudio = true;
@@ -426,6 +436,10 @@ class RapidXSession extends EventEmitter {
     this.closed = true;
     this.clearIntervalImpl(this.pacer);
     this.clearTimeoutImpl(this.readyTimer);
+    if (this.greetingAudioTimer) {
+      this.clearTimeoutImpl(this.greetingAudioTimer);
+      this.greetingAudioTimer = null;
+    }
     this._onTurnComplete();
     this.queue = [];
     this.queuedSamples = 0;

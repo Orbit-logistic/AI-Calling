@@ -491,4 +491,27 @@ describe('SIP gateway inbound pickup fixes', () => {
     expect(okPacket?.payload).toContain('m=audio ');
     expect(okPacket?.payload).toContain('m=video 0 RTP/AVP 99');
   });
+
+  it('9. detects weekly closedDays and [OFFICE_CALENDAR] holidays in isWithinBusinessHours', () => {
+    const nepalNow = new Date(Date.now() + 345 * 60_000);
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const todayName = dayNames[nepalNow.getUTCDay()];
+    const todayYmd = `${nepalNow.getUTCFullYear()}-${String(nepalNow.getUTCMonth() + 1).padStart(2, '0')}-${String(nepalNow.getUTCDate()).padStart(2, '0')}`;
+
+    const closedRes = gateway.isWithinBusinessHours({
+      start: '00:00',
+      end: '23:59',
+      closedDays: [todayName],
+    });
+    expect(closedRes.isOpen).toBe(false);
+    expect(closedRes.reason).toBe('WEEKLY_CLOSED');
+
+    const holidayRes = gateway.isWithinBusinessHours(
+      { start: '00:00', end: '23:59', closedDays: [] },
+      `- AD: ${todayYmd} | Type: Holiday | Title: Udhauli Parba`
+    );
+    expect(holidayRes.isOpen).toBe(false);
+    expect(holidayRes.reason).toBe('HOLIDAY');
+    expect(holidayRes.holidayName).toBe('Udhauli Parba');
+  });
 });
