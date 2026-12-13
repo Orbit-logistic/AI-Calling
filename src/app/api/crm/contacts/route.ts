@@ -18,7 +18,6 @@ export async function GET(req: Request) {
         email: true,
         phone: true,
         jobTitle: true,
-        createdAt: true,
         updatedAt: true,
         _count: {
           select: {

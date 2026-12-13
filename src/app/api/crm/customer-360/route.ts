@@ -20,15 +20,15 @@ export async function GET(req: Request) {
 
     if (!contact && phoneParam) {
       const targetTail = tailDigits(phoneParam);
-      const allContacts = await prisma.crmContact.findMany({
-        where: { organizationId },
+      contact = await prisma.crmContact.findFirst({
+        where: {
+          organizationId,
+          OR: [
+            { phone: phoneParam },
+            ...(targetTail ? [{ phone: { endsWith: targetTail } }] : []),
+          ],
+        },
       });
-      contact =
-        allContacts.find(
-          (c) =>
-            c.phone === phoneParam ||
-            (targetTail && tailDigits(c.phone) === targetTail)
-        ) || null;
     }
 
     if (!contact && !phoneParam) {

@@ -3,8 +3,8 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { fetchOrgPlanRequestCached } from '@/lib/client/planRequestCache';
 import { motion, AnimatePresence } from 'framer-motion';
+import { fetchPlanRequestCached } from '@/lib/cache/planRequestCache';
 import {
   Phone,
   PhoneOutgoing,
@@ -134,11 +134,8 @@ function DualSidebarInner({ role }: { role?: string }) {
     let active = true;
     (async () => {
       try {
-        const data = (await fetchOrgPlanRequestCached()) as {
-          entitlements?: { strictLock?: boolean; unlockedModules?: string[] };
-          userAccess?: { role?: string; restrictModules?: boolean; allowedModules?: string[] };
-        } | null;
-        if (!active || !data) return;
+        const data = await fetchPlanRequestCached();
+        if (!data || !active) return;
 
         const orgStrict = Boolean(data.entitlements?.strictLock);
         const orgUnlocked = data.entitlements?.unlockedModules ?? [];

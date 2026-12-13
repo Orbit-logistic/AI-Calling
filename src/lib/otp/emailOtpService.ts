@@ -167,20 +167,18 @@ async function logCrmOtpNote(params: {
 }) {
   try {
     const tail = normalizePhoneTail(params.phone);
-    const orFilters: Array<{ phone?: { endsWith: string }; email?: string }> = [];
-    if (tail) orFilters.push({ phone: { endsWith: tail } });
-    if (params.email) orFilters.push({ email: params.email });
-    const contacts = orFilters.length
-      ? await prisma.crmContact.findMany({
-          where: { organizationId: params.organizationId, OR: orFilters },
-          select: { id: true, phone: true, email: true },
-          take: 10,
-        })
-      : [];
-    let contact = contacts.find((c) => {
-      const cTail = normalizePhoneTail(c.phone);
-      return (tail && cTail === tail) || (params.email && c.email === params.email);
-    });
+    const orFilters = [
+      ...(params.phone ? [{ phone: params.phone }] : []),
+      ...(tail ? [{ phone: { endsWith: tail } }] : []),
+      ...(params.email ? [{ email: params.email }] : []),
+    ];
+    let contact =
+      orFilters.length > 0
+        ? await prisma.crmContact.findFirst({
+            where: { organizationId: params.organizationId, OR: orFilters },
+            select: { id: true, phone: true, email: true },
+          })
+        : null;
     if (!contact) {
       contact = await prisma.crmContact.create({
         data: {

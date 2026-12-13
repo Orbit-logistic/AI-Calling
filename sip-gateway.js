@@ -128,6 +128,18 @@ const activeCalls = new Map();
 const inFlightInvites = new Map(); // callId -> { callId, toTag, cancelled, inviteMessage, rinfo, ring180, contactUser, finalResponseSent }
 const pendingRegistrations = new Map(); // callId -> trunk info for Digest auth retry
 const pendingOutboundCalls = new Map(); // callId -> outbound invite state
+
+const PENDING_MAP_TTL_MS = 120_000;
+const pendingCleanupTimer = setInterval(() => {
+  const cutoff = Date.now() - PENDING_MAP_TTL_MS;
+  for (const [k, v] of pendingRegistrations) {
+    if ((v?.createdAt || 0) < cutoff) pendingRegistrations.delete(k);
+  }
+  for (const [k, v] of pendingOutboundCalls) {
+    if ((v?.createdAt || 0) < cutoff) pendingOutboundCalls.delete(k);
+  }
+}, 60_000);
+if (typeof pendingCleanupTimer.unref === 'function') pendingCleanupTimer.unref();
 const pendingSupervisorLegs = new Map(); // supCallId -> { parentCallId, trunk, cseq, fromTag, rtpSocket, rtpPort, mode }
 const gatewayLogBuffer = [];
 let nextRtpOffset = 0;
@@ -505,13 +517,6 @@ function buildRegisterRequest(trunk, cseqNum = 1, authHeader = null, callIdOverr
 }
 
 async function registerSipTrunks() {
-  const nowMs = Date.now();
-  for (const [cid, entry] of pendingRegistrations.entries()) {
-    if (entry.createdAt && nowMs - entry.createdAt > 120_000) pendingRegistrations.delete(cid);
-  }
-  for (const [cid, entry] of pendingOutboundCalls.entries()) {
-    if (entry.createdAt && nowMs - entry.createdAt > 120_000) pendingOutboundCalls.delete(cid);
-  }
   try {
     const trunks = await prisma.organizationSipTrunk.findMany({
       where: {
@@ -1883,7 +1888,7 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
         const nextCseq = Math.max(cseq, registerCseqMap.get(trunk.id) || 0) + 1;
         registerCseqMap.set(trunk.id, nextCseq);
         const { msg: regMsg } = buildRegisterRequest(trunk, nextCseq, authValue, callId);
-        pendingRegistrations.set(callId, { trunk, cseq: nextCseq, authAttempts: authAttempts + 1 });
+        pendingRegistrations.set(callId, { trunk, cseq: nextCseq, authAttempts: authAttempts + 1, createdAt: Date.now() });
         sendFn(regMsg, trunk.port || 5060, trunk.host);
         return;
       }

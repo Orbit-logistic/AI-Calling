@@ -1,7 +1,20 @@
 import { prisma } from '@/lib/db';
 import { decryptSecret } from '@/lib/encryption';
+import { LruTtlCache } from '@/lib/cache/lruCache';
 
 export type EngineCategory = 'LLM' | 'STT' | 'TTS';
+
+const engineConfigCache = new LruTtlCache<string, ResolvedEngineConfig>(200, 30_000);
+
+export function invalidateEngineConfigCache(organizationId?: string): void {
+  if (!organizationId) {
+    engineConfigCache.clear();
+    return;
+  }
+  for (const cat of ['LLM', 'STT', 'TTS'] as const) {
+    engineConfigCache.delete(`${cat}:${organizationId}`);
+  }
+}
 
 export interface ResolvedEngineConfig {
   baseUrl: string;
@@ -9,20 +22,6 @@ export interface ResolvedEngineConfig {
   apiKey: string;
   provider: string;
   voiceId?: string | null;
-}
-
-const ENGINE_CACHE_TTL_MS = 30_000;
-const ENGINE_CACHE_MAX = 150;
-const engineConfigCache = new Map<string, { value: ResolvedEngineConfig; expiresAt: number }>();
-
-export function clearEngineConfigCache(organizationId?: string) {
-  if (!organizationId) {
-    engineConfigCache.clear();
-    return;
-  }
-  for (const key of engineConfigCache.keys()) {
-    if (key.endsWith(`:${organizationId}`)) engineConfigCache.delete(key);
-  }
 }
 
 function safeDecrypt(encrypted?: string | null): string {
@@ -59,16 +58,12 @@ export async function resolveEngineConfig(
   let provider = overrides?.provider || '';
   let voiceId: string | null | undefined = overrides?.voiceId;
 
-  const canCache = !baseUrl && !apiKey && !overrides?.provider;
+  const canUseCache =
+    !baseUrl && !modelId && !apiKey && !provider && voiceId === undefined;
   const cacheKey = `${category}:${overrides?.organizationId || 'global'}`;
-  if (canCache) {
-    const hit = engineConfigCache.get(cacheKey);
-    if (hit && Date.now() < hit.expiresAt) {
-      // Refresh LRU order
-      engineConfigCache.delete(cacheKey);
-      engineConfigCache.set(cacheKey, hit);
-      return { ...hit.value };
-    }
+  if (canUseCache) {
+    const cached = engineConfigCache.get(cacheKey);
+    if (cached) return { ...cached };
   }
 
   if (!baseUrl) {
@@ -137,15 +132,8 @@ export async function resolveEngineConfig(
   }
 
   const resolved = { baseUrl, modelId, apiKey, provider, voiceId };
-  if (canCache && baseUrl) {
-    if (engineConfigCache.size >= ENGINE_CACHE_MAX) {
-      const oldestKey = engineConfigCache.keys().next().value;
-      if (oldestKey) engineConfigCache.delete(oldestKey);
-    }
-    engineConfigCache.set(cacheKey, {
-      value: resolved,
-      expiresAt: Date.now() + ENGINE_CACHE_TTL_MS,
-    });
+  if (canUseCache && (resolved.baseUrl || resolved.apiKey)) {
+    engineConfigCache.set(cacheKey, resolved);
   }
   return resolved;
 }

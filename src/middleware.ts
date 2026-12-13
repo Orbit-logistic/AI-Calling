@@ -24,12 +24,13 @@ function isRateLimited(ip: string): boolean {
   const entry = ipBuckets.get(ip);
   if (!entry || now > entry.resetAt) {
     if (ipBuckets.size > 5000) {
-      for (const [k, v] of ipBuckets.entries()) {
-        if (now > v.resetAt) ipBuckets.delete(k);
-      }
-      if (ipBuckets.size > 5000) {
-        const oldestKey = ipBuckets.keys().next().value;
-        if (oldestKey) ipBuckets.delete(oldestKey);
+      let evicted = 0;
+      for (const [k, v] of ipBuckets) {
+        if (now > v.resetAt || evicted < 200) {
+          ipBuckets.delete(k);
+          evicted += 1;
+        }
+        if (ipBuckets.size <= 4000) break;
       }
     }
     ipBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });

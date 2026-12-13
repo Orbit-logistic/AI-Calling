@@ -3,8 +3,8 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import type { NexusModuleSlug } from '@/lib/billing/entitlements';
+import { fetchPlanRequestCached } from '@/lib/cache/planRequestCache';
 import { InDashboardPackageUpgrade } from '@/components/billing/InDashboardPackageUpgrade';
-import { fetchOrgPlanRequestCached } from '@/lib/client/planRequestCache';
 
 export function ClientModuleGate({
   moduleSlug,
@@ -21,7 +21,7 @@ export function ClientModuleGate({
 
   useEffect(() => {
     let active = true;
-    fetchOrgPlanRequestCached()
+    fetchPlanRequestCached()
       .then((data) => {
         if (!active || !data) return;
         const ent = data?.entitlements as

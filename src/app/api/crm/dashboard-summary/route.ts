@@ -35,7 +35,7 @@ async function getCrmDashboardSummary() {
     prisma.crmReminder.findMany({
       where: { organizationId },
       orderBy: { dueDate: 'asc' },
-      take: 150,
+      take: 250,
       include: { contact: { select: { id: true, name: true, phone: true, email: true } } },
     }),
     prisma.call.findMany({
@@ -67,17 +67,12 @@ async function getCrmDashboardSummary() {
     }),
   ]);
 
-  const urgentTickets: typeof tickets = [];
-  const resolvedTickets: typeof tickets = [];
-  for (const t of tickets) {
-    if (t.status === 'OPEN' || t.status === 'IN_PROGRESS') urgentTickets.push(t);
-    else if (t.status === 'RESOLVED' || t.status === 'CLOSED') resolvedTickets.push(t);
-  }
+  const urgentTickets = tickets.filter((t) => t.status === 'OPEN' || t.status === 'IN_PROGRESS');
+  const resolvedTickets = tickets.filter((t) => t.status === 'RESOLVED' || t.status === 'CLOSED');
   const pendingReminders = reminders.filter((r) => r.status === 'PENDING');
-  let verifiedAndDispatched = 0;
-  for (const e of otpEvents) {
-    if (e.status === 'VERIFIED' || e.status === 'DELIVERED') verifiedAndDispatched += 1;
-  }
+  const verifiedAndDispatched = otpEvents.filter(
+    (e) => e.status === 'VERIFIED' || e.status === 'DELIVERED'
+  ).length;
 
   // Build Follow-Up & Urgent Client Groups
   const followUpClientsMap = new Map<
