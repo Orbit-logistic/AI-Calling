@@ -84,6 +84,8 @@ export async function updateSession(request: NextRequest) {
     '/terms-and-conditions',
     '/api/free-trial',
     '/api/public',
+    '/demo',
+    '/api/demo',
   ]
 
   const isPublicPath =
