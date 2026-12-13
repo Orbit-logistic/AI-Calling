@@ -3,6 +3,7 @@ import nodemailer from 'nodemailer';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { decryptSecret, encryptSecret } from '@/lib/encryption';
+import { sendViaGmailApi } from '@/lib/google/googleOAuth';
 
 export type SmsProviderType = 'SPARROW' | 'AAKASH' | 'TWILIO' | 'CUSTOM_HTTP';
 
@@ -22,6 +23,8 @@ export interface EmailOtpConfig {
   externalDocApiKey: string;
   otpExpiryMinutes: number;
   maxAttempts: number;
+  gmailConnectedEmail?: string;
+  gmailOAuthRefreshToken?: string;
 }
 
 export const DEFAULT_EMAIL_OTP_CONFIG: EmailOtpConfig = {
@@ -98,6 +101,8 @@ export async function getEmailOtpConfig(organizationId: string): Promise<EmailOt
     externalDocApiKey: safeDecrypt(cfg.externalDocApiKeyEnc as string | undefined),
     otpExpiryMinutes: Math.max(1, Math.min(30, Number(cfg.otpExpiryMinutes) || 5)),
     maxAttempts: Math.max(1, Math.min(10, Number(cfg.maxAttempts) || 3)),
+    gmailConnectedEmail: String(cfg.gmailConnectedEmail || ''),
+    gmailOAuthRefreshToken: safeDecrypt(cfg.gmailOAuthRefreshTokenEnc as string | undefined),
   };
 }
 
@@ -137,6 +142,8 @@ export async function saveEmailOtpConfig(
     externalDocApiKeyEnc: next.externalDocApiKey ? encryptSecret(next.externalDocApiKey) : '',
     otpExpiryMinutes: next.otpExpiryMinutes,
     maxAttempts: next.maxAttempts,
+    gmailConnectedEmail: current.gmailConnectedEmail || '',
+    gmailOAuthRefreshTokenEnc: current.gmailOAuthRefreshToken ? encryptSecret(current.gmailOAuthRefreshToken) : '',
   } as Prisma.InputJsonValue;
 
   await prisma.featureConfiguration.upsert({
@@ -282,6 +289,23 @@ async function sendOrgEmail(
   const user = cfg.smtpUser || process.env.SMTP_USER || '';
   const pass = cfg.smtpPass || process.env.SMTP_PASS || '';
   const from = cfg.fromEmail || process.env.SMTP_FROM || user;
+
+  if (cfg.gmailOAuthRefreshToken && cfg.gmailConnectedEmail && params.to && (!host || !user || !pass)) {
+    try {
+      await sendViaGmailApi({
+        refreshToken: cfg.gmailOAuthRefreshToken,
+        fromEmail: cfg.gmailConnectedEmail,
+        fromName: cfg.fromName || 'Nexus AI Verification',
+        to: params.to,
+        subject: params.subject,
+        text: params.text,
+        html: params.html,
+      });
+      return { ok: true, detail: `Email sent via connected Gmail (${cfg.gmailConnectedEmail})` };
+    } catch (err) {
+      return { ok: false, detail: err instanceof Error ? err.message : 'Gmail API error' };
+    }
+  }
 
   if (!host || !user || !pass || !params.to) {
     return { ok: false, detail: 'SMTP credentials or recipient email missing' };

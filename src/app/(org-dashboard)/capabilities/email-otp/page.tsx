@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { ClientModuleGate } from '@/components/layout/ClientModuleGate';
+import { GoogleOneClickConnectButton } from '@/components/integrations/GoogleOneClickConnectButton';
 import { SIGNUP_INDUSTRY_OPTIONS } from '@/lib/crm/industryProfiles';
 import {
   CheckCircle2,
@@ -588,7 +589,7 @@ export default function EmailOtpPage() {
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-black text-[#1e1b4b]">
-            Google Calendar OAuth &amp; Industry Sector Connector (Required for AI Booking)
+            1-Click Google Connect (Gmail &amp; Calendar) &amp; Industry Sector
           </h2>
           <span
             className={`px-3 py-1 rounded-full text-[11px] font-black border ${
@@ -599,6 +600,21 @@ export default function EmailOtpPage() {
           >
             {calendarConnected ? 'Google Calendar: Connected' : 'Google Calendar: Not Connected'}
           </span>
+        </div>
+        <div className="rounded-2xl bg-white/80 border border-purple-200/70 p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-xs font-black text-[#1e1b4b]">
+              One-Click Official Google Authorization (24/7 Server Sync)
+            </div>
+            <p className="text-[11px] text-purple-950/70">
+              Sign in with your Google account once to authorize Gmail OTP/Document sending and Google Calendar AI bookings.
+            </p>
+          </div>
+          <GoogleOneClickConnectButton
+            returnTo="/capabilities/email-otp"
+            connected={calendarConnected}
+            connectedEmail={config.fromEmail || null}
+          />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>

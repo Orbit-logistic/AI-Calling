@@ -64,6 +64,15 @@ export const INDUSTRY_PROFILES: IndustryProfile[] = [
     aiPersonaHint: 'You represent a public Government Services office assisting Citizens with desk appointments and OTP-verified documents.',
   },
   {
+    key: 'E-Governance & Public Utilities (Water/Electricity)',
+    label: 'E-Governance & Public Utilities (Water/Electricity)',
+    recipientLabel: 'Consumer',
+    recipientPlural: 'Consumers',
+    bookingNoun: 'Meter Inspection / Billing Desk Slot',
+    defaultSubjects: ['New Meter Connection', 'Billing / Tariff Inquiry', 'Outage / Fault Ticket', 'OTP Bill Statement'],
+    aiPersonaHint: 'You represent a public utility & e-governance office assisting Consumers with water/electricity connections, outage tickets, and billing.',
+  },
+  {
     key: 'Financial & Cooperatives',
     label: 'Financial & Cooperatives',
     recipientLabel: 'Account Holder',
@@ -73,6 +82,15 @@ export const INDUSTRY_PROFILES: IndustryProfile[] = [
     aiPersonaHint: 'You represent a financial institution/cooperative scheduling advisor meetings and OTP-protected statements.',
   },
   {
+    key: 'Insurance & Remittance',
+    label: 'Insurance & Remittance',
+    recipientLabel: 'Policyholder',
+    recipientPlural: 'Policyholders',
+    bookingNoun: 'Policy Renewal / Claim / Payout Slot',
+    defaultSubjects: ['Policy Renewal Reminder', 'Claim Document Verification', 'Remittance Payout Status', 'OTP Policy Certificate'],
+    aiPersonaHint: 'You represent an insurance & remittance provider assisting Policyholders with claims, renewals, and OTP-verified certificates.',
+  },
+  {
     key: 'IT, Software & SaaS',
     label: 'IT, Software & SaaS',
     recipientLabel: 'Client',
@@ -80,6 +98,15 @@ export const INDUSTRY_PROFILES: IndustryProfile[] = [
     bookingNoun: 'Product Demo / Onboarding Call',
     defaultSubjects: ['Product Demo', 'Technical Onboarding', 'SLA Support Escalation', 'License Renewal'],
     aiPersonaHint: 'You represent an IT & SaaS company scheduling product demos, onboarding calls, and technical support.',
+  },
+  {
+    key: 'Telecom & Internet Service Providers (ISP)',
+    label: 'Telecom & Internet Service Providers (ISP)',
+    recipientLabel: 'Subscriber',
+    recipientPlural: 'Subscribers',
+    bookingNoun: 'Fiber Installation / Technician Visit',
+    defaultSubjects: ['New Fiber Installation', 'Router / Line Fault Ticket', 'Plan Upgrade Consultation', 'OTP Billing Invoice'],
+    aiPersonaHint: 'You represent a Telecom & ISP provider assisting Subscribers with fiber installations, outage support, and plan renewals.',
   },
   {
     key: 'Real Estate & Construction',
@@ -100,6 +127,15 @@ export const INDUSTRY_PROFILES: IndustryProfile[] = [
     aiPersonaHint: 'You represent a corporate office coordinating visitor appointments, HR interviews, and client briefings.',
   },
   {
+    key: 'Legal, Audit & Consulting Firms',
+    label: 'Legal, Audit & Consulting Firms',
+    recipientLabel: 'Client',
+    recipientPlural: 'Clients',
+    bookingNoun: 'Partner Consultation / Audit Review',
+    defaultSubjects: ['Legal / Tax Consultation', 'Audit Document Request', 'Compliance Filing Deadline', 'OTP Engagement Letter'],
+    aiPersonaHint: 'You represent a legal, audit & consulting firm scheduling partner consultations and OTP-verified confidential filings.',
+  },
+  {
     key: 'Retail & E-Commerce',
     label: 'Retail & E-Commerce',
     recipientLabel: 'Customer',
@@ -117,6 +153,33 @@ export const INDUSTRY_PROFILES: IndustryProfile[] = [
     defaultSubjects: ['Cargo Pickup Slot', 'Fleet Dispatch Window', 'Waybill / POD (OTP)', 'Delivery Reschedule'],
     aiPersonaHint: 'You represent a logistics & transport provider scheduling cargo pickups and OTP-verified delivery proofs.',
   },
+  {
+    key: 'Manpower & Foreign Employment',
+    label: 'Manpower & Foreign Employment',
+    recipientLabel: 'Candidate',
+    recipientPlural: 'Candidates',
+    bookingNoun: 'Trade Test / Visa Interview Slot',
+    defaultSubjects: ['Passport & Visa Update', 'Trade Test Schedule', 'Pre-Departure Orientation', 'OTP Offer Letter Dispatch'],
+    aiPersonaHint: 'You represent a manpower & foreign employment agency assisting Candidates with interviews, visa status, and OTP-verified offer letters.',
+  },
+  {
+    key: 'NGOs, INGOs & Development Agencies',
+    label: 'NGOs, INGOs & Development Agencies',
+    recipientLabel: 'Beneficiary',
+    recipientPlural: 'Beneficiaries',
+    bookingNoun: 'Field Camp / Grant Briefing Slot',
+    defaultSubjects: ['Program Enrollment', 'Field Camp Schedule', 'Grant / Relief Follow-Up', 'Partner Coordination'],
+    aiPersonaHint: 'You represent an NGO / INGO development agency assisting Beneficiaries & partners with field programs and coordination.',
+  },
+  {
+    key: 'Media, Events & Entertainment',
+    label: 'Media, Events & Entertainment',
+    recipientLabel: 'Audience / Sponsor',
+    recipientPlural: 'Audiences & Sponsors',
+    bookingNoun: 'VIP Pass / Studio / Sponsor Slot',
+    defaultSubjects: ['Event Pass / Ticket Inquiry', 'Sponsor Media Kit', 'Studio Booking Slot', 'VIP Press Accreditation'],
+    aiPersonaHint: 'You represent a media, events & entertainment organization managing event passes, studio bookings, and sponsor inquiries.',
+  },
 ];
 
 export const SIGNUP_INDUSTRY_OPTIONS: string[] = [
@@ -130,8 +193,10 @@ export const ALL_RECIPIENT_CATEGORIES: string[] = Array.from(
 
 export function resolveIndustryProfile(rawIndustry?: string | null): IndustryProfile {
   const clean = String(rawIndustry || '').trim();
+  const normalized =
+    clean.toLowerCase() === 'municipality & government' ? 'Government Services' : clean;
   const exact = INDUSTRY_PROFILES.find(
-    (p) => p.label.toLowerCase() === clean.toLowerCase() || p.key.toLowerCase() === clean.toLowerCase()
+    (p) => p.label.toLowerCase() === normalized.toLowerCase() || p.key.toLowerCase() === normalized.toLowerCase()
   );
   if (exact) return exact;
   const label = clean || 'General Enterprise';

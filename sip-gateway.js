@@ -1165,17 +1165,23 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
     const orgNameLower = String(matched.organization?.name || '').toLowerCase();
     const sectorRecipient = (() => {
       const s = rawSector.toLowerCase();
+      if (s.includes('e-governance') || s.includes('water') || s.includes('electricity') || s.includes('utilit')) return 'Consumer';
       if (s.includes('government') || s.includes('municipality') || (!rawSector && /municipality|nagarpalika|ward|government/.test(orgNameLower))) return 'Citizen';
       if (s.includes('hospital') || s.includes('health') || (!rawSector && /hospital|clinic|medical/.test(orgNameLower))) return 'Patient';
       if (s.includes('hotel') || s.includes('hospitality') || (!rawSector && /hotel|resort/.test(orgNameLower))) return 'Guest';
       if (s.includes('school') || s.includes('college') || (!rawSector && /school|college|academy|university/.test(orgNameLower))) return 'Student';
       if (s.includes('auto')) return 'Vehicle Owner';
       if (s.includes('manufacturing')) return 'Buyer / Dealer';
+      if (s.includes('insurance') || s.includes('remittance')) return 'Policyholder';
       if (s.includes('financial') || s.includes('cooperative')) return 'Account Holder';
+      if (s.includes('telecom') || s.includes('isp')) return 'Subscriber';
       if (s.includes('real estate')) return 'Prospect';
       if (s.includes('retail')) return 'Customer';
       if (s.includes('logistics')) return 'Consignee';
-      if (s.includes('private')) return 'Visitor';
+      if (s.includes('manpower') || s.includes('foreign employment')) return 'Candidate';
+      if (s.includes('ngo') || s.includes('ingo')) return 'Beneficiary';
+      if (s.includes('media') || s.includes('event')) return 'Audience / Sponsor';
+      if (s.includes('private')) return 'Visitor / Client';
       return 'Client';
     })();
     const fallbackExt = resolveTargetExtensionNumber(effectiveFallback, extensions);

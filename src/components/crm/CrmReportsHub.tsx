@@ -17,6 +17,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { ALL_RECIPIENT_CATEGORIES } from '@/lib/crm/industryProfiles';
+import { GoogleOneClickConnectButton } from '@/components/integrations/GoogleOneClickConnectButton';
 
 type ReportPriority = 'CRITICAL' | 'IMPORTANT' | 'STANDARD';
 type ReportExecMode = 'AUTO' | 'MANUAL';
@@ -915,11 +916,19 @@ export function CrmReportsHub({
           </span>
         </div>
         {bookings.length === 0 ? (
-          <p className="text-xs text-purple-950/60 py-4 text-center">
-            {calendarConnected
-              ? 'No Google Calendar appointments booked yet. Live AI bookings appear here automatically.'
-              : 'Connect Google Calendar OAuth in Email & OTP Gateway to enable real-time AI slot booking.'}
-          </p>
+          <div className="py-4 flex flex-col items-center gap-3 text-center">
+            <p className="text-xs text-purple-950/60">
+              {calendarConnected
+                ? 'No Google Calendar appointments booked yet. Live AI bookings appear here automatically.'
+                : 'Connect your Google account in 1 click to enable real-time Gmail & Google Calendar AI slot booking.'}
+            </p>
+            {!calendarConnected && (
+              <GoogleOneClickConnectButton
+                returnTo="/capabilities/customer-crm?view=reports"
+                connected={calendarConnected}
+              />
+            )}
+          </div>
         ) : (
           <div className="space-y-2.5">
             {bookings.slice(0, 12).map((b) => (
