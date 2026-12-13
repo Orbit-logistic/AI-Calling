@@ -39,7 +39,6 @@ export function ClientModuleGate({
 
         if (
           userAccess?.restrictModules &&
-          userAccess.role !== 'ORGANIZATION_ADMIN' &&
           userAccess.role !== 'SUPER_ADMIN'
         ) {
           setUserAllowed(Boolean(userAccess.allowedModules?.includes(moduleSlug)));

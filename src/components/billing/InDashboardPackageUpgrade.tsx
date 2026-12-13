@@ -345,6 +345,27 @@ const PACKAGES_BY_MODULE: Record<NexusModuleSlug, { heading: string; subheading:
       },
     ],
   },
+  email_otp: {
+    heading: 'Email, SMS OTP & Document Delivery Gateway',
+    subheading: 'Verify callers via live voice/manual SMS & Email OTP and dispatch reports automatically via WhatsApp and Email.',
+    tiers: [
+      {
+        name: 'OTP Starter',
+        subtitle: 'SMS + SMTP Email OTP',
+        usdMonthly: 15,
+        minutesIncluded: 500,
+        bullets: ['Sparrow / Aakash / Twilio SMS API', 'Custom SMTP Email Delivery', '6-Digit SHA-256 OTP Engine', '500 Voice Minutes'],
+      },
+      {
+        name: 'Verified Docs Pro',
+        subtitle: 'WhatsApp + Email Document Vault',
+        usdMonthly: 29,
+        minutesIncluded: 1500,
+        popular: true,
+        bullets: ['In-Call AI Voice OTP Verification', 'WhatsApp + Email File Dispatch', 'External Hospital/ERP Webhook', '1,500 Voice Minutes'],
+      },
+    ],
+  },
 };
 
 export function InDashboardPackageUpgrade({

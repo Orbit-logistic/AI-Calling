@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { ClientModuleGate } from '@/components/layout/ClientModuleGate';
 import {
   CheckCircle2,
   FileUp,
@@ -239,6 +240,7 @@ export default function EmailOtpPage() {
   };
 
   return (
+    <ClientModuleGate moduleSlug="email_otp" moduleTitle="Email & OTP Gateway">
     <div className="space-y-6 pb-12">
       {/* Header */}
       <div className="crystal-glass-box rounded-3xl p-6 flex flex-wrap items-center justify-between gap-4">
@@ -727,5 +729,6 @@ export default function EmailOtpPage() {
         </div>
       </div>
     </div>
+    </ClientModuleGate>
   );
 }

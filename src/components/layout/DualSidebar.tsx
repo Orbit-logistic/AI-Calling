@@ -83,6 +83,7 @@ const MODULE_ENTITLEMENT_BY_ID: Record<string, string[]> = {
   telephony: ['ai_pbx', 'ai_receptionist', 'office_extensions'],
   campaigns: ['ai_pbx', 'ai_cold_calling'],
   omnichannel: ['website_chatbot', 'omnichannel'],
+  'email-otp': ['email_otp'],
 };
 
 const SUB_ENTITLEMENT_BY_PATH: Record<string, string> = {
@@ -102,6 +103,7 @@ const SUB_ENTITLEMENT_BY_PATH: Record<string, string> = {
   '/social-commerce/integrations': 'omnichannel',
   '/social-commerce/inbox': 'omnichannel',
   '/social-commerce/orders': 'omnichannel',
+  '/capabilities/email-otp': 'email_otp',
 };
 
 function DualSidebarInner({ role }: { role?: string }) {
@@ -143,7 +145,6 @@ function DualSidebarInner({ role }: { role?: string }) {
         const orgUnlocked = data.entitlements?.unlockedModules ?? [];
         const userRestricted =
           Boolean(data.userAccess?.restrictModules) &&
-          data.userAccess?.role !== 'ORGANIZATION_ADMIN' &&
           data.userAccess?.role !== 'SUPER_ADMIN';
         const userAllowed = data.userAccess?.allowedModules ?? [];
 

@@ -9,7 +9,8 @@ export type NexusModuleSlug =
   | 'ai_receptionist'
   | 'website_chatbot'
   | 'ai_pbx'
-  | 'omnichannel';
+  | 'omnichannel'
+  | 'email_otp';
 
 export interface NexusModuleDef {
   slug: NexusModuleSlug;
@@ -88,6 +89,14 @@ export const NEXUS_MODULES: NexusModuleDef[] = [
     href: '/social-commerce/inbox',
     usdMonthly: 28,
     nprMonthly: 3800,
+  },
+  {
+    slug: 'email_otp',
+    label: 'Email & OTP Gateway',
+    featureKey: 'PERSONALIZED_MESSAGES',
+    href: '/capabilities/email-otp',
+    usdMonthly: 15,
+    nprMonthly: 2000,
   },
 ];
 
