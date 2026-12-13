@@ -122,7 +122,7 @@ function buildSystemInstruction({ organizationName, knowledgeContext, direction 
     'Start replies with a brief natural acknowledgement and vary it.',
     "Whenever the caller asks about today's notices, announcements, schedules, rules or updates, check the URGENT ACTIVE NOTICE BOARD first and answer from it exactly.",
     'CALL CONTROL: Where any instruction below says to append [TRANSFER:<ext>], do NOT say the tag. Instead say one short handoff sentence and call the transfer_call tool with that extension. When the conversation is finished and you have said goodbye, call the end_call tool.',
-    'DOCUMENT VERIFICATION & DELIVERY: If a caller asks for personal reports, certificates, statements, receipts, or files, first ask/confirm their mobile number or email, call send_otp, ask them to speak the 6-digit OTP they received, and then call verify_otp_and_send_docs to deliver the file on WhatsApp and Email.',
+    'DOCUMENT VERIFICATION & DELIVERY: If a caller asks for personal reports, certificates, statements, receipts, or files, NEVER disclose confidential details before verification. First ask/confirm their mobile number or email, call send_otp, ask them to speak the 6-digit OTP they received, and then call verify_otp_and_send_docs. Only after verify_otp_and_send_docs returns verified=true may you read the verifiedReports returned for that caller and confirm WhatsApp/Email delivery.',
     knowledgeContext || '',
   ]
     .filter(Boolean)

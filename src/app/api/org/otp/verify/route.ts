@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { prisma } from '@/lib/db';
 import { requireOrganizationMember } from '@/lib/authorization';
 import { GATEWAY_TOKEN_HEADER, isTrustedGatewayRequest } from '@/lib/internal-gateway-auth';
 import { dispatchDocumentsToClient, verifyClientOtp } from '@/lib/otp/emailOtpService';
@@ -54,7 +55,31 @@ export async function POST(req: Request) {
       });
     }
 
-    return NextResponse.json({ ...verification, dispatched });
+    // Unlock ONLY this verified caller's confidential CRM reports (never exposed pre-OTP)
+    const phoneDigits = String(body.phone || '').replace(/\D/g, '');
+    const tail = phoneDigits.length > 9 ? phoneDigits.slice(-9) : phoneDigits;
+    const reportsRow = await prisma.featureConfiguration.findUnique({
+      where: { organizationId_featureKey: { organizationId, featureKey: 'CALL_NOTES' } },
+      select: { configData: true },
+    });
+    const storedTasks =
+      ((reportsRow?.configData as {
+        tasks?: Array<{
+          title?: string;
+          details?: string;
+          recipientPhone?: string;
+          priority?: string;
+          status?: string;
+        }>;
+      } | null)?.tasks) || [];
+    const verifiedReports = tail
+      ? storedTasks
+          .filter((t) => String(t.recipientPhone || '').replace(/\D/g, '').endsWith(tail))
+          .slice(0, 5)
+          .map((t) => ({ title: t.title, details: t.details, priority: t.priority, status: t.status }))
+      : [];
+
+    return NextResponse.json({ ...verification, dispatched, dispatch: dispatched, verifiedReports });
   } catch (err) {
     console.error('[POST /api/org/otp/verify]', err);
     return NextResponse.json({ error: 'Failed to verify OTP' }, { status: 500 });

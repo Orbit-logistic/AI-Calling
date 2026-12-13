@@ -30,6 +30,7 @@ const MAIN_MODULES = [
     label: 'Customer CRM',
     subItems: [
       { label: 'Dashboard', href: '/capabilities/customer-crm?view=dashboard' },
+      { label: 'Reports', href: '/capabilities/customer-crm?view=reports' },
       { label: 'Activity', href: '/capabilities/customer-crm?view=activity' },
       { label: 'Reminder', href: '/capabilities/customer-crm?view=reminder' },
       { label: 'Stay in Touch', href: '/capabilities/customer-crm?view=stay-in-touch' },

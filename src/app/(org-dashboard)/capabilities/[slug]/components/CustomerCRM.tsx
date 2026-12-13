@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/Button';
 import { CrmAnalyticsDashboard } from '@/components/crm/CrmAnalyticsDashboard';
+import { CrmReportsHub } from '@/components/crm/CrmReportsHub';
 
 interface ContactItem {
   id: string;
@@ -373,6 +374,14 @@ export default function CustomerCRM() {
   );
 
   const viewTitles: Record<string, { title: string; subtitle: string }> = {
+    dashboard: {
+      title: 'Customer CRM Dashboard',
+      subtitle: 'Real-time pipeline analytics, priority client groups, and upcoming follow-ups.',
+    },
+    reports: {
+      title: 'Reports & Operations Hub',
+      subtitle: 'Admin Auto-Reply approvals, 3-color priority triage, urgent docs & OTP-protected callbacks.',
+    },
     activity: {
       title: 'Customer 360° Activity',
       subtitle: 'AI call notes, verified customer directory, and team collaboration.',
@@ -457,10 +466,76 @@ export default function CustomerCRM() {
         />
       </div>
 
+      {/* Unified Image-2 KPI Strip for CRM Sub-Pages */}
+      {view !== 'dashboard' && view !== 'reports' && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <Link
+            href="/capabilities/customer-crm?view=activity"
+            className="crystal-glass-box rounded-3xl p-4 flex items-center gap-3.5 hover:border-purple-400/50 transition-colors"
+          >
+            <div className="w-10 h-10 rounded-full bg-purple-700 text-white flex items-center justify-center shrink-0">
+              <User className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-[11px] font-bold text-purple-950/65">Contacts</div>
+              <div className="text-xl font-black text-[#1e1b4b]">{contacts.length}</div>
+            </div>
+          </Link>
+          <Link
+            href="/capabilities/customer-crm?view=reminder"
+            className="crystal-glass-box rounded-3xl p-4 flex items-center gap-3.5 hover:border-purple-400/50 transition-colors"
+          >
+            <div className="w-10 h-10 rounded-full bg-amber-500 text-white flex items-center justify-center shrink-0">
+              <Clock className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-[11px] font-bold text-purple-950/65">Pending Reminders</div>
+              <div className="text-xl font-black text-amber-700">
+                {reminders.filter((r) => r.status === 'PENDING').length}
+              </div>
+            </div>
+          </Link>
+          <Link
+            href="/capabilities/customer-crm?view=tickets"
+            className="crystal-glass-box rounded-3xl p-4 flex items-center gap-3.5 hover:border-purple-400/50 transition-colors"
+          >
+            <div className="w-10 h-10 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0">
+              <Ticket className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-[11px] font-bold text-purple-950/65">Open Tickets</div>
+              <div className="text-xl font-black text-rose-700">
+                {tickets.filter((t) => t.status === 'OPEN' || t.status === 'IN_PROGRESS').length}
+              </div>
+            </div>
+          </Link>
+          <Link
+            href="/capabilities/customer-crm?view=reports"
+            className="crystal-glass-box rounded-3xl p-4 flex items-center gap-3.5 hover:border-purple-400/50 transition-colors"
+          >
+            <div className="w-10 h-10 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-[11px] font-bold text-purple-950/65">Reports &amp; Approvals</div>
+              <div className="text-xs font-black text-emerald-700 mt-0.5">Open Hub &rarr;</div>
+            </div>
+          </Link>
+        </div>
+      )}
+
       {/* Dashboard View */}
       {view === 'dashboard' && (
         <CrmAnalyticsDashboard
           searchQuery={searchQuery}
+          onOpenContact={openCustomer360}
+          onCallPhone={handleClickToCall}
+        />
+      )}
+
+      {/* Reports & Operations Hub View */}
+      {view === 'reports' && (
+        <CrmReportsHub
           onOpenContact={openCustomer360}
           onCallPhone={handleClickToCall}
         />
