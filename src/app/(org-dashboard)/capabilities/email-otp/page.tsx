@@ -54,10 +54,11 @@ export default function EmailOtpPage() {
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [whatsappConnected, setWhatsappConnected] = useState(false);
+  const [smtpEditable, setSmtpEditable] = useState(false);
 
   const [config, setConfig] = useState<EmailOtpConfigState>({
     smsProvider: 'SPARROW',
-    smsApiUrl: 'https://api.sparrowsms.com/v2/sms/',
+    smsApiUrl: '',
     smsApiToken: '',
     smsSenderId: 'TheAlert',
     otpTemplate: 'Your verification OTP is {{otp}}. Valid for {{minutes}} minutes.',
@@ -332,11 +333,14 @@ export default function EmailOtpPage() {
 
           <div>
             <label htmlFor="sms-url" className="block text-xs font-bold text-purple-950/75 mb-1">
-              SMS API Endpoint URL
+              SMS Provider Web link
             </label>
             <input
               id="sms-url"
+              name="sms-provider-web-link"
               type="url"
+              autoComplete="off"
+              placeholder="SMS Provider Web link"
               value={config.smsApiUrl}
               onChange={(e) => setConfig({ ...config, smsApiUrl: e.target.value })}
               className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
@@ -349,7 +353,9 @@ export default function EmailOtpPage() {
             </label>
             <input
               id="sms-token"
+              name="sms-api-token"
               type="password"
+              autoComplete="new-password"
               value={config.smsApiToken}
               onChange={(e) => setConfig({ ...config, smsApiToken: e.target.value })}
               placeholder="Paste SMS API token"
@@ -442,7 +448,12 @@ export default function EmailOtpPage() {
               </label>
               <input
                 id="smtp-user"
+                name="smtp-config-email"
                 type="text"
+                autoComplete="off"
+                readOnly={!smtpEditable}
+                onFocus={() => setSmtpEditable(true)}
+                placeholder="your email"
                 value={config.smtpUser}
                 onChange={(e) => setConfig({ ...config, smtpUser: e.target.value })}
                 className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
@@ -454,7 +465,12 @@ export default function EmailOtpPage() {
               </label>
               <input
                 id="smtp-pass"
+                name="smtp-config-password"
                 type="password"
+                autoComplete="new-password"
+                readOnly={!smtpEditable}
+                onFocus={() => setSmtpEditable(true)}
+                placeholder="your password"
                 value={config.smtpPass}
                 onChange={(e) => setConfig({ ...config, smtpPass: e.target.value })}
                 className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
@@ -485,7 +501,9 @@ export default function EmailOtpPage() {
               </label>
               <input
                 id="ext-key"
+                name="external-server-token"
                 type="password"
+                autoComplete="new-password"
                 value={config.externalDocApiKey}
                 onChange={(e) => setConfig({ ...config, externalDocApiKey: e.target.value })}
                 className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"

@@ -26,7 +26,7 @@ export interface EmailOtpConfig {
 
 export const DEFAULT_EMAIL_OTP_CONFIG: EmailOtpConfig = {
   smsProvider: 'SPARROW',
-  smsApiUrl: 'https://api.sparrowsms.com/v2/sms/',
+  smsApiUrl: '',
   smsApiToken: '',
   smsSenderId: 'TheAlert',
   otpTemplate: 'Your verification OTP is {{otp}}. Valid for {{minutes}} minutes.',
