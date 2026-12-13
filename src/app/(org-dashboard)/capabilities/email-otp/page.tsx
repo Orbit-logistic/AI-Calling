@@ -161,6 +161,26 @@ export default function EmailOtpPage() {
         setWhatsappConnected(Boolean(data.whatsappConnected));
         setVaultDocs(Array.isArray(data.vaultDocs) ? data.vaultDocs : []);
         setLogs(Array.isArray(data.logs) ? data.logs : []);
+        if (typeof window !== 'undefined') {
+          const sp = new URLSearchParams(window.location.search);
+          const gc = sp.get('googleConnected');
+          const ge = sp.get('googleError');
+          const gEmail = sp.get('googleEmail');
+          if (gc === '1') {
+            setCalendarConnected(true);
+            setToast(
+              gEmail
+                ? `Gmail & Google Calendar connected successfully (${gEmail}).`
+                : 'Gmail & Google Calendar connected successfully.'
+            );
+          } else if (ge) {
+            setToast(
+              ge === 'not_configured'
+                ? 'Google OAuth server credentials are not loaded yet. Ensure GOOGLE_OAUTH_CLIENT_ID & GOOGLE_OAUTH_CLIENT_SECRET are in .env and run pm2 restart all --update-env.'
+                : `Google connection could not be completed (${ge}).`
+            );
+          }
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -582,14 +602,11 @@ export default function EmailOtpPage() {
         </div>
       </form>
 
-      {/* Google Calendar OAuth & Industry Sector Connector */}
-      <form
-        onSubmit={(e) => void handleSaveCalendarConfig(e)}
-        className="crystal-glass-box rounded-3xl p-6 space-y-4"
-      >
+      {/* 1-Click Google Connect (Gmail & Calendar) */}
+      <div className="crystal-glass-box rounded-3xl p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-black text-[#1e1b4b]">
-            1-Click Google Connect (Gmail &amp; Calendar) &amp; Industry Sector
+            1-Click Google Connect (Gmail &amp; Calendar)
           </h2>
           <span
             className={`px-3 py-1 rounded-full text-[11px] font-black border ${
@@ -598,139 +615,29 @@ export default function EmailOtpPage() {
                 : 'bg-amber-50 border-amber-200 text-amber-800'
             }`}
           >
-            {calendarConnected ? 'Google Calendar: Connected' : 'Google Calendar: Not Connected'}
+            {calendarConnected ? 'Gmail & Calendar: Connected' : 'Gmail & Calendar: Not Connected'}
           </span>
         </div>
-        <div className="rounded-2xl bg-white/80 border border-purple-200/70 p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5">
+        <div className="rounded-2xl bg-white/85 border border-purple-200/70 p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1 max-w-xl">
             <div className="text-xs font-black text-[#1e1b4b]">
-              One-Click Official Google Authorization (24/7 Server Sync)
+              One-Click Official Google Authorization (Contacts &amp; Requested Files Only)
             </div>
-            <p className="text-[11px] text-purple-950/70">
-              Sign in with your Google account once to authorize Gmail OTP/Document sending and Google Calendar AI bookings.
+            <p className="text-[11px] text-purple-950/70 leading-relaxed">
+              Sign in with your Google account once to let AI &amp; staff send requested OTPs/documents and book Calendar slots exclusively for your organization&apos;s verified contacts (no bulk or external marketing emails).
             </p>
           </div>
           <GoogleOneClickConnectButton
             returnTo="/capabilities/email-otp"
             connected={calendarConnected}
             connectedEmail={config.fromEmail || null}
+            onDisconnected={() => {
+              setCalendarConnected(false);
+              setToast('Gmail & Google Calendar disconnected.');
+            }}
           />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label htmlFor="org-sector" className="block text-xs font-bold text-purple-950/75 mb-1">
-              Organization Industry Sector
-            </label>
-            <select
-              id="org-sector"
-              value={industrySector}
-              onChange={(e) => setIndustrySector(e.target.value)}
-              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
-            >
-              {SIGNUP_INDUSTRY_OPTIONS.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt}
-                </option>
-              ))}
-            </select>
-          </div>
-          {industrySector === 'Others' && (
-            <div>
-              <label htmlFor="org-custom-sector" className="block text-xs font-bold text-purple-950/75 mb-1">
-                Custom Sector Name
-              </label>
-              <input
-                id="org-custom-sector"
-                type="text"
-                value={customIndustry}
-                onChange={(e) => setCustomIndustry(e.target.value)}
-                placeholder="Enter custom industry"
-                className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
-              />
-            </div>
-          )}
-          <div>
-            <label htmlFor="gcal-id" className="block text-xs font-bold text-purple-950/75 mb-1">
-              Google Calendar ID
-            </label>
-            <input
-              id="gcal-id"
-              type="text"
-              value={calForm.calendarId}
-              onChange={(e) => setCalForm({ ...calForm, calendarId: e.target.value })}
-              placeholder="primary or calendar@group.calendar.google.com"
-              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
-            />
-          </div>
-          <div>
-            <label htmlFor="gcal-slot" className="block text-xs font-bold text-purple-950/75 mb-1">
-              Slot Duration (Minutes)
-            </label>
-            <input
-              id="gcal-slot"
-              type="number"
-              min={15}
-              max={120}
-              value={calForm.slotDurationMinutes}
-              onChange={(e) =>
-                setCalForm({ ...calForm, slotDurationMinutes: Number(e.target.value) })
-              }
-              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
-            />
-          </div>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label htmlFor="gcal-cid" className="block text-xs font-bold text-purple-950/75 mb-1">
-              Google OAuth Client ID
-            </label>
-            <input
-              id="gcal-cid"
-              type="text"
-              autoComplete="off"
-              value={calForm.oauthClientId}
-              onChange={(e) => setCalForm({ ...calForm, oauthClientId: e.target.value })}
-              placeholder="xxxxx.apps.googleusercontent.com"
-              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
-            />
-          </div>
-          <div>
-            <label htmlFor="gcal-csec" className="block text-xs font-bold text-purple-950/75 mb-1">
-              Google OAuth Client Secret
-            </label>
-            <input
-              id="gcal-csec"
-              type="password"
-              autoComplete="new-password"
-              value={calForm.oauthClientSecret}
-              onChange={(e) => setCalForm({ ...calForm, oauthClientSecret: e.target.value })}
-              placeholder="Client Secret"
-              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
-            />
-          </div>
-          <div>
-            <label htmlFor="gcal-rtok" className="block text-xs font-bold text-purple-950/75 mb-1">
-              Google OAuth Refresh Token
-            </label>
-            <input
-              id="gcal-rtok"
-              type="password"
-              autoComplete="new-password"
-              value={calForm.oauthRefreshToken}
-              onChange={(e) => setCalForm({ ...calForm, oauthRefreshToken: e.target.value })}
-              placeholder="1//0g..."
-              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
-            />
-          </div>
-        </div>
-        <button
-          type="submit"
-          disabled={savingCal}
-          className="px-5 py-2.5 rounded-xl bg-purple-800 text-white text-xs font-black hover:bg-purple-900 disabled:opacity-60"
-        >
-          {savingCal ? 'Saving Calendar...' : 'Save Google Calendar OAuth & Sector'}
-        </button>
-      </form>
+      </div>
 
       {/* Document Vault + Manual OTP / File Dispatch */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

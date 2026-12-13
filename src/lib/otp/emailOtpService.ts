@@ -642,19 +642,44 @@ export async function dispatchDocumentsToClient(params: {
     }
   }
 
-  // 4. Send via Email (SMTP with text/file attachment)
+  // 4. Send via Email (ONLY to verified CRM contacts or OTP-verified recipients — never unknown external addresses)
   let emailSent = false;
-  let recipientEmail = params.email || '';
+  let recipientEmail = params.email ? params.email.trim() : '';
+  const orgContacts = await prisma.crmContact.findMany({
+    where: { organizationId: params.organizationId, email: { not: null } },
+    select: { phone: true, email: true },
+  });
   if (!recipientEmail && phoneTail) {
-    const contacts = await prisma.crmContact.findMany({
-      where: { organizationId: params.organizationId, email: { not: null } },
-      select: { phone: true, email: true },
-    });
-    const found = contacts.find((c) => normalizePhoneTail(c.phone) === phoneTail);
+    const found = orgContacts.find((c) => normalizePhoneTail(c.phone) === phoneTail);
     if (found?.email) recipientEmail = found.email;
   }
 
+  let isAuthorizedRecipient = false;
   if (recipientEmail) {
+    const emailLower = recipientEmail.toLowerCase();
+    const matchedKnownContact = orgContacts.some(
+      (c) => String(c.email || '').trim().toLowerCase() === emailLower
+    );
+    if (matchedKnownContact) {
+      isAuthorizedRecipient = true;
+    } else if (phoneTail) {
+      const verifiedOtp = await prisma.webhookEvent.findFirst({
+        where: {
+          organizationId: params.organizationId,
+          eventType: 'OTP_CHALLENGE',
+          status: 'VERIFIED',
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { payload: true },
+      });
+      const otpPayload = (verifiedOtp?.payload as { phoneTail?: string } | null) || {};
+      if (otpPayload.phoneTail === phoneTail) {
+        isAuthorizedRecipient = true;
+      }
+    }
+  }
+
+  if (recipientEmail && isAuthorizedRecipient) {
     const emailRes = await sendOrgEmail(cfg, {
       to: recipientEmail,
       subject: `Requested Document: ${matchedDocs.map((d) => d.title).join(', ')}`,

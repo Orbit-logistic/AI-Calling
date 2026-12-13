@@ -4,7 +4,7 @@ import { prisma } from '@/lib/db';
 import { encryptSecret } from '@/lib/encryption';
 import { saveGoogleCalendarConfig } from '@/lib/calendar/googleCalendarService';
 import {
-  getPlatformGoogleOAuthCredentials,
+  resolveGoogleOAuthCredentials,
   verifyGoogleOAuthState,
 } from '@/lib/google/googleOAuth';
 
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(fallbackTarget);
   }
 
-  const { clientId, clientSecret, configured } = getPlatformGoogleOAuthCredentials();
+  const { clientId, clientSecret, configured } = await resolveGoogleOAuthCredentials(state.organizationId);
   if (!configured) {
     fallbackTarget.searchParams.set('googleError', 'not_configured');
     return NextResponse.redirect(fallbackTarget);

@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { AuthorizationError, requireOrganizationMember } from '@/lib/authorization';
 import {
-  getPlatformGoogleOAuthCredentials,
   GOOGLE_OAUTH_SCOPES,
+  resolveGoogleOAuthCredentials,
   signGoogleOAuthState,
 } from '@/lib/google/googleOAuth';
 
@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
     const rawReturnTo = req.nextUrl.searchParams.get('returnTo') || '/capabilities/email-otp';
     const returnTo = rawReturnTo.startsWith('/') ? rawReturnTo : '/capabilities/email-otp';
 
-    const { clientId, configured } = getPlatformGoogleOAuthCredentials();
+    const { clientId, configured } = await resolveGoogleOAuthCredentials(organizationId);
     const origin =
       process.env.NEXT_PUBLIC_SITE_URL ||
       process.env.NEXT_PUBLIC_APP_URL ||

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { getGoogleCalendarConfig } from '@/lib/calendar/googleCalendarService';
 
 export const GOOGLE_OAUTH_SCOPES = [
   'openid',
@@ -25,6 +26,28 @@ export function getPlatformGoogleOAuthCredentials(): {
     clientSecret,
     configured: Boolean(clientId && clientSecret),
   };
+}
+
+export async function resolveGoogleOAuthCredentials(organizationId?: string): Promise<{
+  clientId: string;
+  clientSecret: string;
+  configured: boolean;
+}> {
+  const envCreds = getPlatformGoogleOAuthCredentials();
+  if (envCreds.configured) return envCreds;
+  if (organizationId) {
+    try {
+      const { config } = await getGoogleCalendarConfig(organizationId);
+      const clientId = String(config.oauthClientId || '').trim();
+      const clientSecret = String(config.oauthClientSecret || '').trim();
+      if (clientId && clientSecret) {
+        return { clientId, clientSecret, configured: true };
+      }
+    } catch {
+      // ignore fallback errors
+    }
+  }
+  return envCreds;
 }
 
 function getStateSecret(): string {

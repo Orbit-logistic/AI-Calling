@@ -1,18 +1,36 @@
 'use client';
 
-import React from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { CheckCircle2, Unlink } from 'lucide-react';
 
 export function GoogleOneClickConnectButton({
   returnTo = '/capabilities/email-otp',
   connected = false,
   connectedEmail,
+  onDisconnected,
 }: {
   returnTo?: string;
   connected?: boolean;
   connectedEmail?: string | null;
+  onDisconnected?: () => void;
 }) {
+  const router = useRouter();
+  const [disconnecting, setDisconnecting] = useState(false);
   const href = `/api/auth/google/connect?returnTo=${encodeURIComponent(returnTo)}`;
+
+  const handleDisconnect = async () => {
+    setDisconnecting(true);
+    try {
+      const res = await fetch('/api/auth/google/disconnect', { method: 'POST' });
+      if (res.ok) {
+        onDisconnected?.();
+        router.refresh();
+      }
+    } finally {
+      setDisconnecting(false);
+    }
+  };
 
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -46,15 +64,27 @@ export function GoogleOneClickConnectButton({
           />
         </svg>
         <span>
-          {connected ? 'Reconnect Gmail & Calendar with Google' : 'Connect Gmail & Calendar with Google'}
+          {connected ? 'Reconnect Gmail & Calendar' : 'Connect Gmail & Calendar with Google'}
         </span>
       </a>
 
       {connected && (
-        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-          {connectedEmail ? `Connected: ${connectedEmail}` : 'Google OAuth Connected (24/7)'}
-        </span>
+        <>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+            {connectedEmail ? `Connected: ${connectedEmail}` : 'Google Connected (24/7)'}
+          </span>
+          <button
+            type="button"
+            disabled={disconnecting}
+            onClick={() => void handleDisconnect()}
+            aria-label="Disconnect Gmail and Google Calendar"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-xs font-bold transition-colors disabled:opacity-60 min-h-[44px]"
+          >
+            <Unlink className="w-3.5 h-3.5" />
+            <span>{disconnecting ? 'Disconnecting...' : 'Disconnect Google'}</span>
+          </button>
+        </>
       )}
     </div>
   );
