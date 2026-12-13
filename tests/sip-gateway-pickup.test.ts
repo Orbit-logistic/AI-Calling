@@ -559,4 +559,23 @@ describe('SIP gateway inbound pickup fixes', () => {
     expect(sent.length).toBe(1);
     expect(gateway.pendingRegistrations.has(callId)).toBe(false);
   });
+
+  it('12. parses multi-value qop, echoes opaque, and trims credentials in Digest Auth', () => {
+    const ch = gateway.parseDigestChallenge(
+      'Digest realm="asterisk", nonce="n123", opaque="op99", qop="auth,auth-int"'
+    );
+    expect(ch.qop).toBe('auth');
+    expect(ch.opaque).toBe('op99');
+    const hdr = gateway.buildDigestAuthHeader(
+      'Authorization',
+      ' 175 ',
+      ' Hell00NPL ',
+      'REGISTER',
+      'sip:124.41.240.205:5060',
+      ch
+    );
+    expect(hdr).toContain('username="175"');
+    expect(hdr).toContain('qop=auth');
+    expect(hdr).toContain('opaque="op99"');
+  });
 });

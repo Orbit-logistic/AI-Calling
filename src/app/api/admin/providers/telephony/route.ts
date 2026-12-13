@@ -207,10 +207,10 @@ async function createSipTrunk(request: Request) {
         encryptedCredentialsJson: encryptedCreds,
         host: data.host,
         port: parseInt(data.port, 10) || 5060,
-        username: connectionMode === 'SIP_REGISTER_MODE' ? String(data.username || '') : null,
+        username: connectionMode === 'SIP_REGISTER_MODE' ? String(data.username || '').trim() : null,
         encryptedPassword:
-          connectionMode === 'SIP_REGISTER_MODE' && data.password
-            ? encryptSecret(String(data.password))
+          connectionMode === 'SIP_REGISTER_MODE' && String(data.password || '').trim()
+            ? encryptSecret(String(data.password).trim())
             : null,
         didsJson: JSON.stringify(
           String(data.didNumbers || '')
@@ -351,11 +351,11 @@ async function updateSipTrunk(request: Request) {
         encryptedCredentialsJson: encryptedCreds,
         host: data.host,
         port: parseInt(data.port, 10) || 5060,
-        username: connectionMode === 'SIP_REGISTER_MODE' ? String(data.username || '') : null,
+        username: connectionMode === 'SIP_REGISTER_MODE' ? String(data.username || '').trim() : null,
         encryptedPassword:
           connectionMode === 'SIP_REGISTER_MODE'
-            ? data.password
-              ? encryptSecret(String(data.password))
+            ? String(data.password || '').trim()
+              ? encryptSecret(String(data.password).trim())
               : existing.encryptedPassword
             : null,
         didsJson: JSON.stringify(

@@ -468,8 +468,11 @@ function parseDigestChallenge(headerVal) {
   while ((m = regex.exec(headerVal)) !== null) {
     params[m[1]] = m[2];
   }
-  const qopMatch = headerVal.match(/qop="?([^",\s]+)"?/i);
-  if (qopMatch) params.qop = qopMatch[1];
+  const qopMatch = headerVal.match(/qop="?([^",\s]+(?:\s*,\s*[^",\s]+)*)"?/i);
+  if (qopMatch) {
+    const options = qopMatch[1].split(',').map((s) => s.trim()).filter(Boolean);
+    params.qop = options.includes('auth') ? 'auth' : options[0];
+  }
   return params;
 }
 
@@ -1672,7 +1675,9 @@ function buildOutboundInvite({ trunk, dialNumber, rtpPort, callId, cseqNum, from
 }
 
 function buildDigestAuthHeader(headerName, username, password, method, uri, challenge) {
-  const ha1 = md5(`${username}:${challenge.realm}:${password}`);
+  const cleanUser = String(username || '').trim();
+  const cleanPass = String(password || '').trim();
+  const ha1 = md5(`${cleanUser}:${challenge.realm}:${cleanPass}`);
   const ha2 = md5(`${method}:${uri}`);
   const cnonce = crypto.randomBytes(4).toString('hex');
   const nc = '00000001';
@@ -1680,9 +1685,9 @@ function buildDigestAuthHeader(headerName, username, password, method, uri, chal
     ? md5(`${ha1}:${challenge.nonce}:${nc}:${cnonce}:${challenge.qop}:${ha2}`)
     : md5(`${ha1}:${challenge.nonce}:${ha2}`);
 
-  return `${headerName}: Digest username="${username}", realm="${challenge.realm}", nonce="${challenge.nonce}", uri="${uri}", response="${responseHash}", algorithm=MD5${
+  return `${headerName}: Digest username="${cleanUser}", realm="${challenge.realm}", nonce="${challenge.nonce}", uri="${uri}", response="${responseHash}", algorithm=MD5${
     challenge.qop ? `, qop=${challenge.qop}, nc=${nc}, cnonce="${cnonce}"` : ''
-  }`;
+  }${challenge.opaque ? `, opaque="${challenge.opaque}"` : ''}`;
 }
 
 async function initiateOutboundCall({ dialNumber, toNumber, organizationId, script, coldCallLeadId, campaignId, systemContext }) {
@@ -1854,8 +1859,9 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
         const { trunk, cseq, authAttempts = 0 } = pendingReg;
         if (authAttempts >= 1) {
           pendingRegistrations.delete(callId);
+          const pwdLen = String(safeDecrypt(trunk.encryptedPassword) || '').trim().length;
           console.error(
-            `[SIP REGISTER] Auth rejected (401/407) for ${trunk.username}@${trunk.host}; stopping retry loop until next cycle.`
+            `[SIP REGISTER] Auth rejected (401/407) for ${trunk.username}@${trunk.host} (realm=${challenge.realm || 'none'}, qop=${challenge.qop || 'none'}, pwdLen=${pwdLen}); stopping retry loop until next cycle.`
           );
           return;
         }
@@ -2797,6 +2803,8 @@ module.exports = {
   speakTextToCall,
   isWithinBusinessHours,
   buildRegisterRequest,
+  parseDigestChallenge,
+  buildDigestAuthHeader,
   registerCseqMap,
   pendingRegistrations,
   GATEWAY_TOKEN_HEADER,
