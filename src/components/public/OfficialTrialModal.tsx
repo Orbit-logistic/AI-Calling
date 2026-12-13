@@ -12,6 +12,8 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 
+import { SIGNUP_INDUSTRY_OPTIONS } from '@/lib/crm/industryProfiles';
+
 interface OfficialTrialFormProps {
   mode?: 'FREE_TRIAL' | 'DEMO';
   onClose?: () => void;
@@ -20,16 +22,7 @@ interface OfficialTrialFormProps {
   selectedPlanSummary?: string;
 }
 
-const INDUSTRIES = [
-  'Municipality & Government',
-  'Healthcare & Hospitals',
-  'Financial Services & Cooperatives',
-  'Real Estate & Construction',
-  'IT, Software & Operations',
-  'Edtech & Academic Institutions',
-  'Hospitality & Travel',
-  'Manufacturing & Enterprise',
-];
+const INDUSTRIES = SIGNUP_INDUSTRY_OPTIONS;
 
 const TEAM_SIZES = [
   '1–5 Channels / Extensions',
@@ -50,6 +43,8 @@ export function OfficialTrialFormContent({
   const [liveErrorAnnouncement, setLiveErrorAnnouncement] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [selectedIndustry, setSelectedIndustry] = useState('');
+  const [customIndustry, setCustomIndustry] = useState('');
   const [submittedOrg, setSubmittedOrg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -149,7 +144,10 @@ export function OfficialTrialFormContent({
       workEmail: String(fd.get('workEmail') || ''),
       mobilePhone: String(fd.get('mobilePhone') || ''),
       organizationName: String(fd.get('organizationName') || ''),
-      industry: String(fd.get('industry') || ''),
+      industry:
+        selectedIndustry === 'Others'
+          ? customIndustry.trim()
+          : String(fd.get('industry') || ''),
       officeLandline: String(fd.get('officeLandline') || ''),
       officialAddress: String(fd.get('officialAddress') || ''),
       teamSize: String(fd.get('teamSize') || ''),
@@ -417,7 +415,8 @@ export function OfficialTrialFormContent({
               <select
                 id={`${titleId}-industry`}
                 name="industry"
-                defaultValue=""
+                value={selectedIndustry}
+                onChange={(e) => setSelectedIndustry(e.target.value)}
                 required
                 data-error={`${titleId}-industry-err`}
                 className="nexus-trial-field w-full px-3.5 py-2.5 rounded-xl bg-white/80 border border-purple-300/60 text-sm text-[#1e1b4b] focus:outline-none focus:ring-2 focus:ring-purple-600"
@@ -431,6 +430,23 @@ export function OfficialTrialFormContent({
                   </option>
                 ))}
               </select>
+              {selectedIndustry === 'Others' && (
+                <div className="mt-2">
+                  <label htmlFor={`${titleId}-custom-industry`} className="sr-only">
+                    Specify your industry or sector
+                  </label>
+                  <input
+                    id={`${titleId}-custom-industry`}
+                    name="customIndustry"
+                    type="text"
+                    required
+                    value={customIndustry}
+                    onChange={(e) => setCustomIndustry(e.target.value)}
+                    placeholder="Enter your custom industry / sector"
+                    className="nexus-trial-field w-full px-3.5 py-2 rounded-xl bg-white/90 border border-purple-300 text-sm text-[#1e1b4b] focus:outline-none focus:ring-2 focus:ring-purple-600"
+                  />
+                </div>
+              )}
               <p id={`${titleId}-industry-err`} className="nexus-field-error items-center gap-1 text-[11px] text-rose-600 font-semibold mt-1">
                 <span role="img" aria-label="Error">!</span> Please select your sector.
               </p>

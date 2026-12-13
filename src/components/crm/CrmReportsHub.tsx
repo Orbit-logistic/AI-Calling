@@ -90,6 +90,25 @@ export function CrmReportsHub({
   const [toast, setToast] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [showNewForm, setShowNewForm] = useState(false);
+  const [calendarConnected, setCalendarConnected] = useState(false);
+  const [sectorLabel, setSectorLabel] = useState('IT, Software & SaaS');
+  const [recipientTerm, setRecipientTerm] = useState('Client');
+  const [bookings, setBookings] = useState<
+    Array<{
+      id: string;
+      googleEventId: string;
+      htmlLink: string | null;
+      title: string;
+      startIso: string;
+      personName: string;
+      personPhone: string;
+      personEmail: string;
+      status: string;
+      source: string;
+      contactId?: string | null;
+    }>
+  >([]);
+  const [rescheduleDrafts, setRescheduleDrafts] = useState<Record<string, string>>({});
   const [scheduleDrafts, setScheduleDrafts] = useState<
     Record<string, { mode: ReportExecMode; scheduledAt: string; channel: ReportChannel }>
   >({});
@@ -111,10 +130,28 @@ export function CrmReportsHub({
 
   const loadHub = useCallback(async () => {
     try {
-      const res = await fetch('/api/crm/reports-hub', { cache: 'no-store' });
-      if (!res.ok) return;
-      const json = (await res.json()) as ReportsHubData;
-      setData(json);
+      const [res, calRes] = await Promise.all([
+        fetch('/api/crm/reports-hub', { cache: 'no-store' }),
+        fetch('/api/org/calendar/config', { cache: 'no-store' }),
+      ]);
+      if (res.ok) {
+        const json = (await res.json()) as ReportsHubData;
+        setData(json);
+      }
+      if (calRes.ok) {
+        const calJson = (await calRes.json()) as {
+          isConnected?: boolean;
+          industrySector?: string;
+          industryProfile?: { recipientLabel?: string };
+          bookings?: typeof bookings;
+        };
+        setCalendarConnected(Boolean(calJson.isConnected));
+        if (calJson.industrySector) setSectorLabel(calJson.industrySector);
+        if (calJson.industryProfile?.recipientLabel) {
+          setRecipientTerm(calJson.industryProfile.recipientLabel);
+        }
+        if (Array.isArray(calJson.bookings)) setBookings(calJson.bookings);
+      }
     } finally {
       setLoading(false);
     }
@@ -122,7 +159,38 @@ export function CrmReportsHub({
 
   useEffect(() => {
     void loadHub();
+    const timer = setInterval(() => void loadHub(), 15000);
+    return () => clearInterval(timer);
   }, [loadHub]);
+
+  const handleUpdateBooking = async (bookingId: string, action: 'RESCHEDULE' | 'CANCEL') => {
+    const newStartIso = rescheduleDrafts[bookingId];
+    if (action === 'RESCHEDULE' && !newStartIso) {
+      setToast('Please choose a new Date & Time first.');
+      return;
+    }
+    setBusyId(bookingId);
+    try {
+      const res = await fetch('/api/org/calendar/book', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bookingId,
+          action,
+          newStartIso: action === 'RESCHEDULE' ? new Date(newStartIso).toISOString() : undefined,
+        }),
+      });
+      const out = (await res.json()) as { ok?: boolean; error?: string };
+      setToast(
+        res.ok && out.ok
+          ? `Google Calendar booking ${action === 'CANCEL' ? 'cancelled' : 'rescheduled'}.`
+          : out.error || 'Could not update Google Calendar booking.'
+      );
+      await loadHub();
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const handleToggleAutoReply = async () => {
     if (!data) return;
@@ -250,7 +318,7 @@ export function CrmReportsHub({
       <div className="crystal-glass-box rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-purple-100 text-purple-800">
-            <ShieldCheck className="w-3.5 h-3.5" /> OTP-Protected AI &amp; Admin Governance
+            <ShieldCheck className="w-3.5 h-3.5" /> {sectorLabel} • {recipientTerm} Operations • {calendarConnected ? 'Google Calendar Connected' : 'Calendar Not Linked'}
           </span>
           <h2 className="text-xl font-black text-[#1e1b4b] mt-1.5">
             Reports, Urgent Dispatches &amp; Callback Operations
@@ -809,6 +877,71 @@ export function CrmReportsHub({
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Real-Time Google Calendar Bookings & AI Activity Monitor */}
+      <div className="crystal-glass-box rounded-3xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-black text-[#1e1b4b] flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-purple-700" />
+            Real-Time Google Calendar Bookings &amp; AI Activity ({bookings.length})
+          </h3>
+          <span className="text-[11px] font-bold text-purple-950/65">
+            Auto-refreshes every 15s • Edit or Reschedule directly
+          </span>
+        </div>
+        {bookings.length === 0 ? (
+          <p className="text-xs text-purple-950/60 py-4 text-center">
+            {calendarConnected
+              ? 'No Google Calendar appointments booked yet. Live AI bookings appear here automatically.'
+              : 'Connect Google Calendar OAuth in Email & OTP Gateway to enable real-time AI slot booking.'}
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {bookings.slice(0, 12).map((b) => (
+              <div
+                key={b.id}
+                className="rounded-2xl bg-white/80 border border-white/95 p-3 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div>
+                  <div className="text-xs font-black text-[#1e1b4b]">
+                    {b.personName} ({b.personPhone || b.personEmail || recipientTerm}) — {b.title}
+                  </div>
+                  <div className="text-[11px] text-purple-950/70">
+                    {new Date(b.startIso).toLocaleString()} • {b.source} • Status: {b.status}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    aria-label={`Reschedule time for ${b.personName}`}
+                    type="datetime-local"
+                    value={rescheduleDrafts[b.id] || ''}
+                    onChange={(e) =>
+                      setRescheduleDrafts({ ...rescheduleDrafts, [b.id]: e.target.value })
+                    }
+                    className="rounded-xl border border-purple-200 bg-white px-2.5 py-1 text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    disabled={busyId === b.id}
+                    onClick={() => void handleUpdateBooking(b.id, 'RESCHEDULE')}
+                    className="px-3 py-1.5 rounded-xl bg-purple-800 text-white text-[11px] font-black"
+                  >
+                    Reschedule
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === b.id || b.status === 'CANCELLED'}
+                    onClick={() => void handleUpdateBooking(b.id, 'CANCEL')}
+                    className="px-3 py-1.5 rounded-xl bg-rose-600 text-white text-[11px] font-black disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </section>
   );

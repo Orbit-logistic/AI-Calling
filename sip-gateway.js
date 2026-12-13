@@ -702,6 +702,50 @@ function startRapidXEngine(callState, greeting) {
         );
         return data;
       }
+      if (name === 'check_calendar_slots') {
+        const res = await fetchAppProxy('/api/org/calendar/slots', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organizationId: callState.organizationId,
+            date: String(args?.date || new Date().toISOString().slice(0, 10)),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        appendCallEvent(
+          callState,
+          'CALENDAR_SLOTS_CHECKED',
+          res.ok ? 'info' : 'warn',
+          res.ok
+            ? `Checked Google Calendar slots (${(data.availableSlots || []).length} open)`
+            : `Calendar unavailable: ${data.error || res.status}`
+        );
+        return data;
+      }
+      if (name === 'book_appointment') {
+        const res = await fetchAppProxy('/api/org/calendar/book', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organizationId: callState.organizationId,
+            startIso: String(args?.startIso || ''),
+            personName: String(args?.personName || 'Caller'),
+            personPhone: String(args?.personPhone || callState.callerNumber || ''),
+            personEmail: String(args?.personEmail || '').trim() || undefined,
+            purpose: String(args?.purpose || 'Scheduled Appointment'),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        appendCallEvent(
+          callState,
+          'CALENDAR_BOOKED',
+          res.ok && data.ok ? 'info' : 'warn',
+          res.ok && data.ok
+            ? `Booked Google Calendar appointment for ${args?.personName || callState.callerNumber}`
+            : `Calendar booking failed: ${data.error || res.status}`
+        );
+        return data;
+      }
       return { error: 'Unsupported tool' };
     },
   });

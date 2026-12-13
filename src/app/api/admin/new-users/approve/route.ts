@@ -4,6 +4,7 @@ import { createActivationCode } from '@/lib/auth/activation-code';
 import { createActivationUrl, sendActivationCodeEmail } from '@/lib/email';
 import { prisma } from '@/lib/db';
 import { applyEntitlementUnlock, NexusModuleSlug, PLAN_TO_MODULES } from '@/lib/billing/entitlements';
+import { saveOrganizationIndustry } from '@/lib/calendar/googleCalendarService';
 
 export async function POST(req: Request) {
   try {
@@ -62,6 +63,17 @@ export async function POST(req: Request) {
       where: { id },
       data: { organizationId: org.id },
     });
+
+    if (pending.pbxProfile) {
+      try {
+        const parsedProfile = JSON.parse(pending.pbxProfile) as { industry?: string };
+        if (parsedProfile?.industry) {
+          await saveOrganizationIndustry(org.id, parsedProfile.industry);
+        }
+      } catch {
+        // non-JSON plan string
+      }
+    }
 
     // Preserve the visitor's chosen Pricing / Trial plan in WebhookEvent billing request log
     if (pending.pbxProfile) {

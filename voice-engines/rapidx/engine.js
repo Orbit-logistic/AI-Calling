@@ -83,6 +83,34 @@ const TOOL_DECLARATIONS = [
       required: ['otpCode'],
     },
   },
+  {
+    name: 'check_calendar_slots',
+    description:
+      'Check real-time available appointment/visit/booking slots on the organization Google Calendar for a given date (YYYY-MM-DD).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        date: { type: 'STRING', description: 'Target date in YYYY-MM-DD format.' },
+      },
+      required: ['date'],
+    },
+  },
+  {
+    name: 'book_appointment',
+    description:
+      'Book a confirmed appointment, visit, table, test drive, or service slot on the organization Google Calendar and sync to CRM.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        startIso: { type: 'STRING', description: 'Exact ISO 8601 slot timestamp chosen from check_calendar_slots.' },
+        personName: { type: 'STRING', description: 'Full name of the guest, patient, student, or client.' },
+        personPhone: { type: 'STRING', description: 'Mobile number of the person booking.' },
+        personEmail: { type: 'STRING', description: 'Optional email address for calendar invite.' },
+        purpose: { type: 'STRING', description: 'Purpose of the appointment or visit.' },
+      },
+      required: ['startIso', 'personName'],
+    },
+  },
 ];
 
 /** 'low' | 'high' -> START_SENSITIVITY_LOW etc.; anything else uses the default. */
@@ -123,6 +151,7 @@ function buildSystemInstruction({ organizationName, knowledgeContext, direction 
     "Whenever the caller asks about today's notices, announcements, schedules, rules or updates, check the URGENT ACTIVE NOTICE BOARD first and answer from it exactly.",
     'CALL CONTROL: Where any instruction below says to append [TRANSFER:<ext>], do NOT say the tag. Instead say one short handoff sentence and call the transfer_call tool with that extension. When the conversation is finished and you have said goodbye, call the end_call tool.',
     'DOCUMENT VERIFICATION & DELIVERY: If a caller asks for personal reports, certificates, statements, receipts, or files, NEVER disclose confidential details before verification. First ask/confirm their mobile number or email, call send_otp, ask them to speak the 6-digit OTP they received, and then call verify_otp_and_send_docs. Only after verify_otp_and_send_docs returns verified=true may you read the verifiedReports returned for that caller and confirm WhatsApp/Email delivery.',
+    'CALENDAR BOOKING: When a caller asks to book an appointment, visit, demo, table, or service slot, first ask for their preferred date, call check_calendar_slots, offer open times, collect their name and mobile number, and call book_appointment. If Google Calendar is not connected yet, politely inform them and offer a human callback.',
     knowledgeContext || '',
   ]
     .filter(Boolean)
@@ -391,7 +420,10 @@ class RapidXSession extends EventEmitter {
         if (!this.pendingAction) this.pendingAction = { type: 'hangup' };
         responses.push({ id: call.id, name: call.name, response: { result: 'call ending' } });
       } else if (
-        (call.name === 'send_otp' || call.name === 'verify_otp_and_send_docs') &&
+        (call.name === 'send_otp' ||
+          call.name === 'verify_otp_and_send_docs' ||
+          call.name === 'check_calendar_slots' ||
+          call.name === 'book_appointment') &&
         typeof this.onToolCall === 'function'
       ) {
         try {

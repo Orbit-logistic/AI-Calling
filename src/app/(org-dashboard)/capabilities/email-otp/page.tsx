@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { ClientModuleGate } from '@/components/layout/ClientModuleGate';
+import { SIGNUP_INDUSTRY_OPTIONS } from '@/lib/crm/industryProfiles';
 import {
   CheckCircle2,
   FileUp,
@@ -55,6 +56,18 @@ export default function EmailOtpPage() {
   const [toast, setToast] = useState<string | null>(null);
   const [whatsappConnected, setWhatsappConnected] = useState(false);
   const [smtpEditable, setSmtpEditable] = useState(false);
+  const [calendarConnected, setCalendarConnected] = useState(false);
+  const [savingCal, setSavingCal] = useState(false);
+  const [industrySector, setIndustrySector] = useState('IT, Software & SaaS');
+  const [customIndustry, setCustomIndustry] = useState('');
+  const [calForm, setCalForm] = useState({
+    calendarId: 'primary',
+    oauthClientId: '',
+    oauthClientSecret: '',
+    oauthRefreshToken: '',
+    timezone: 'Asia/Kathmandu',
+    slotDurationMinutes: 30,
+  });
 
   const [config, setConfig] = useState<EmailOtpConfigState>({
     smsProvider: 'SPARROW',
@@ -115,7 +128,26 @@ export default function EmailOtpPage() {
     let active = true;
     (async () => {
       try {
-        const res = await fetch('/api/org/email-otp', { cache: 'no-store' });
+        const [res, calRes] = await Promise.all([
+          fetch('/api/org/email-otp', { cache: 'no-store' }),
+          fetch('/api/org/calendar/config', { cache: 'no-store' }),
+        ]);
+        if (calRes.ok && active) {
+          const calJson = (await calRes.json()) as {
+            isConnected?: boolean;
+            industrySector?: string;
+            config?: typeof calForm;
+          };
+          setCalendarConnected(Boolean(calJson.isConnected));
+          if (calJson.config) setCalForm(calJson.config);
+          if (calJson.industrySector) {
+            const isStd =
+              SIGNUP_INDUSTRY_OPTIONS.includes(calJson.industrySector) &&
+              calJson.industrySector !== 'Others';
+            setIndustrySector(isStd ? calJson.industrySector : 'Others');
+            if (!isStd) setCustomIndustry(calJson.industrySector);
+          }
+        }
         if (!res.ok || !active) return;
         const data = (await res.json()) as {
           config?: EmailOtpConfigState;
@@ -237,6 +269,34 @@ export default function EmailOtpPage() {
       await loadState();
     } finally {
       setManualBusy(false);
+    }
+  };
+
+  const handleSaveCalendarConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingCal(true);
+    setToast(null);
+    try {
+      const resolvedSector =
+        industrySector === 'Others' ? customIndustry.trim() || 'Others' : industrySector;
+      const res = await fetch('/api/org/calendar/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...calForm, industrySector: resolvedSector }),
+      });
+      const out = (await res.json()) as { isConnected?: boolean; error?: string };
+      if (!res.ok) {
+        setToast(out.error || 'Failed to save Google Calendar OAuth settings.');
+        return;
+      }
+      setCalendarConnected(Boolean(out.isConnected));
+      setToast(
+        out.isConnected
+          ? 'Google Calendar OAuth & Industry Sector saved and connected!'
+          : 'Industry Sector saved. Complete all OAuth fields to activate Google Calendar booking.'
+      );
+    } finally {
+      setSavingCal(false);
     }
   };
 
@@ -519,6 +579,141 @@ export default function EmailOtpPage() {
             {saving ? 'Saving...' : 'Save SMS, Email & Server Settings'}
           </button>
         </div>
+      </form>
+
+      {/* Google Calendar OAuth & Industry Sector Connector */}
+      <form
+        onSubmit={(e) => void handleSaveCalendarConfig(e)}
+        className="crystal-glass-box rounded-3xl p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-black text-[#1e1b4b]">
+            Google Calendar OAuth &amp; Industry Sector Connector (Required for AI Booking)
+          </h2>
+          <span
+            className={`px-3 py-1 rounded-full text-[11px] font-black border ${
+              calendarConnected
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-amber-50 border-amber-200 text-amber-800'
+            }`}
+          >
+            {calendarConnected ? 'Google Calendar: Connected' : 'Google Calendar: Not Connected'}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label htmlFor="org-sector" className="block text-xs font-bold text-purple-950/75 mb-1">
+              Organization Industry Sector
+            </label>
+            <select
+              id="org-sector"
+              value={industrySector}
+              onChange={(e) => setIndustrySector(e.target.value)}
+              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
+            >
+              {SIGNUP_INDUSTRY_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
+          </div>
+          {industrySector === 'Others' && (
+            <div>
+              <label htmlFor="org-custom-sector" className="block text-xs font-bold text-purple-950/75 mb-1">
+                Custom Sector Name
+              </label>
+              <input
+                id="org-custom-sector"
+                type="text"
+                value={customIndustry}
+                onChange={(e) => setCustomIndustry(e.target.value)}
+                placeholder="Enter custom industry"
+                className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
+              />
+            </div>
+          )}
+          <div>
+            <label htmlFor="gcal-id" className="block text-xs font-bold text-purple-950/75 mb-1">
+              Google Calendar ID
+            </label>
+            <input
+              id="gcal-id"
+              type="text"
+              value={calForm.calendarId}
+              onChange={(e) => setCalForm({ ...calForm, calendarId: e.target.value })}
+              placeholder="primary or calendar@group.calendar.google.com"
+              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
+            />
+          </div>
+          <div>
+            <label htmlFor="gcal-slot" className="block text-xs font-bold text-purple-950/75 mb-1">
+              Slot Duration (Minutes)
+            </label>
+            <input
+              id="gcal-slot"
+              type="number"
+              min={15}
+              max={120}
+              value={calForm.slotDurationMinutes}
+              onChange={(e) =>
+                setCalForm({ ...calForm, slotDurationMinutes: Number(e.target.value) })
+              }
+              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label htmlFor="gcal-cid" className="block text-xs font-bold text-purple-950/75 mb-1">
+              Google OAuth Client ID
+            </label>
+            <input
+              id="gcal-cid"
+              type="text"
+              autoComplete="off"
+              value={calForm.oauthClientId}
+              onChange={(e) => setCalForm({ ...calForm, oauthClientId: e.target.value })}
+              placeholder="xxxxx.apps.googleusercontent.com"
+              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
+            />
+          </div>
+          <div>
+            <label htmlFor="gcal-csec" className="block text-xs font-bold text-purple-950/75 mb-1">
+              Google OAuth Client Secret
+            </label>
+            <input
+              id="gcal-csec"
+              type="password"
+              autoComplete="new-password"
+              value={calForm.oauthClientSecret}
+              onChange={(e) => setCalForm({ ...calForm, oauthClientSecret: e.target.value })}
+              placeholder="Client Secret"
+              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
+            />
+          </div>
+          <div>
+            <label htmlFor="gcal-rtok" className="block text-xs font-bold text-purple-950/75 mb-1">
+              Google OAuth Refresh Token
+            </label>
+            <input
+              id="gcal-rtok"
+              type="password"
+              autoComplete="new-password"
+              value={calForm.oauthRefreshToken}
+              onChange={(e) => setCalForm({ ...calForm, oauthRefreshToken: e.target.value })}
+              placeholder="1//0g..."
+              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-[#1e1b4b]"
+            />
+          </div>
+        </div>
+        <button
+          type="submit"
+          disabled={savingCal}
+          className="px-5 py-2.5 rounded-xl bg-purple-800 text-white text-xs font-black hover:bg-purple-900 disabled:opacity-60"
+        >
+          {savingCal ? 'Saving Calendar...' : 'Save Google Calendar OAuth & Sector'}
+        </button>
       </form>
 
       {/* Document Vault + Manual OTP / File Dispatch */}
