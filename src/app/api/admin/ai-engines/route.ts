@@ -1,7 +1,7 @@
 import { requireSuperAdmin, withAuth } from '@/lib/authorization';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { encryptSecret } from '@/lib/encryption';
+import { decryptSecret, encryptSecret } from '@/lib/encryption';
 import {
   DEFAULT_REALTIME_VOICE,
   REALTIME_CATEGORY,
@@ -16,10 +16,21 @@ export async function GET() {
   });
 
   // Mask API keys before sending to client
-  const maskedEngines = engines.map((engine) => ({
-    ...engine,
-    apiKey: engine.apiKey ? '********' : '',
-  }));
+  const maskedEngines = engines.map((engine) => {
+    let hasReadableKey = !engine.apiKey;
+    if (engine.apiKey) {
+      try {
+        hasReadableKey = Boolean(decryptSecret(engine.apiKey).trim());
+      } catch {
+        hasReadableKey = false;
+      }
+    }
+    return {
+      ...engine,
+      apiKey: engine.apiKey ? '********' : '',
+      hasReadableKey,
+    };
+  });
 
   return NextResponse.json(maskedEngines);
 }

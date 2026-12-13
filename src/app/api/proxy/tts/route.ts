@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { resolveEngineConfig } from '@/lib/ai/resolveEngine';
 import { getGoogleAuthHeaders } from '@/lib/ai/googleAuth';
 import { prisma } from '@/lib/db';
+import { decryptSecret } from '@/lib/encryption';
 import {
   filterVoiceAudioTags,
   stripVoiceAudioTags,
@@ -82,11 +83,33 @@ async function synthesizeGoogleSpeech({
   speed?: number;
   gender?: string;
 }): Promise<NextResponse> {
-  const googleCred =
+  let googleCred =
     (isGoogleTtsEndpoint(config.baseUrl, config.provider) ? config.apiKey : '') ||
     process.env.GOOGLE_CLOUD_API_KEY ||
     process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
     '';
+  if (!googleCred) {
+    const aiNodes = await prisma.aIEngineConfig.findMany({
+      where: { status: 'ACTIVE', category: { in: ['REALTIME', 'LLM'] }, apiKey: { not: '' } },
+      select: { apiKey: true },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+      take: 5,
+    });
+    for (const node of aiNodes) {
+      if (!node.apiKey) continue;
+      try {
+        const dec = decryptSecret(node.apiKey).trim();
+        if (dec.startsWith('AIza')) {
+          googleCred = dec;
+          break;
+        }
+      } catch {
+        // ignore unreadable key
+      }
+    }
+  }
   if (!googleCred) throw new Error('Google Cloud TTS credentials are not configured for fallback.');
 
   const { headers: googleAuthHeaders } = await getGoogleAuthHeaders(googleCred);

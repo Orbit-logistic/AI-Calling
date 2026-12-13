@@ -30,6 +30,7 @@ interface GlobalNode {
   voiceId?: string | null;
   status?: string;
   isDefault?: boolean;
+  hasReadableKey?: boolean;
 }
 
 interface Organization {
@@ -451,6 +452,14 @@ export function AIEnginesClient({
                     ) : (
                       <div className="flex gap-2 truncate">
                         <span className="text-slate-500">URL:</span> {node.baseUrl}
+                      </div>
+                    )}
+                    {node.hasReadableKey === false && (
+                      <div
+                        role="alert"
+                        className="mt-2 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs font-bold text-rose-700 dark:text-rose-300 font-sans"
+                      >
+                        API Key unreadable — Click Edit to re-enter &amp; Save
                       </div>
                     )}
                   </div>

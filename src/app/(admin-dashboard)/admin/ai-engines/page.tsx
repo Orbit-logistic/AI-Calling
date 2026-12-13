@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 import { requireSuperAdmin } from '@/lib/authorization';
 import { prisma } from '@/lib/db';
+import { decryptSecret } from '@/lib/encryption';
 import { AIEnginesClient } from './AIEnginesClient';
 
 export default async function AiTelephonyEnginePage() {
@@ -10,7 +11,7 @@ export default async function AiTelephonyEnginePage() {
     select: { id: true, name: true }
   });
 
-  const globalNodes = await prisma.aIEngineConfig.findMany({
+  const rawNodes = await prisma.aIEngineConfig.findMany({
     orderBy: { createdAt: 'desc' },
     select: {
       id: true,
@@ -21,7 +22,20 @@ export default async function AiTelephonyEnginePage() {
       voiceId: true,
       status: true,
       isDefault: true,
+      apiKey: true,
     }
+  });
+
+  const globalNodes = rawNodes.map(({ apiKey, ...rest }) => {
+    let hasReadableKey = !apiKey;
+    if (apiKey) {
+      try {
+        hasReadableKey = Boolean(decryptSecret(apiKey).trim());
+      } catch {
+        hasReadableKey = false;
+      }
+    }
+    return { ...rest, hasReadableKey };
   });
 
   return (
