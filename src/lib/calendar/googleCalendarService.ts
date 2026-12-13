@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { decryptSecret, encryptSecret } from '@/lib/encryption';
+import { inferIndustryFromOrgName } from '@/lib/crm/industryProfiles';
 
 export interface GoogleCalendarConfig {
   calendarId: string;
@@ -38,12 +39,21 @@ function safeDecrypt(val?: string | null): string {
 }
 
 export async function getOrganizationIndustry(organizationId: string): Promise<string> {
-  const row = await prisma.featureConfiguration.findUnique({
-    where: { organizationId_featureKey: { organizationId, featureKey: 'CALL_NOTES' } },
-    select: { configData: true },
-  });
+  const [row, org] = await Promise.all([
+    prisma.featureConfiguration.findUnique({
+      where: { organizationId_featureKey: { organizationId, featureKey: 'CALL_NOTES' } },
+      select: { configData: true },
+    }),
+    prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { name: true },
+    }),
+  ]);
   const cfg = (row?.configData as { industrySector?: string } | null) || {};
-  return String(cfg.industrySector || '').trim();
+  const explicit = String(cfg.industrySector || '').trim();
+  if (explicit) return explicit;
+  const inferred = inferIndustryFromOrgName(org?.name, null);
+  return inferred.label;
 }
 
 export async function saveOrganizationIndustry(organizationId: string, industrySector: string): Promise<void> {

@@ -1088,7 +1088,7 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
   if (!matched && trunks.length > 0) matched = trunks[0];
 
   if (matched) {
-    const [kbs, primaryAgent, extensions, recordingFeature, receptionistFeature] = await Promise.all([
+    const [kbs, primaryAgent, extensions, recordingFeature, receptionistFeature, callNotesFeature] = await Promise.all([
       prismaClient.knowledgeBase.findMany({
         where: { organizationId: matched.organizationId },
         orderBy: { updatedAt: 'desc' },
@@ -1122,6 +1122,15 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
         },
         select: { isEnabledByAdmin: true, configData: true },
       }),
+      prismaClient.featureConfiguration.findUnique({
+        where: {
+          organizationId_featureKey: {
+            organizationId: matched.organizationId,
+            featureKey: 'CALL_NOTES',
+          },
+        },
+        select: { configData: true },
+      }),
     ]);
     const recpCfg = (receptionistFeature && receptionistFeature.configData) || {};
     const receptionistGreeting = recpCfg.greeting || primaryAgent?.greeting || '';
@@ -1152,8 +1161,26 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
             .join('\n\n')
         : '';
     const promptPart = primaryAgent?.systemPrompt ? `BEHAVIOR INSTRUCTIONS:\n${primaryAgent.systemPrompt}` : '';
+    const rawSector = String(((callNotesFeature && callNotesFeature.configData) || {}).industrySector || '').trim();
+    const orgNameLower = String(matched.organization?.name || '').toLowerCase();
+    const sectorRecipient = (() => {
+      const s = rawSector.toLowerCase();
+      if (s.includes('government') || s.includes('municipality') || (!rawSector && /municipality|nagarpalika|ward|government/.test(orgNameLower))) return 'Citizen';
+      if (s.includes('hospital') || s.includes('health') || (!rawSector && /hospital|clinic|medical/.test(orgNameLower))) return 'Patient';
+      if (s.includes('hotel') || s.includes('hospitality') || (!rawSector && /hotel|resort/.test(orgNameLower))) return 'Guest';
+      if (s.includes('school') || s.includes('college') || (!rawSector && /school|college|academy|university/.test(orgNameLower))) return 'Student';
+      if (s.includes('auto')) return 'Vehicle Owner';
+      if (s.includes('manufacturing')) return 'Buyer / Dealer';
+      if (s.includes('financial') || s.includes('cooperative')) return 'Account Holder';
+      if (s.includes('real estate')) return 'Prospect';
+      if (s.includes('retail')) return 'Customer';
+      if (s.includes('logistics')) return 'Consignee';
+      if (s.includes('private')) return 'Visitor';
+      return 'Client';
+    })();
     const fallbackExt = resolveTargetExtensionNumber(effectiveFallback, extensions);
     const routingRulePart = `CALL ROUTING & ESCALATION POLICY:
+- Sector Persona: Address and refer to callers as "${sectorRecipient}" (Sector: ${rawSector || sectorRecipient}).
 - AI Confidence Threshold: ${Math.round(((primaryAgent?.confidenceThreshold ?? 0.8)) * 100)}%. Primary Language: ${recpCfg.language || 'ne-NP'}. If unsure or caller needs human help, transfer to fallback: ${effectiveFallback}${fallbackExt ? ` (append [TRANSFER:${fallbackExt}])` : ''}.`;
     const extPart =
       extensions.length > 0

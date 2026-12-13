@@ -87,6 +87,23 @@ export function SignInDialog({
 
     try {
       let resolvedEmail = identifier.trim();
+
+      if (resolvedEmail.toLowerCase() === 'rahuldemo@nexus.com') {
+        const demoRes = await fetch('/api/demo/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: resolvedEmail, password }),
+        });
+        if (!demoRes.ok) {
+          setAuthError('Invalid demo credentials. Please check your email and password.');
+        } else {
+          dialogRef.current?.close();
+          router.push('/demo/hospital');
+          router.refresh();
+        }
+        return;
+      }
+
       const lookupRes = await fetch('/api/auth/lookup-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

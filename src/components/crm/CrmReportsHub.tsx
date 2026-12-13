@@ -16,11 +16,12 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import { ALL_RECIPIENT_CATEGORIES } from '@/lib/crm/industryProfiles';
 
 type ReportPriority = 'CRITICAL' | 'IMPORTANT' | 'STANDARD';
 type ReportExecMode = 'AUTO' | 'MANUAL';
 type ReportChannel = 'CALL' | 'MESSAGE' | 'EMAIL';
-type RecipientCategory = 'Client' | 'Student' | 'Patient' | 'Citizen' | 'Other';
+type RecipientCategory = string;
 
 interface CrmReportTask {
   id: string;
@@ -93,6 +94,7 @@ export function CrmReportsHub({
   const [calendarConnected, setCalendarConnected] = useState(false);
   const [sectorLabel, setSectorLabel] = useState('IT, Software & SaaS');
   const [recipientTerm, setRecipientTerm] = useState('Client');
+  const [defaultSubjects, setDefaultSubjects] = useState<string[]>([]);
   const [bookings, setBookings] = useState<
     Array<{
       id: string;
@@ -142,13 +144,20 @@ export function CrmReportsHub({
         const calJson = (await calRes.json()) as {
           isConnected?: boolean;
           industrySector?: string;
-          industryProfile?: { recipientLabel?: string };
+          industryProfile?: { recipientLabel?: string; defaultSubjects?: string[] };
           bookings?: typeof bookings;
         };
         setCalendarConnected(Boolean(calJson.isConnected));
         if (calJson.industrySector) setSectorLabel(calJson.industrySector);
         if (calJson.industryProfile?.recipientLabel) {
-          setRecipientTerm(calJson.industryProfile.recipientLabel);
+          const nextLabel = calJson.industryProfile.recipientLabel;
+          setRecipientTerm(nextLabel);
+          setNewTask((prev) =>
+            prev.recipientType === 'Client' ? { ...prev, recipientType: nextLabel } : prev
+          );
+        }
+        if (Array.isArray(calJson.industryProfile?.defaultSubjects)) {
+          setDefaultSubjects(calJson.industryProfile.defaultSubjects);
         }
         if (Array.isArray(calJson.bookings)) setBookings(calJson.bookings);
       }
@@ -406,6 +415,21 @@ export function CrmReportsHub({
           <h3 className="text-base font-black text-[#1e1b4b]">
             Create Urgent Notice, Document Dispatch, or Callback Task
           </h3>
+          {defaultSubjects.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-bold text-purple-950/60">Quick {recipientTerm} Subjects:</span>
+              {defaultSubjects.map((subj) => (
+                <button
+                  key={subj}
+                  type="button"
+                  onClick={() => setNewTask((prev) => ({ ...prev, title: subj }))}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-100 text-purple-900 hover:bg-purple-200 transition-colors"
+                >
+                  + {subj}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label htmlFor="rep-title" className="block text-xs font-bold text-purple-950/75 mb-1">
@@ -416,19 +440,19 @@ export function CrmReportsHub({
                 required
                 value={newTask.title}
                 onChange={(e) => setNewTask({ ...newTask, title: e.target.value })}
-                placeholder="e.g. Lab Report Dispatch / Fee Notice"
+                placeholder={`e.g. ${defaultSubjects[0] || 'Urgent Notice / Document Dispatch'}`}
                 className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold"
               />
             </div>
             <div>
               <label htmlFor="rep-name" className="block text-xs font-bold text-purple-950/75 mb-1">
-                Recipient Name
+                {recipientTerm} Name
               </label>
               <input
                 id="rep-name"
                 value={newTask.recipientName}
                 onChange={(e) => setNewTask({ ...newTask, recipientName: e.target.value })}
-                placeholder="Client / Student / Patient Name"
+                placeholder={`${recipientTerm} Full Name`}
                 className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold"
               />
             </div>
@@ -444,11 +468,11 @@ export function CrmReportsHub({
                 }
                 className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-semibold"
               >
-                <option value="Client">Client</option>
-                <option value="Student">Student</option>
-                <option value="Patient">Patient</option>
-                <option value="Citizen">Citizen</option>
-                <option value="Other">Other</option>
+                {Array.from(new Set([recipientTerm, ...ALL_RECIPIENT_CATEGORIES])).map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
               </select>
             </div>
           </div>

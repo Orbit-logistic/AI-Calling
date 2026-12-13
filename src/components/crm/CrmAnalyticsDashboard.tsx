@@ -24,6 +24,13 @@ interface GroupClient {
 }
 
 interface DashboardPayload {
+  industrySector?: string;
+  industryProfile?: {
+    label: string;
+    recipientLabel: string;
+    recipientPlural: string;
+    bookingNoun: string;
+  };
   kpis: {
     totalContacts: number;
     followUpCount: number;
@@ -169,8 +176,18 @@ export function CrmAnalyticsDashboard({
     )
     .stops.join(', ');
 
+  const recipientLabel = data.industryProfile?.recipientLabel || 'Client';
+  const recipientPlural = data.industryProfile?.recipientPlural || 'Clients';
+  const sectorLabel = data.industryProfile?.label || data.industrySector || 'General Enterprise';
+
   return (
     <section aria-label="Customer CRM Analytics Dashboard" className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-purple-100 text-purple-900 border border-purple-200">
+          {sectorLabel} &bull; {recipientLabel} Mode
+        </span>
+      </div>
+
       {toast && (
         <div
           role="status"
@@ -188,7 +205,7 @@ export function CrmAnalyticsDashboard({
             <Users className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-xs font-bold text-purple-950/65">Total Contacts</div>
+            <div className="text-xs font-bold text-purple-950/65">Total {recipientPlural}</div>
             <div className="text-2xl font-black text-[#1e1b4b]">{data.kpis.totalContacts}</div>
           </div>
         </div>
@@ -228,7 +245,7 @@ export function CrmAnalyticsDashboard({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="glass-frosted-card rounded-3xl p-6 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-black text-[#1e1b4b]">Client Action Pipeline</h2>
+            <h2 className="text-base font-black text-[#1e1b4b]">{recipientLabel} Action Pipeline</h2>
             <Link
               href="/capabilities/ai-cold-calling"
               className="text-xs font-bold text-purple-700 hover:underline inline-flex items-center gap-1"
@@ -318,7 +335,7 @@ export function CrmAnalyticsDashboard({
             >
               <div className="w-24 h-24 rounded-full bg-white flex flex-col items-center justify-center shadow-inner">
                 <span className="text-xl font-black text-[#1e1b4b]">{data.kpis.totalContacts}</span>
-                <span className="text-[10px] font-bold text-slate-500">Clients</span>
+                <span className="text-[10px] font-bold text-slate-500">{recipientPlural}</span>
               </div>
             </div>
             <div className="space-y-2 text-xs">
@@ -339,7 +356,7 @@ export function CrmAnalyticsDashboard({
         </div>
 
         <div className="glass-frosted-card rounded-3xl p-6 space-y-4">
-          <h2 className="text-base font-black text-[#1e1b4b]">Client Sources</h2>
+          <h2 className="text-base font-black text-[#1e1b4b]">{recipientLabel} Sources</h2>
           <div className="space-y-3">
             {data.sources.map((src) => {
               const pct = Math.round((src.count / maxSource) * 100);
@@ -366,10 +383,10 @@ export function CrmAnalyticsDashboard({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-black text-[#1e1b4b]">
-                Priority Client Groups (Auto-Synced to AI Cold Calling)
+                Priority {recipientLabel} Groups (Auto-Synced to AI Cold Calling)
               </h2>
               <p className="text-xs text-purple-950/65">
-                Important Follow-Up &amp; Urgent clients are queued automatically for AI Cold Calling.
+                Important Follow-Up &amp; Urgent {recipientPlural.toLowerCase()} are queued automatically for AI Cold Calling.
               </p>
             </div>
             <div className="flex items-center gap-1 bg-white/80 border border-purple-200 rounded-xl p-1 text-xs font-bold">
@@ -398,7 +415,7 @@ export function CrmAnalyticsDashboard({
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-purple-900/10 text-[11px] uppercase text-purple-950/60">
-                  <th className="py-2 pr-3">Client</th>
+                  <th className="py-2 pr-3">{recipientLabel}</th>
                   <th className="py-2 pr-3">Source</th>
                   <th className="py-2 pr-3">Stage</th>
                   <th className="py-2 text-right">Actions</th>

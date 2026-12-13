@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { CallSummaryClient } from './CallSummaryClient';
 
 export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 export default async function CallSummaryPage({
   searchParams,

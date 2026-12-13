@@ -3,12 +3,14 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { AuthorizationError, requireOrganizationMember } from '@/lib/authorization';
 import { dispatchDocumentsToClient, sendOtpToClient } from '@/lib/otp/emailOtpService';
+import { getOrganizationIndustry } from '@/lib/calendar/googleCalendarService';
+import { resolveIndustryProfile } from '@/lib/crm/industryProfiles';
 
 export type ReportPriority = 'CRITICAL' | 'IMPORTANT' | 'STANDARD';
 export type ReportQueueType = 'URGENT_DOC' | 'CALLBACK' | 'GENERAL';
 export type ReportExecMode = 'AUTO' | 'MANUAL';
 export type ReportChannel = 'CALL' | 'MESSAGE' | 'EMAIL';
-export type RecipientCategory = 'Client' | 'Student' | 'Patient' | 'Citizen' | 'Other';
+export type RecipientCategory = string;
 
 export interface CrmReportTask {
   id: string;
@@ -108,6 +110,10 @@ export async function GET() {
       }),
     ]);
 
+    const industrySector = await getOrganizationIndustry(organizationId);
+    const industryProfile = resolveIndustryProfile(industrySector);
+    const defaultRecipient = industryProfile.recipientLabel;
+
     const storedTasks = Array.isArray(state.tasks) ? state.tasks : [];
     const existingIds = new Set(storedTasks.map((t) => t.id));
     const derivedTasks: CrmReportTask[] = [];
@@ -122,10 +128,10 @@ export async function GET() {
         id: tid,
         title: t.title,
         details: t.description || 'Pending support follow-up.',
-        recipientName: t.contact?.name || 'Customer',
+        recipientName: t.contact?.name || defaultRecipient,
         recipientPhone: t.contact?.phone || '',
         recipientEmail: t.contact?.email || '',
-        recipientType: 'Client',
+        recipientType: defaultRecipient,
         queueType: priority === 'CRITICAL' ? 'URGENT_DOC' : 'CALLBACK',
         priority,
         mode: 'MANUAL',
@@ -149,10 +155,10 @@ export async function GET() {
           id: cid,
           title: `Missed / Callback Request (${callerNum || 'Unknown'})`,
           details: c.summaryText || 'Caller requires follow-up callback.',
-          recipientName: callerNum ? `Caller ${callerNum}` : 'Unknown Caller',
+          recipientName: callerNum ? `${defaultRecipient} ${callerNum}` : `Unknown ${defaultRecipient}`,
           recipientPhone: callerNum,
           recipientEmail: '',
-          recipientType: 'Client',
+          recipientType: defaultRecipient,
           queueType: 'CALLBACK',
           priority: 'IMPORTANT',
           mode: 'MANUAL',
@@ -174,10 +180,10 @@ export async function GET() {
         id: rid,
         title: r.title,
         details: r.description || 'Scheduled CRM follow-up reminder.',
-        recipientName: r.contact?.name || 'Contact',
+        recipientName: r.contact?.name || defaultRecipient,
         recipientPhone: r.contact?.phone || '',
         recipientEmail: r.contact?.email || '',
-        recipientType: 'Client',
+        recipientType: defaultRecipient,
         queueType: 'CALLBACK',
         priority: 'STANDARD',
         mode: 'MANUAL',
@@ -208,6 +214,8 @@ export async function GET() {
 
     return NextResponse.json({
       isAdmin: role === 'ORGANIZATION_ADMIN' || role === 'SUPER_ADMIN',
+      industrySector,
+      industryProfile,
       autoReplyApproved: Boolean(state.autoReplyApproved),
       autoReplyApprovedBy: state.autoReplyApprovedBy || null,
       autoReplyApprovedAt: state.autoReplyApprovedAt || null,

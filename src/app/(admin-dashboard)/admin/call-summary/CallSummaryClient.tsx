@@ -92,7 +92,7 @@ export function CallSummaryClient({
               AI Call Summary &amp; Transcripts
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Choose an organization to open its detailed call transcripts and summaries in your local timezone.
+              Choose an organization to open its detailed call transcripts and summaries in Nepal Time (NPT, UTC+5:45).
             </p>
           </div>
 
@@ -161,7 +161,7 @@ export function CallSummaryClient({
             {selectedOrg.name} — Call Summary
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Showing {filteredCalls.length} recorded conversations · Times shown in your local browser timezone
+            Showing {filteredCalls.length} recorded conversations · Times shown in Nepal Time (NPT, UTC+5:45)
           </p>
         </div>
 
@@ -208,7 +208,7 @@ export function CallSummaryClient({
           <thead className="bg-slate-50 dark:bg-slate-950/50 border-b border-slate-200 dark:border-white/10 uppercase text-[10px] font-bold text-slate-500 tracking-wider">
             <tr>
               <th className="p-5">Caller ID</th>
-              <th className="p-5">Date &amp; Time (Local)</th>
+              <th className="p-5">Date &amp; Time (NPT)</th>
               <th className="p-5">Status</th>
               <th className="p-5">Duration</th>
               <th className="p-5">AI Summary / Transcript</th>

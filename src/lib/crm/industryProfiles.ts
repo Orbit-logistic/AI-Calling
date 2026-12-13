@@ -124,6 +124,10 @@ export const SIGNUP_INDUSTRY_OPTIONS: string[] = [
   'Others',
 ];
 
+export const ALL_RECIPIENT_CATEGORIES: string[] = Array.from(
+  new Set([...INDUSTRY_PROFILES.map((p) => p.recipientLabel), 'Other'])
+);
+
 export function resolveIndustryProfile(rawIndustry?: string | null): IndustryProfile {
   const clean = String(rawIndustry || '').trim();
   const exact = INDUSTRY_PROFILES.find(
@@ -140,4 +144,49 @@ export function resolveIndustryProfile(rawIndustry?: string | null): IndustryPro
     defaultSubjects: ['Scheduled Appointment', 'Follow-Up Call', 'Document Dispatch', 'General Inquiry'],
     aiPersonaHint: `You represent ${label}, assisting Clients with scheduled bookings, follow-ups, and verified documents.`,
   };
+}
+
+export function inferIndustryFromOrgName(
+  orgName?: string | null,
+  rawIndustry?: string | null
+): IndustryProfile {
+  const explicit = String(rawIndustry || '').trim();
+  if (explicit && explicit.toLowerCase() !== 'general enterprise') {
+    return resolveIndustryProfile(explicit);
+  }
+  const name = String(orgName || '').toLowerCase();
+  if (/municipality|nagarpalika|gaupalika|ward|government|ministry|office/.test(name)) {
+    return resolveIndustryProfile('Government Services');
+  }
+  if (/hospital|clinic|medical|health|care|diagnostic|pharma/.test(name)) {
+    return resolveIndustryProfile('Healthcare & Hospitals');
+  }
+  if (/hotel|resort|hospitality|inn|lodge|travel/.test(name)) {
+    return resolveIndustryProfile('Hotels & Hospitality');
+  }
+  if (/school|college|academy|university|campus|institute|edtech/.test(name)) {
+    return resolveIndustryProfile('Schools & Colleges');
+  }
+  if (/auto|motor|garage|workshop|vehicle|car/.test(name)) {
+    return resolveIndustryProfile('Automobile & Service');
+  }
+  if (/bank|finance|cooperative|sahakari|credit|capital|insurance/.test(name)) {
+    return resolveIndustryProfile('Financial & Cooperatives');
+  }
+  if (/real estate|housing|property|construction|builders/.test(name)) {
+    return resolveIndustryProfile('Real Estate & Construction');
+  }
+  if (/logistics|transport|cargo|courier|freight|delivery/.test(name)) {
+    return resolveIndustryProfile('Logistics & Transport');
+  }
+  if (/retail|mart|store|shop|ecommerce|bazaar/.test(name)) {
+    return resolveIndustryProfile('Retail & E-Commerce');
+  }
+  if (/manufacturing|industries|factory|enterprise|mill/.test(name)) {
+    return resolveIndustryProfile('Manufacturing & Enterprise');
+  }
+  if (/tech|software|saas|digital|systems|it /.test(name)) {
+    return resolveIndustryProfile('IT, Software & SaaS');
+  }
+  return resolveIndustryProfile(explicit);
 }

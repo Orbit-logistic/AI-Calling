@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireOrganizationMember, withAuth } from '@/lib/authorization';
+import { getOrganizationIndustry } from '@/lib/calendar/googleCalendarService';
+import { resolveIndustryProfile } from '@/lib/crm/industryProfiles';
 
 function cleanDigits(raw: string | null | undefined): string {
   const digits = String(raw || '').replace(/\D/g, '');
@@ -214,8 +216,12 @@ async function getCrmDashboardSummary() {
   const coldQueuedCount = await prisma.coldCallLead.count({
     where: { organizationId, status: 'PENDING' },
   });
+  const industrySector = await getOrganizationIndustry(organizationId);
+  const industryProfile = resolveIndustryProfile(industrySector);
 
   return NextResponse.json({
+    industrySector,
+    industryProfile,
     kpis: {
       totalContacts: contacts.length,
       followUpCount: followUpGroup.length + pendingReminders.length,
@@ -223,7 +229,7 @@ async function getCrmDashboardSummary() {
       verifiedAndDocsCount: verifiedAndDispatched,
     },
     funnel: [
-      { label: 'Total Contacts', count: contacts.length },
+      { label: `Total ${industryProfile.recipientPlural}`, count: contacts.length },
       { label: 'Follow-Up Group', count: followUpGroup.length },
       { label: 'Urgent Assigned', count: urgentTickets.length },
       { label: 'Cold Call Queue', count: coldQueuedCount },
