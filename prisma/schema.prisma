@@ -252,6 +252,8 @@ model Call {
   usageRecords UsageRecord[]
 
   @@index([organizationId])
+  @@index([organizationId, startedAt])
+  @@index([organizationId, status])
   @@index([customerId])
   @@index([createdAt])
   @@index([providerCallId])
@@ -423,6 +425,7 @@ model ColdCallLead {
   updatedAt      DateTime     @updatedAt
 
   @@index([campaignId])
+  @@index([campaignId, status])
   @@index([organizationId])
 }
 
@@ -716,6 +719,8 @@ model CrmContact {
   transactions CrmTransaction[]
 
   @@index([organizationId])
+  @@index([organizationId, phone])
+  @@index([organizationId, updatedAt])
 }
 
 model CrmNote {

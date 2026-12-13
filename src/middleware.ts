@@ -23,7 +23,15 @@ function isRateLimited(ip: string): boolean {
   const now = Date.now();
   const entry = ipBuckets.get(ip);
   if (!entry || now > entry.resetAt) {
-    if (ipBuckets.size > 5000) ipBuckets.clear();
+    if (ipBuckets.size > 5000) {
+      for (const [k, v] of ipBuckets.entries()) {
+        if (now > v.resetAt) ipBuckets.delete(k);
+      }
+      if (ipBuckets.size > 5000) {
+        const oldestKey = ipBuckets.keys().next().value;
+        if (oldestKey) ipBuckets.delete(oldestKey);
+      }
+    }
     ipBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
     return false;
   }

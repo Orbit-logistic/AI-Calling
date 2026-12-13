@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import type { NexusModuleSlug } from '@/lib/billing/entitlements';
 import { InDashboardPackageUpgrade } from '@/components/billing/InDashboardPackageUpgrade';
+import { fetchOrgPlanRequestCached } from '@/lib/client/planRequestCache';
 
 export function ClientModuleGate({
   moduleSlug,
@@ -20,10 +21,9 @@ export function ClientModuleGate({
 
   useEffect(() => {
     let active = true;
-    fetch('/api/org/billing/plan-request')
-      .then((res) => res.json())
+    fetchOrgPlanRequestCached()
       .then((data) => {
-        if (!active) return;
+        if (!active || !data) return;
         const ent = data?.entitlements as
           | { strictLock?: boolean; unlockedModules?: NexusModuleSlug[] }
           | undefined;

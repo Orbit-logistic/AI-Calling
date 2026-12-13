@@ -505,6 +505,13 @@ function buildRegisterRequest(trunk, cseqNum = 1, authHeader = null, callIdOverr
 }
 
 async function registerSipTrunks() {
+  const nowMs = Date.now();
+  for (const [cid, entry] of pendingRegistrations.entries()) {
+    if (entry.createdAt && nowMs - entry.createdAt > 120_000) pendingRegistrations.delete(cid);
+  }
+  for (const [cid, entry] of pendingOutboundCalls.entries()) {
+    if (entry.createdAt && nowMs - entry.createdAt > 120_000) pendingOutboundCalls.delete(cid);
+  }
   try {
     const trunks = await prisma.organizationSipTrunk.findMany({
       where: {
@@ -519,7 +526,7 @@ async function registerSipTrunks() {
       const nextCseq = (registerCseqMap.get(trunk.id) || 0) + 1;
       registerCseqMap.set(trunk.id, nextCseq);
       const { msg, callId } = buildRegisterRequest(trunk, nextCseq);
-      pendingRegistrations.set(callId, { trunk, cseq: nextCseq, authAttempts: 0 });
+      pendingRegistrations.set(callId, { trunk, cseq: nextCseq, authAttempts: 0, createdAt: Date.now() });
       sipServer.send(msg, trunk.port || 5060, trunk.host, (err) => {
         if (err) console.error(`[SIP REGISTER] Error sending to ${trunk.host}:`, err.message);
       });

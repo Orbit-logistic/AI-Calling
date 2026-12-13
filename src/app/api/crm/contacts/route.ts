@@ -2,15 +2,24 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/authorization';
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const user = await getCurrentUser();
     if (!user || !user.organizationId) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    const { searchParams } = new URL(req.url);
+    const limit = Math.min(Math.max(Number(searchParams.get('limit')) || 200, 1), 500);
     const contacts = await prisma.crmContact.findMany({
       where: { organizationId: user.organizationId },
-      include: {
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        jobTitle: true,
+        createdAt: true,
+        updatedAt: true,
         _count: {
           select: {
             notes: true,
@@ -21,6 +30,7 @@ export async function GET() {
         },
       },
       orderBy: { updatedAt: 'desc' },
+      take: limit,
     });
     return NextResponse.json({ contacts });
   } catch (error: unknown) {
