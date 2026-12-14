@@ -15,6 +15,19 @@ export interface OrgWidgetContext {
   liveStatusLine: string;
 }
 
+function parseTimeToMinutes(raw: string): number | null {
+  const s = String(raw || '').trim().toUpperCase();
+  const m = s.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/);
+  if (!m) return null;
+  let hh = Number(m[1]);
+  const mm = Number(m[2]);
+  const meridiem = m[3];
+  if (Number.isNaN(hh) || Number.isNaN(mm)) return null;
+  if (meridiem === 'PM' && hh < 12) hh += 12;
+  if (meridiem === 'AM' && hh === 12) hh = 0;
+  return hh * 60 + mm;
+}
+
 function computeNepalLiveOfficeStatus(
   businessHours: unknown,
   knowledgeText: string
@@ -45,11 +58,9 @@ function computeNepalLiveOfficeStatus(
   }
 
   const currentMins = nepalNow.getUTCHours() * 60 + nepalNow.getUTCMinutes();
-  const [sH, sM] = startStr.split(':').map(Number);
-  const [eH, eM] = endStr.split(':').map(Number);
-  if (!Number.isNaN(sH) && !Number.isNaN(eH)) {
-    const startMins = sH * 60 + (sM || 0);
-    const endMins = eH * 60 + (eM || 0);
+  const startMins = parseTimeToMinutes(startStr);
+  const endMins = parseTimeToMinutes(endStr);
+  if (startMins !== null && endMins !== null) {
     const isOpen =
       startMins <= endMins
         ? currentMins >= startMins && currentMins <= endMins
@@ -57,7 +68,7 @@ function computeNepalLiveOfficeStatus(
     return `CURRENT NEPAL DATE & TIME: ${todayYmd} ${time24} (${todayDay}, Asia/Kathmandu). LIVE OFFICE STATUS RIGHT NOW: ${
       isOpen
         ? `OPEN (Regular hours ${startStr} to ${endStr}).`
-        : `CLOSED (Current time ${time24} is outside office hours ${startStr} to ${endStr}).`
+        : `CLOSED (Current Nepal time ${time24} is outside office hours ${startStr} to ${endStr}).`
     }`;
   }
 

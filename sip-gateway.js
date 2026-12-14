@@ -302,13 +302,21 @@ function isWithinBusinessHours(businessHours, calendarKbContent = '') {
   }
 
   const currentMins = localNow.getUTCHours() * 60 + localNow.getUTCMinutes();
-  const [sH, sM] = startStr.split(':').map(Number);
-  const [eH, eM] = endStr.split(':').map(Number);
-  if (Number.isNaN(sH) || Number.isNaN(eH)) {
+  const parseTimeMins = (raw) => {
+    const m = String(raw || '').trim().toUpperCase().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/);
+    if (!m) return null;
+    let h = Number(m[1]);
+    const min = Number(m[2]);
+    if (Number.isNaN(h) || Number.isNaN(min)) return null;
+    if (m[3] === 'PM' && h < 12) h += 12;
+    if (m[3] === 'AM' && h === 12) h = 0;
+    return h * 60 + min;
+  };
+  const startMins = parseTimeMins(startStr);
+  const endMins = parseTimeMins(endStr);
+  if (startMins === null || endMins === null) {
     return { isOpen: true, reason: 'OPEN', start: startStr, end: endStr };
   }
-  const startMins = sH * 60 + (sM || 0);
-  const endMins = eH * 60 + (eM || 0);
   const isOpen =
     startMins <= endMins
       ? currentMins >= startMins && currentMins <= endMins
