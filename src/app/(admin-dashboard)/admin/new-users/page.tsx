@@ -114,6 +114,29 @@ export default function NewUsersPage() {
     }
   };
 
+  const handleRejectPending = async (id: string) => {
+    const res = await fetch(`/api/admin/new-users?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      setPendingUsers((prev) => prev.filter((u) => u.id !== id));
+    } else {
+      alert('Failed to reject request.');
+    }
+  };
+
+  const handleClearTestProbes = async () => {
+    if (!confirm('Remove all @example.com / probe test requests?')) return;
+    const res = await fetch('/api/admin/new-users', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bulkRejectTestProbes: true }),
+    });
+    if (res.ok) {
+      void loadUsers();
+    }
+  };
+
   const handleResendActivationCode = async (id: string) => {
     setResendingId(id);
     try {
@@ -305,7 +328,7 @@ export default function NewUsersPage() {
                 </div>
 
                   <div className="flex gap-4">
-                    <Button onClick={() => alert("Request Rejected")} className="bg-red-50 hover:bg-red-100 text-red-600 font-medium border border-red-200 px-6 py-2">
+                    <Button onClick={() => void handleRejectPending(user.id)} className="bg-red-50 hover:bg-red-100 text-red-600 font-medium border border-red-200 px-6 py-2">
                       <XCircle className="h-4 w-4 mr-2" /> Reject
                     </Button>
                     <Button onClick={() => setApprovingUser(user)} className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-6 py-2 shadow">

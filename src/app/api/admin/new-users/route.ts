@@ -39,3 +39,50 @@ export async function GET() {
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }
+
+export async function DELETE(req: Request) {
+  try {
+    await requireSuperAdmin();
+    const url = new URL(req.url);
+    let id = url.searchParams.get('id') || '';
+    let bulkRejectTestProbes = false;
+
+    if (!id) {
+      const body = (await req.json().catch(() => ({}))) as {
+        id?: string;
+        bulkRejectTestProbes?: boolean;
+      };
+      id = String(body.id || '').trim();
+      bulkRejectTestProbes = Boolean(body.bulkRejectTestProbes);
+    }
+
+    if (bulkRejectTestProbes) {
+      const result = await prisma.pendingRegistration.deleteMany({
+        where: {
+          status: 'PENDING',
+          organizationId: null,
+          OR: [
+            { email: { endsWith: '@example.com' } },
+            { email: { endsWith: '@example.org' } },
+            { email: { endsWith: '@test.com' } },
+            { email: { startsWith: 'probe' } },
+          ],
+        },
+      });
+      return NextResponse.json({ success: true, deletedCount: result.count });
+    }
+
+    if (!id) {
+      return NextResponse.json({ success: false, error: 'Registration ID is required.' }, { status: 400 });
+    }
+
+    await prisma.pendingRegistration.delete({ where: { id } });
+    return NextResponse.json({ success: true });
+  } catch (error: unknown) {
+    if (error instanceof AuthorizationError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 403 });
+    }
+    const message = error instanceof Error ? error.message : 'Failed to reject registration.';
+    return NextResponse.json({ success: false, error: message }, { status: 500 });
+  }
+}
