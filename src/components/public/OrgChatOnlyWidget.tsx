@@ -101,7 +101,7 @@ export function OrgChatOnlyWidget({
         >
           <span className="relative w-10 h-10 rounded-full overflow-hidden border border-white/60 shrink-0">
             <Image
-              src="/images/nexus-concierge-avatar.jpg"
+              src="/images/nepali-namaskar-avatar.jpg"
               alt={`${organizationName} AI Assistant`}
               fill
               sizes="40px"
@@ -132,7 +132,7 @@ export function OrgChatOnlyWidget({
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="relative w-9 h-9 rounded-full overflow-hidden border border-white/60 shrink-0">
             <Image
-              src="/images/nexus-concierge-avatar.jpg"
+              src="/images/nepali-namaskar-avatar.jpg"
               alt={`${organizationName} AI Assistant`}
               fill
               sizes="36px"
