@@ -15,11 +15,27 @@ interface TrialRequestBody {
   authorizedConsent?: boolean;
   requestType?: string;
   selectedPlanSummary?: string;
+  companyFaxTrap?: string;
 }
+
+const BLOCKED_TEST_DOMAINS = new Set([
+  'example.com',
+  'example.org',
+  'example.net',
+  'test.com',
+  'mailinator.com',
+  'yopmail.com',
+  'tempmail.com',
+]);
 
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as TrialRequestBody;
+
+    // Silent bot honeypot rejection (real humans never see or fill this field)
+    if (body.companyFaxTrap && String(body.companyFaxTrap).trim().length > 0) {
+      return NextResponse.json({ success: true, organizationName: body.organizationName || 'Received' });
+    }
 
     const fullName = body.fullName?.trim() || '';
     const designation = body.designation?.trim() || '';
@@ -55,6 +71,19 @@ export async function POST(request: Request) {
     if (!emailRegex.test(workEmail)) {
       return NextResponse.json(
         { error: 'Please provide a valid work email address.' },
+        { status: 400 }
+      );
+    }
+
+    const emailDomain = workEmail.split('@')[1] || '';
+    if (
+      BLOCKED_TEST_DOMAINS.has(emailDomain) ||
+      /^probe[-_.]?/i.test(workEmail) ||
+      /^probe\b/i.test(fullName) ||
+      /^test probe\b/i.test(fullName)
+    ) {
+      return NextResponse.json(
+        { error: 'Please use a genuine official work or organization email address (test/disposable domains are not accepted).' },
         { status: 400 }
       );
     }

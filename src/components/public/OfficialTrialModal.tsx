@@ -154,6 +154,7 @@ export function OfficialTrialFormContent({
       websiteOrPan: String(fd.get('websiteOrPan') || ''),
       authorizedConsent: fd.get('authorizedConsent') === 'on',
       selectedPlanSummary: selectedPlanSummary || undefined,
+      companyFaxTrap: String(fd.get('companyFaxTrap') || ''),
     };
 
     try {
@@ -288,6 +289,16 @@ export function OfficialTrialFormContent({
       )}
 
       <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-6">
+        <div className="sr-only" aria-hidden="true">
+          <label htmlFor={`${titleId}-fax-trap`}>Company Fax</label>
+          <input
+            id={`${titleId}-fax-trap`}
+            name="companyFaxTrap"
+            type="text"
+            tabIndex={-1}
+            autoComplete="off"
+          />
+        </div>
         {/* Section A: Personal Contact Details */}
         <div className="space-y-3.5">
           <div className="flex items-center gap-2 border-b border-purple-900/10 pb-2">
