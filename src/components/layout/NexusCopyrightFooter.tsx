@@ -38,6 +38,19 @@ export function NexusCopyrightFooter({
           >
             T &amp; Conditions
           </Link>
+          {variant === 'public' && (
+            <>
+              <span className="text-purple-400" aria-hidden="true">
+                /
+              </span>
+              <Link
+                href="/help"
+                className="text-purple-800 dark:text-purple-300 hover:text-purple-950 dark:hover:text-white underline-offset-4 hover:underline transition-colors"
+              >
+                Help &amp; Guides
+              </Link>
+            </>
+          )}
         </div>
 
         <div className="text-purple-950/75 dark:text-purple-200/80">

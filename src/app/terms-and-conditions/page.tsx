@@ -1,8 +1,24 @@
 import React from 'react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowLeft, Scale, CheckCircle2, AlertTriangle, CreditCard } from 'lucide-react';
 import { VisitorNavbar } from '@/components/public/VisitorNavbar';
 import { NexusCopyrightFooter } from '@/components/layout/NexusCopyrightFooter';
+import { BUSINESS_INFO, SITE_URL } from '@/lib/seo/seoConfig';
+
+export const metadata: Metadata = {
+  title: 'Terms & Conditions | Nexus AI Calling System',
+  description:
+    'Service terms, voice credit usage rules, and acceptable AI calling policies for Nexus AI Calling System.',
+  alternates: { canonical: `${SITE_URL}/terms-and-conditions` },
+  openGraph: {
+    type: 'website',
+    url: `${SITE_URL}/terms-and-conditions`,
+    title: 'Terms & Conditions | Nexus AI Calling System',
+    description: 'Terms and conditions for Nexus AI Calling System.',
+    images: [{ url: BUSINESS_INFO.ogImage, width: 1200, height: 630, alt: 'Nexus AI Terms' }],
+  },
+};
 
 export default function TermsAndConditionsPage() {
   return (

@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { ThemeProvider } from '@/components/ThemeProvider';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { buildOrganizationSchema, buildWebSiteSchema } from '@/lib/seo/seoConfig';
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://nexusaicall.com';
 
@@ -52,6 +54,7 @@ export default function RootLayout({
           <div className="absolute bottom-[10%] right-[10%] w-64 h-64 bg-rose-300/18 rounded-full blur-[95px]" />
         </div>
         <ThemeProvider>
+          <JsonLd data={[buildOrganizationSchema(), buildWebSiteSchema()]} />
           <main suppressHydrationWarning className="min-h-screen relative z-10">
             {children}
           </main>

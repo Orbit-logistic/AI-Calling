@@ -1,13 +1,39 @@
 import React from 'react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowRight, CheckCircle2, Layers } from 'lucide-react';
 import { VisitorNavbar } from '@/components/public/VisitorNavbar';
 import { NexusCopyrightFooter } from '@/components/layout/NexusCopyrightFooter';
 import { INTEGRATIONS_LIST } from '@/lib/public/catalog';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { buildBreadcrumbSchema, BUSINESS_INFO, SITE_URL } from '@/lib/seo/seoConfig';
+
+export const metadata: Metadata = {
+  title: 'SIP, Google & WhatsApp Integrations | Nexus AI',
+  description:
+    'Connect Yeastar/Asterisk SIP PBX, Google Calendar, Gmail OAuth, WhatsApp, and SMS OTP in one AI calling platform.',
+  alternates: { canonical: `${SITE_URL}/integrations` },
+  openGraph: {
+    type: 'website',
+    url: `${SITE_URL}/integrations`,
+    title: 'SIP, Google & WhatsApp Integrations | Nexus AI',
+    description:
+      'Connect SIP/PABX, Google Calendar, Gmail, WhatsApp, and SMS OTP into one unified AI calling workspace.',
+    images: [{ url: BUSINESS_INFO.ogImage, width: 1200, height: 630, alt: 'Nexus AI Integrations' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'SIP, Google & WhatsApp Integrations | Nexus AI',
+    description:
+      'Connect SIP/PABX, Google Calendar, Gmail, WhatsApp, and SMS OTP into one unified AI calling workspace.',
+    images: [BUSINESS_INFO.ogImage],
+  },
+};
 
 export default function IntegrationsPage() {
   return (
     <div className="min-h-screen text-[#1e1b4b] font-sans selection:bg-purple-500/25 flex flex-col">
+      <JsonLd data={buildBreadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'Integrations', path: '/integrations' }])} />
       <VisitorNavbar />
 
       <main className="flex-1 pt-28 pb-20 px-4 sm:px-6 lg:px-8 max-w-6xl w-full mx-auto space-y-10">

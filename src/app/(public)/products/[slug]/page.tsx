@@ -1,4 +1,5 @@
 import React from 'react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import Image from 'next/image';
 import { notFound } from 'next/navigation';
@@ -15,10 +16,44 @@ import {
 import { VisitorNavbar } from '@/components/public/VisitorNavbar';
 import { NexusCopyrightFooter } from '@/components/layout/NexusCopyrightFooter';
 import { FEATURE_CATALOG, PRODUCT_MENU_GROUPS } from '@/lib/public/catalog';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { buildBreadcrumbSchema, BUSINESS_INFO, SITE_URL } from '@/lib/seo/seoConfig';
 
 const SLUG_ALIASES: Record<string, string> = {
   'omnichannel-gateway': 'omnichannel-inbox',
 };
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const resolvedSlug = SLUG_ALIASES[slug] || slug;
+  const item = FEATURE_CATALOG[resolvedSlug];
+  if (!item) return {};
+  const url = `${SITE_URL}/products/${resolvedSlug}`;
+  const title = `${item.title} | Nexus AI`.slice(0, 60);
+  const description = item.shortDesc.slice(0, 155);
+  return {
+    title,
+    description,
+    alternates: { canonical: url },
+    openGraph: {
+      type: 'website',
+      url,
+      title,
+      description,
+      images: [{ url: BUSINESS_INFO.ogImage, width: 1200, height: 630, alt: item.title }],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+      images: [BUSINESS_INFO.ogImage],
+    },
+  };
+}
 
 export default async function ProductDetailPage({
   params,
@@ -33,8 +68,28 @@ export default async function ProductDetailPage({
     notFound();
   }
 
+  const breadcrumbSchema = buildBreadcrumbSchema([
+    { name: 'Home', path: '/' },
+    { name: item.title, path: `/products/${resolvedSlug}` },
+  ]);
+
+  const serviceSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'Service',
+    name: item.title,
+    description: item.shortDesc,
+    provider: {
+      '@type': 'Organization',
+      name: BUSINESS_INFO.name,
+      url: SITE_URL,
+    },
+    areaServed: ['Nepal', 'Worldwide'],
+    url: `${SITE_URL}/products/${resolvedSlug}`,
+  };
+
   return (
     <div className="min-h-screen text-[#1e1b4b] font-sans selection:bg-purple-500/25">
+      <JsonLd data={[breadcrumbSchema, serviceSchema]} />
       <VisitorNavbar />
 
       <main className="pt-28 pb-20 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto space-y-12">
