@@ -39,7 +39,7 @@ export async function updateSession(request: NextRequest) {
 
   const code = request.nextUrl.searchParams.get('code')
 
-  if (code) {
+  if (code && !request.nextUrl.pathname.startsWith('/api/auth/google/')) {
     const { error } = await supabase.auth.exchangeCodeForSession(code)
     if (!error) {
       let next = request.nextUrl.searchParams.get('next')
