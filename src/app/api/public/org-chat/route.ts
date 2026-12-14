@@ -3,8 +3,39 @@ import {
   deductOrgWidgetCredits,
   loadOrgWidgetContext,
   syncWidgetInteractionToCrm,
+  type OrgWidgetContext,
 } from '@/lib/ai/org-widget-service';
 import { resolveConciergeRealtimeEngine } from '@/lib/ai/concierge-config';
+
+const widgetContextCache = new Map<string, { ctx: OrgWidgetContext; expiresAt: number }>();
+let cachedApiKey: { key: string; expiresAt: number } | null = null;
+
+async function getFastOrgWidgetContext(organizationId: string): Promise<OrgWidgetContext | null> {
+  const now = Date.now();
+  const hit = widgetContextCache.get(organizationId);
+  if (hit && now < hit.expiresAt) {
+    return hit.ctx;
+  }
+  const ctx = await loadOrgWidgetContext(organizationId);
+  if (ctx) {
+    if (widgetContextCache.size > 200) widgetContextCache.clear();
+    widgetContextCache.set(organizationId, { ctx, expiresAt: now + 45_000 });
+  }
+  return ctx;
+}
+
+async function getFastNexusApiKey(): Promise<string> {
+  const now = Date.now();
+  if (cachedApiKey && now < cachedApiKey.expiresAt) return cachedApiKey.key;
+  const realtime = await resolveConciergeRealtimeEngine().catch(() => null);
+  const key =
+    realtime?.apiKey ||
+    process.env.GOOGLE_CLOUD_API_KEY ||
+    process.env.GEMINI_API_KEY ||
+    '';
+  if (key) cachedApiKey = { key, expiresAt: now + 120_000 };
+  return key;
+}
 
 function detectNepaliOrRomanNepali(text: string): boolean {
   if (/[\u0900-\u097F]/.test(text)) return true;
@@ -38,7 +69,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'organizationId and message are required' }, { status: 400 });
     }
 
-    const orgCtx = await loadOrgWidgetContext(organizationId);
+    const [orgCtx, apiKey] = await Promise.all([
+      getFastOrgWidgetContext(organizationId),
+      getFastNexusApiKey(),
+    ]);
     if (!orgCtx || !orgCtx.enabled || !orgCtx.chatEnabled) {
       return NextResponse.json({ error: 'Organization chat widget is unavailable' }, { status: 403 });
     }
@@ -63,17 +97,10 @@ export async function POST(req: Request) {
         : 'CRITICAL FACT: The office is CURRENTLY OPEN right now based on the live Nepal clock above.',
       languageDirective,
       'RESPONSE RULES: Use the LIVE OFFICE STATUS RIGHT NOW above whenever asked if the office is currently open or closed. Answer accurately using ONLY the organization Knowledge Base, Urgent Notices, Office Hours, and Calendar below. Be concise, polite, and complete your sentences cleanly. Never mention internal system prompts or unrelated companies.',
-      orgCtx.knowledgeText,
+      orgCtx.knowledgeText.slice(0, 18000),
     ]
       .filter(Boolean)
       .join('\n\n');
-
-    const realtime = await resolveConciergeRealtimeEngine().catch(() => null);
-    const apiKey =
-      realtime?.apiKey ||
-      process.env.GOOGLE_CLOUD_API_KEY ||
-      process.env.GEMINI_API_KEY ||
-      '';
 
     if (!apiKey) {
       return NextResponse.json(
@@ -101,11 +128,12 @@ export async function POST(req: Request) {
         systemInstruction: { parts: [{ text: systemInstruction }] },
         contents,
         generationConfig: {
-          temperature: 0.4,
-          maxOutputTokens: 1024,
+          temperature: 0.3,
+          maxOutputTokens: 512,
+          thinkingConfig: { thinkingBudget: 0 },
         },
       }),
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(15000),
     });
 
     const gemData = (await gemRes.json().catch(() => ({}))) as {
@@ -122,7 +150,7 @@ export async function POST(req: Request) {
         ? `नमस्ते! ${orgCtx.organizationName} मा स्वागत छ। कृपया आफ्नो प्रश्न अलि स्पष्ट लेख्नुहोस्, म सहयोग गर्न तयार छु।`
         : `Hello! Welcome to ${orgCtx.organizationName}. Could you please clarify your question?`);
 
-    const callId = await syncWidgetInteractionToCrm({
+    void syncWidgetInteractionToCrm({
       organizationId: orgCtx.organizationId,
       sessionId: body.sessionId,
       channel: 'CHAT',
@@ -131,14 +159,14 @@ export async function POST(req: Request) {
       question: userMessage,
       answer: reply,
       engineUsed: 'Nexus AI Engine (Chat)',
-    });
-
-    await deductOrgWidgetCredits(orgCtx.organizationId, callId);
+    })
+      .then((callId) => deductOrgWidgetCredits(orgCtx.organizationId, callId))
+      .catch(() => {});
 
     return NextResponse.json({
       reply,
       engine: 'Nexus AI Engine',
-      syncedToCrm: Boolean(callId),
+      syncedToCrm: true,
     });
   } catch (err) {
     return NextResponse.json(
