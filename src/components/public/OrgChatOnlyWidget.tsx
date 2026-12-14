@@ -21,7 +21,7 @@ export function OrgChatOnlyWidget({
   initialTitle: string;
   initialWelcome: string;
 }) {
-  const [minimized, setMinimized] = useState(false);
+  const [minimized, setMinimized] = useState(true);
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
       id: 'welcome',
