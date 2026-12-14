@@ -15,7 +15,12 @@ export default function OrgWidgetEmbedClient({
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
-  const widgetUrl = `${origin}/embed/widget/${orgId}`;
+  const orgSlug = orgName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const widgetUrl = `${origin}/embed/widget/${orgSlug || orgId}`;
   const embedCode = `<!-- ${orgName} Nexus AI Voice & Chat Widget -->
 <iframe
   src="${widgetUrl}"

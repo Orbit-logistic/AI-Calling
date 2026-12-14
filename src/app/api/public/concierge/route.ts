@@ -927,8 +927,8 @@ export async function POST(req: Request) {
     ]);
     const systemInstruction = orgCtx
       ? [
-          `You are the official AI Assistant for ${orgCtx.organizationName}.`,
-          'STRICT LANGUAGE RULE: Understand and reply in the EXACT same language the visitor uses (Nepali, Romanized Nepali, Hindi, English, etc.).',
+          `You are the official AI Assistant for ${orgCtx.organizationName}, powered by Nexus Engine.`,
+          'STRICT LANGUAGE RULE: Default to warm, natural Nepali (Devanagari) for Nepali organizations and general greetings, and reply in the EXACT same language the visitor uses (Nepali, Romanized Nepali, Hindi, or English).',
           'CHAT STYLE: Be warm, concise (2-4 sentences), and answer using the organization knowledge base below.',
           additionalKnowledge,
         ]

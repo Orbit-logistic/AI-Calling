@@ -14,9 +14,18 @@ export interface OrgWidgetContext {
   knowledgeText: string;
 }
 
-export async function loadOrgWidgetContext(organizationId: string): Promise<OrgWidgetContext | null> {
-  const org = await prisma.organization.findUnique({
-    where: { id: organizationId },
+export function slugifyOrgName(name: string): string {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export async function loadOrgWidgetContext(orgIdOrSlug: string): Promise<OrgWidgetContext | null> {
+  const cleanKey = decodeURIComponent(String(orgIdOrSlug || '').trim());
+  let org = await prisma.organization.findUnique({
+    where: { id: cleanKey },
     select: {
       id: true,
       name: true,
@@ -24,7 +33,20 @@ export async function loadOrgWidgetContext(organizationId: string): Promise<OrgW
       organizationBalance: { select: { remainingMinutes: true } },
     },
   });
+  if (!org) {
+    const activeOrgs = await prisma.organization.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        name: true,
+        isActive: true,
+        organizationBalance: { select: { remainingMinutes: true } },
+      },
+    });
+    org = activeOrgs.find((o) => slugifyOrgName(o.name) === cleanKey.toLowerCase()) || null;
+  }
   if (!org || !org.isActive) return null;
+  const organizationId = org.id;
 
   const [chatbotFeature, kbContext, primaryAgent] = await Promise.all([
     prisma.featureConfiguration.findUnique({

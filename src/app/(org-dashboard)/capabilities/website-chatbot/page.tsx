@@ -62,12 +62,17 @@ export default function WebsiteChatbotPage() {
       .catch(() => setLoading(false));
   }, []);
 
+  const orgSlug = orgName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
   const embedSnippet = `<!-- Nexus Website Voice + Chat AI Widget (${orgName}) -->
 <iframe
-  src="${origin}/embed/widget/${orgId}"
+  src="${origin}/embed/widget/${orgSlug || orgId}"
   title="${widgetTitle}"
-  allow="microphone"
-  style="position:fixed;bottom:16px;right:16px;width:360px;height:480px;border:0;z-index:9999;background:transparent;"
+  allow="microphone; autoplay"
+  style="position:fixed;bottom:16px;right:16px;width:420px;height:620px;max-width:100vw;max-height:100vh;border:0;z-index:9999;background:transparent;"
 ></iframe>`;
 
   const handleSave = async (e: React.FormEvent) => {

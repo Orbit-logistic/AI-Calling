@@ -641,8 +641,8 @@ export function VisitorConciergeWidget({
           </span>
           <div className="text-left">
             <div className="text-xs font-black tracking-tight flex items-center gap-1">
-              <span>Nexus AI</span>
-              <Maximize2 className="w-3 h-3 text-purple-200" />
+              <span className="max-w-[160px] truncate">{organizationName || initialTitle || 'Nexus AI'}</span>
+              <Maximize2 className="w-3 h-3 text-purple-200 shrink-0" />
             </div>
             <div className="text-[10px] font-semibold text-purple-200">
               Let&apos;s Talk &amp; Chat
@@ -691,9 +691,9 @@ export function VisitorConciergeWidget({
                 aria-hidden="true"
                 className="absolute inset-0 bg-gradient-to-t from-[#170f3d] via-transparent to-purple-900/20"
               />
-              <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1e1b4b]/75 border border-purple-300/35 backdrop-blur-md text-[10px] font-bold text-purple-100">
-                <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-pulse" />
-                Nexus AI Online
+              <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1e1b4b]/75 border border-purple-300/35 backdrop-blur-md text-[10px] font-bold text-purple-100 max-w-[190px]">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                <span className="truncate">{organizationName ? `${organizationName} AI` : 'Nexus AI Online'}</span>
               </span>
             </div>
 
