@@ -10,9 +10,9 @@ export const BUSINESS_INFO = {
   phone: '+977 9840077623',
   email: 'nexusaicall@gmail.com',
   website: SITE_URL,
-  region: 'Nepal (Kathmandu & nationwide) and global online clients',
-  address: '[TODO: Add Kathmandu Office Address]',
-  openingHours: '[TODO: Add Office Hours]',
+  region: 'Nepal (Kathmandu Valley & nationwide) and global online clients',
+  address: 'Srijana Nagar, Sallaghari, Bhaktapur, Nepal',
+  openingHours: 'Sun–Fri 09:00 AM – 06:00 PM (09:00–18:00)',
   ogImage: '/images/nexus-hero-visual.jpg',
   logo: '/images/nexus-hero-visual.jpg',
   poweredBy: 'Smart soft & Trade link Pvt.Ltd',
@@ -23,13 +23,29 @@ export const INDEXNOW_KEY = 'nexus8a4f2c9e1b7d3a6c5e0f4b2d8a1c';
 export function buildOrganizationSchema() {
   return {
     '@context': 'https://schema.org',
-    '@type': 'Organization',
+    '@type': 'LocalBusiness',
     name: BUSINESS_INFO.name,
     alternateName: BUSINESS_INFO.shortName,
     url: BUSINESS_INFO.website,
     logo: `${BUSINESS_INFO.website}${BUSINESS_INFO.logo}`,
+    image: `${BUSINESS_INFO.website}${BUSINESS_INFO.ogImage}`,
     email: BUSINESS_INFO.email,
     telephone: BUSINESS_INFO.phone,
+    address: {
+      '@type': 'PostalAddress',
+      streetAddress: 'Srijana Nagar, Sallaghari',
+      addressLocality: 'Bhaktapur',
+      addressRegion: 'Bagmati',
+      addressCountry: 'NP',
+    },
+    openingHoursSpecification: [
+      {
+        '@type': 'OpeningHoursSpecification',
+        dayOfWeek: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
+        opens: '09:00',
+        closes: '18:00',
+      },
+    ],
     areaServed: ['NP', 'Worldwide'],
     contactPoint: {
       '@type': 'ContactPoint',

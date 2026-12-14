@@ -23,6 +23,8 @@ export function GET() {
     `- Website: ${SITE_URL}`,
     `- Phone / WhatsApp: ${BUSINESS_INFO.phone}`,
     `- Email: ${BUSINESS_INFO.email}`,
+    `- Address: ${BUSINESS_INFO.address}`,
+    `- Office Hours: ${BUSINESS_INFO.openingHours}`,
     `- Service Area: ${BUSINESS_INFO.region}`,
     '',
     '## Key Pages',
