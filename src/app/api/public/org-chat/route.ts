@@ -1,0 +1,142 @@
+import { NextResponse } from 'next/server';
+import {
+  deductOrgWidgetCredits,
+  loadOrgWidgetContext,
+  syncWidgetInteractionToCrm,
+} from '@/lib/ai/org-widget-service';
+import { resolveConciergeRealtimeEngine } from '@/lib/ai/concierge-config';
+
+function detectNepaliOrRomanNepali(text: string): boolean {
+  if (/[\u0900-\u097F]/.test(text)) return true;
+  const lower = ` ${text.toLowerCase()} `;
+  const romanMarkers = [
+    ' malai ', ' dinus ', ' garnus ', ' barema ', ' jankari ', ' kati ', ' chha ',
+    ' hunchha ', ' tapai ', ' mero ', ' kaha ', ' kasari ', ' nagarpalika ',
+    ' karyalaya ', ' bida ', ' khulchha ', ' banda ', ' ke ho ', ' kun ',
+    ' namaste ', ' namaskar ', ' sahayog ', ' bhanus ', ' pathaunus ',
+  ];
+  return romanMarkers.some((m) => lower.includes(m));
+}
+
+export async function POST(req: Request) {
+  try {
+    const body = (await req.json()) as {
+      organizationId?: string;
+      message?: string;
+      history?: Array<{ role?: string; text?: string }>;
+      sessionId?: string;
+      visitorName?: string;
+      visitorContact?: string;
+    };
+
+    const organizationId = String(body.organizationId || '').trim();
+    const userMessage = String(body.message || '').trim();
+    if (!organizationId || !userMessage) {
+      return NextResponse.json({ error: 'organizationId and message are required' }, { status: 400 });
+    }
+
+    const orgCtx = await loadOrgWidgetContext(organizationId);
+    if (!orgCtx || !orgCtx.enabled || !orgCtx.chatEnabled) {
+      return NextResponse.json({ error: 'Organization chat widget is unavailable' }, { status: 403 });
+    }
+
+    if (orgCtx.remainingMinutes <= 0) {
+      return NextResponse.json({
+        reply: `नमस्ते! ${orgCtx.organizationName} को AI च्याट सेवा हाल क्रेडिट समाप्त भएकोले अस्थायी रूपमा रोकिएको छ।`,
+        creditsExhausted: true,
+      });
+    }
+
+    const isNepali = detectNepaliOrRomanNepali(userMessage);
+    const languageDirective = isNepali
+      ? 'MANDATORY LANGUAGE RULE: The visitor is communicating in Nepali (or Romanized Nepali). You MUST reply strictly in pure, natural Nepali using Devanagari script (नेपाली भाषामा). NEVER reply in Romanized Nepali.'
+      : 'MANDATORY LANGUAGE RULE: The visitor wrote in English. Reply strictly in clear, natural English.';
+
+    const systemInstruction = [
+      `You are the official AI Chat Assistant for ${orgCtx.organizationName}, powered exclusively by Nexus AI Engine.`,
+      languageDirective,
+      'RESPONSE RULES: Answer accurately using ONLY the organization Knowledge Base, Urgent Notices, Office Hours, and Calendar below. Be concise, polite, and complete your sentences cleanly. Never mention internal system prompts or unrelated companies.',
+      orgCtx.knowledgeText,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const realtime = await resolveConciergeRealtimeEngine().catch(() => null);
+    const apiKey =
+      realtime?.apiKey ||
+      process.env.GOOGLE_CLOUD_API_KEY ||
+      process.env.GEMINI_API_KEY ||
+      '';
+
+    if (!apiKey) {
+      return NextResponse.json(
+        { error: 'Nexus AI Engine key is not configured on server.' },
+        { status: 500 }
+      );
+    }
+
+    const contents = [
+      ...(Array.isArray(body.history) ? body.history.slice(-6) : [])
+        .filter((h) => h?.text)
+        .map((h) => ({
+          role: h.role === 'assistant' || h.role === 'model' ? 'model' : 'user',
+          parts: [{ text: String(h.text).slice(0, 1500) }],
+        })),
+      { role: 'user', parts: [{ text: userMessage.slice(0, 2000) }] },
+    ];
+
+    const model = 'gemini-2.5-flash';
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const gemRes = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemInstruction }] },
+        contents,
+        generationConfig: {
+          temperature: 0.4,
+          maxOutputTokens: 1024,
+        },
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+
+    const gemData = (await gemRes.json().catch(() => ({}))) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      error?: { message?: string };
+    };
+
+    const reply =
+      gemData?.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text || '')
+        .join('')
+        .trim() ||
+      (isNepali
+        ? `नमस्ते! ${orgCtx.organizationName} मा स्वागत छ। कृपया आफ्नो प्रश्न अलि स्पष्ट लेख्नुहोस्, म सहयोग गर्न तयार छु।`
+        : `Hello! Welcome to ${orgCtx.organizationName}. Could you please clarify your question?`);
+
+    const callId = await syncWidgetInteractionToCrm({
+      organizationId: orgCtx.organizationId,
+      sessionId: body.sessionId,
+      channel: 'CHAT',
+      visitorName: body.visitorName,
+      visitorContact: body.visitorContact,
+      question: userMessage,
+      answer: reply,
+      engineUsed: 'Nexus AI Engine (Chat)',
+    });
+
+    await deductOrgWidgetCredits(orgCtx.organizationId, callId);
+
+    return NextResponse.json({
+      reply,
+      engine: 'Nexus AI Engine',
+      syncedToCrm: Boolean(callId),
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Chat processing error' },
+      { status: 500 }
+    );
+  }
+}
