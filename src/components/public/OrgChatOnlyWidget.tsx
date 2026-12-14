@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import { Maximize2, MessageSquare, Minimize2, Send, UserCheck } from 'lucide-react';
+import { Maximize2, MessageSquare, Minimize2, Send, Sparkles, UserCheck } from 'lucide-react';
 
 interface ChatMsg {
   id: string;
@@ -145,7 +145,7 @@ export function OrgChatOnlyWidget({
             </div>
             <div className="text-[10px] text-emerald-300 font-bold flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Nexus AI &bull; Nepali &amp; English
+              Online
             </div>
           </div>
         </div>
@@ -241,6 +241,11 @@ export function OrgChatOnlyWidget({
           <Send className="w-4 h-4" />
         </button>
       </form>
+      <div className="px-3.5 pb-2.5 pt-1 bg-[#120b30] flex items-center justify-end gap-1.5 text-[10px] font-bold text-purple-200/85">
+        <Sparkles className="w-3 h-3 text-purple-300" />
+        <span>POWERED BY</span>
+        <span className="font-black text-white">Nexus AI</span>
+      </div>
     </aside>
   );
 }
