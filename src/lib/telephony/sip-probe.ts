@@ -124,18 +124,52 @@ export async function checkTrunkConnectivity(host?: string | null, port?: number
     sipProbe = await sendSipOptionsProbe(resolvedIp, targetPort, 2500, gatewayHealth.advertisedIp);
   }
 
+  let activeRegMatch: { host?: string; username?: string; lastRegisteredAt?: number } | null = null;
   const gatewayOnline = Boolean(gatewayHealth.ok);
-  const sipReachable = Boolean(resolvedIp && sipProbe?.reachable);
+  let sipReachable = Boolean(resolvedIp && sipProbe?.reachable);
+
+  if (gatewayOnline && host && !sipReachable) {
+    const now = Date.now();
+    for (const controlUrl of getControlUrlCandidates()) {
+      try {
+        const regRes = await fetch(`${controlUrl}/registrations`, {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(1500),
+        });
+        if (!regRes.ok) continue;
+        const regJson = (await regRes.json()) as {
+          registrations?: Array<{ host?: string; username?: string; lastRegisteredAt?: number }>;
+        };
+        const found = (regJson.registrations || []).find((r) => {
+          const rHost = String(r.host || '').trim().toLowerCase();
+          return (
+            (rHost === String(host).trim().toLowerCase() || (resolvedIp && rHost === resolvedIp.toLowerCase())) &&
+            r.lastRegisteredAt &&
+            now - r.lastRegisteredAt < 5 * 60 * 1000
+          );
+        });
+        if (found) {
+          activeRegMatch = found;
+          sipReachable = true;
+          break;
+        }
+      } catch {
+        // try next candidate
+      }
+    }
+  }
 
   const message = !gatewayOnline
     ? 'Local SIP Gateway (Port 5060) is offline.'
     : !host
       ? `Local SIP Gateway is online at ${gatewayHealth.advertisedIp}:${gatewayHealth.sipPort} (RTP ${gatewayHealth.rtpRange}). Enter a PABX Host IP to probe it.`
-      : dnsError
+      : dnsError && !activeRegMatch
         ? `DNS resolution failed for ${host}: ${dnsError}`
-        : sipReachable
-          ? `SIP OPTIONS OK from ${resolvedIp}:${targetPort} (${sipProbe?.latencyMs}ms: ${sipProbe?.statusLine})`
-          : `Resolved ${host} -> ${resolvedIp}, but no SIP OPTIONS reply on UDP ${targetPort} (check firewall or PABX IP).`;
+        : activeRegMatch
+          ? `Connected via active SIP REGISTER (${activeRegMatch.username}@${activeRegMatch.host})`
+          : sipReachable
+            ? `SIP OPTIONS OK from ${resolvedIp}:${targetPort} (${sipProbe?.latencyMs}ms: ${sipProbe?.statusLine})`
+            : `Resolved ${host} -> ${resolvedIp}, but no SIP OPTIONS reply on UDP ${targetPort} (check firewall or PABX IP).`;
 
   return {
     success: Boolean(gatewayOnline && (!host || sipReachable)),
