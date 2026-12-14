@@ -246,6 +246,13 @@ function stripVoiceAudioTags(text) {
     .trim();
 }
 
+function sanitizeGreetingForSpeech(text) {
+  return String(text || '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function isWithinBusinessHours(businessHours, calendarKbContent = '') {
   const offsetMin =
     typeof businessHours?.timezoneOffsetMinutes === 'number'
@@ -1143,7 +1150,30 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
         ? `Ext ${recpCfg.defaultTransferExt}`
         : primaryAgent?.fallbackTarget || 'Voicemail';
     const urgentKbs = kbs.filter((k) => String(k.name || '').startsWith('[URGENT_NOTICE]'));
-    const regularKbs = kbs.filter((k) => !String(k.name || '').startsWith('[URGENT_NOTICE]'));
+    const officeHourKbs = kbs.filter((k) => String(k.name || '').startsWith('[OFFICE_HOURS]'));
+    const calendarKbs = kbs.filter((k) => String(k.name || '').startsWith('[OFFICE_CALENDAR]'));
+    const regularKbs = kbs.filter((k) => {
+      const n = String(k.name || '');
+      return (
+        !n.startsWith('[URGENT_NOTICE]') &&
+        !n.startsWith('[OFFICE_HOURS]') &&
+        !n.startsWith('[OFFICE_CALENDAR]')
+      );
+    });
+
+    const calendarKbContent = calendarKbs.map((k) => String(k.content || '')).join('\n');
+    const nepalNow = new Date(Date.now() + 5.75 * 60 * 60 * 1000);
+    const nepalDateYmd = `${nepalNow.getUTCFullYear()}-${String(nepalNow.getUTCMonth() + 1).padStart(2, '0')}-${String(nepalNow.getUTCDate()).padStart(2, '0')}`;
+    const bhStatus = isWithinBusinessHours(matched.organization?.businessHours || null, calendarKbContent);
+    const schedulePart = [
+      `=== CURRENT OFFICE STATUS & CALENDAR (${nepalDateYmd} Nepal Time) ===`,
+      `Status: ${bhStatus.isOpen ? 'OPEN' : `CLOSED (${bhStatus.reason}${bhStatus.holidayName ? `: ${bhStatus.holidayName}` : ''})`} | Hours: ${bhStatus.start} - ${bhStatus.end}`,
+      ...officeHourKbs.map((k) => `[${k.name}]\n${String(k.content || '').slice(0, 2500)}`),
+      ...calendarKbs.map((k) => `[${k.name}]\n${String(k.content || '').slice(0, 4000)}`),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
     const urgentPart =
       urgentKbs.length > 0
         ? '=== URGENT ACTIVE NOTICE BOARD (HIGHEST PRIORITY TODAY) ===\n' +
@@ -1151,16 +1181,17 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
         : '';
     const kbPart =
       regularKbs.length > 0
-        ? 'USE THIS KNOWLEDGE BASE CONTEXT TO ANSWER:\n' +
+        ? 'USE THIS KNOWLEDGE BASE & WEBSITE CONTEXT TO ANSWER CALLER QUESTIONS:\n' +
           regularKbs
             .map((k) => {
               const text = String(k.content || '');
-              const capped = String(k.name || '').startsWith('[WEB]') ? text.slice(0, 10000) : text.slice(0, 12000);
+              const capped = String(k.name || '').startsWith('[WEB]') ? text.slice(0, 6000) : text.slice(0, 6000);
               return `[${k.name}]\n${capped}`;
             })
             .join('\n\n')
         : '';
     const promptPart = primaryAgent?.systemPrompt ? `BEHAVIOR INSTRUCTIONS:\n${primaryAgent.systemPrompt}` : '';
+    const cleanGreetingForPrompt = sanitizeGreetingForSpeech(receptionistGreeting);
     const rawSector = String(((callNotesFeature && callNotesFeature.configData) || {}).industrySector || '').trim();
     const orgNameLower = String(matched.organization?.name || '').toLowerCase();
     const sectorRecipient = (() => {
@@ -1187,6 +1218,7 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
     const fallbackExt = resolveTargetExtensionNumber(effectiveFallback, extensions);
     const routingRulePart = `CALL ROUTING & ESCALATION POLICY:
 - Sector Persona: Address and refer to callers as "${sectorRecipient}" (Sector: ${rawSector || sectorRecipient}).
+- Opening Greeting Rule: When the office is OPEN, speak the exact configured greeting verbatim ("${cleanGreetingForPrompt || 'configured greeting'}") and never invent a different welcome. When the office is CLOSED or on a HOLIDAY, state the closure/holiday reason directly and ask what information the caller needs from the Knowledge Base.
 - AI Confidence Threshold: ${Math.round(((primaryAgent?.confidenceThreshold ?? 0.8)) * 100)}%. Primary Language: ${recpCfg.language || 'ne-NP'}. If unsure or caller needs human help, transfer to fallback: ${effectiveFallback}${fallbackExt ? ` (append [TRANSFER:${fallbackExt}])` : ''}.`;
     const extPart =
       extensions.length > 0
@@ -1195,15 +1227,13 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
             .map((e) => `- Ext ${e.extensionNumber}: ${e.label}${e.assignedName ? ` (${e.assignedName})` : ''} [${e.status}]`)
             .join('\n')
         : '';
-    const calendarKbs = kbs.filter((k) => String(k.name || '').startsWith('[OFFICE_CALENDAR]'));
-    const calendarKbContent = calendarKbs.map((k) => String(k.content || '')).join('\n');
     const recCfg = (recordingFeature && recordingFeature.configData) || {};
     return {
       trusted: true,
       organizationId: matched.organizationId,
       organizationName: matched.organization?.name || 'Organization',
       trunk: matched,
-      agentGreeting: receptionistGreeting,
+      agentGreeting: cleanGreetingForPrompt,
       routing: {
         businessHours: matched.organization?.businessHours || null,
         calendarKbContent,
@@ -1214,7 +1244,7 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
         autoRecord: recCfg.autoRecord !== false,
         whisperTone: recCfg.whisperTone !== false,
       },
-      knowledgeContext: [urgentPart, promptPart, routingRulePart, kbPart, extPart].filter(Boolean).join('\n\n'),
+      knowledgeContext: [schedulePart, urgentPart, promptPart, routingRulePart, kbPart, extPart].filter(Boolean).join('\n\n'),
     };
   }
 
@@ -2486,10 +2516,10 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
             callState.voicemailMode = true;
             const vmPrompt =
               bh.reason === 'HOLIDAY'
-                ? `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। आज ${bh.holidayName || 'सार्वजनिक बिदा'} को कारण कार्यालय बन्द छ। म एआई सहायक हुँ, तपाईंको जिज्ञासा सोध्न वा सन्देश छोड्न सक्नुहुन्छ।`
+                ? `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। आज ${bh.holidayName || 'सार्वजनिक बिदा'} को कारण कार्यालय बन्द छ। यदि तपाईंलाई कुनै जानकारी चाहिएको छ भने कृपया सोध्नुहोस्।`
                 : bh.reason === 'WEEKLY_CLOSED'
-                  ? `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। आज साप्ताहिक बिदाको दिन भएकाले कार्यालय बन्द छ। म एआई सहायक हुँ, तपाईंको जिज्ञासा सोध्न वा सन्देश छोड्न सक्नुहुन्छ।`
-                  : `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। हाल कार्यालय समय समाप्त भएको छ (${bh.start} - ${bh.end})। म एआई सहायक हुँ, तपाईंको जिज्ञासा सोध्न वा सन्देश छोड्न सक्नुहुन्छ।`;
+                  ? `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। आज साप्ताहिक बिदाको दिन भएकाले कार्यालय बन्द छ। यदि तपाईंलाई कुनै जानकारी चाहिएको छ भने कृपया सोध्नुहोस्।`
+                  : `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। हाल कार्यालय समय (${bh.start} देखि ${bh.end} सम्म) नभएकोले कार्यालय बन्द छ। यदि तपाईंलाई कुनै जानकारी चाहिएको छ भने कृपया सोध्नुहोस्।`;
             if (callState.voiceEngine === ENGINES.RAPIDX) {
               startRapidXEngine(callState, vmPrompt);
               return;
@@ -2500,7 +2530,7 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
           }
 
           const greeting =
-            callState.agentGreeting ||
+            sanitizeGreetingForSpeech(callState.agentGreeting) ||
             `नमस्ते, म ${orgCtx.organizationName} को एआई सहायक हुँ। म तपाईंलाई कसरी सहयोग गर्न सक्छु?`;
           if (callState.voiceEngine === ENGINES.RAPIDX) {
             startRapidXEngine(callState, greeting);
