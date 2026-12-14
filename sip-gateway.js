@@ -2079,6 +2079,13 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
       const pending = pendingRegistrations.get(callId);
       if (pending) {
         console.log(`[SIP REGISTER] Registered ${pending.trunk.username}@${pending.trunk.host}`);
+        if (!global.__activeSipRegistrations) global.__activeSipRegistrations = new Map();
+        global.__activeSipRegistrations.set(`${pending.trunk.username}@${pending.trunk.host}`, {
+          host: pending.trunk.host,
+          port: pending.trunk.port || 5060,
+          username: pending.trunk.username,
+          lastRegisteredAt: Date.now(),
+        });
         pendingRegistrations.delete(callId);
       }
       return;
@@ -2739,6 +2746,14 @@ const controlServer = http.createServer((req, res) => {
         activeCalls: activeCalls.size,
       })
     );
+    return;
+  }
+  if (req.method === 'GET' && reqUrl.pathname === '/registrations') {
+    const regs = global.__activeSipRegistrations
+      ? Array.from(global.__activeSipRegistrations.values())
+      : [];
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, registrations: regs }));
     return;
   }
   if (req.method === 'GET' && reqUrl.pathname === '/logs') {
