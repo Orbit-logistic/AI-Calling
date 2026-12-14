@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import * as XLSX from 'xlsx';
 import {
   Phone,
   Plus,
@@ -19,6 +20,9 @@ import {
   AlertCircle,
   X,
   BookOpen,
+  FileSpreadsheet,
+  Upload,
+  Download,
 } from 'lucide-react';
 import { Button } from '@/components/Button';
 
@@ -69,6 +73,113 @@ export default function ExtensionsPage() {
   const [saving, setSaving] = useState(false);
   const [dialFeedback, setDialFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [showGuide, setShowGuide] = useState(false);
+  const [showSampleModal, setShowSampleModal] = useState(false);
+  const [importingExcel, setImportingExcel] = useState(false);
+  const excelInputRef = useRef<HTMLInputElement>(null);
+
+  const SAMPLE_EXTENSION_ROWS = [
+    {
+      extensionNumber: '101',
+      label: 'Front Desk & Inquiry',
+      department: 'Reception',
+      assignedName: 'Sita Sharma',
+      forwardToNumber: '9840077623',
+      allowAiTransfer: 'Yes',
+      status: 'ONLINE',
+    },
+    {
+      extensionNumber: '102',
+      label: 'Accounts & Billing',
+      department: 'Finance',
+      assignedName: 'Ramesh Adhikari',
+      forwardToNumber: '9851100002',
+      allowAiTransfer: 'Yes',
+      status: 'ONLINE',
+    },
+    {
+      extensionNumber: '103',
+      label: 'Technical Support',
+      department: 'IT Support',
+      assignedName: 'Bikash Thapa',
+      forwardToNumber: '',
+      allowAiTransfer: 'No',
+      status: 'OFFLINE',
+    },
+  ];
+
+  const handleDownloadSampleExcel = () => {
+    const ws = XLSX.utils.json_to_sheet(SAMPLE_EXTENSION_ROWS);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Extensions');
+    XLSX.writeFile(wb, 'nexus-extensions-sample.xlsx');
+  };
+
+  const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setImportingExcel(true);
+    setDialFeedback(null);
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const firstSheet = wb.SheetNames[0];
+      if (!firstSheet) {
+        setDialFeedback({ ok: false, text: 'No worksheet found inside the uploaded file.' });
+        return;
+      }
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets[firstSheet], {
+        defval: '',
+      });
+      const items = rawRows.map((row) => {
+        const normalized: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(row)) {
+          normalized[k.trim().toLowerCase().replace(/[^a-z0-9]/g, '')] = v;
+        }
+        return {
+          extensionNumber: String(
+            normalized.extensionnumber || normalized.extension || normalized.ext || ''
+          ).trim(),
+          label: String(
+            normalized.label || normalized.departmentdesk || normalized.desk || normalized.department || ''
+          ).trim(),
+          department: String(
+            normalized.department || normalized.departmentdesk || normalized.label || ''
+          ).trim(),
+          assignedName: String(
+            normalized.assignedname || normalized.staff || normalized.assignedstaff || normalized.name || ''
+          ).trim(),
+          forwardToNumber: String(
+            normalized.forwardtonumber || normalized.mobile || normalized.forwardmobile || normalized.phone || ''
+          ).trim(),
+          allowAiTransfer:
+            normalized.allowaitransfer ?? normalized.aihandoff ?? normalized.aitransfer ?? 'Yes',
+          status: String(normalized.status || 'ONLINE').trim().toUpperCase(),
+        };
+      });
+
+      const res = await fetch('/api/org/extensions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDialFeedback({ ok: false, text: data.error || 'Failed to import Excel extensions.' });
+      } else {
+        setDialFeedback({
+          ok: true,
+          text: `Excel import complete: ${data.createdCount} added, ${data.updatedCount} updated, ${data.skippedCount} skipped.`,
+        });
+        await loadExtensions();
+      }
+    } catch {
+      setDialFeedback({ ok: false, text: 'Unable to read Excel/CSV file. Please use the sample format.' });
+    } finally {
+      setImportingExcel(false);
+    }
+  };
 
   const [form, setForm] = useState({
     extensionNumber: '',
@@ -247,6 +358,31 @@ export default function ExtensionsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <input
+            ref={excelInputRef}
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            onChange={(e) => void handleExcelUpload(e)}
+            className="hidden"
+            aria-label="Upload extensions Excel or CSV file"
+          />
+          <button
+            type="button"
+            onClick={() => setShowSampleModal(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-white/85 border border-purple-200 hover:bg-purple-50 text-xs font-black text-purple-900 transition-colors"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+            <span>Sample Format</span>
+          </button>
+          <button
+            type="button"
+            disabled={importingExcel}
+            onClick={() => excelInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-xs font-black text-white transition-colors disabled:opacity-60"
+          >
+            <Upload className="w-4 h-4" />
+            <span>{importingExcel ? 'Uploading...' : 'Upload Excel'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setShowGuide((prev) => !prev)}
@@ -713,6 +849,96 @@ export default function ExtensionsPage() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Excel Sample Format Popup Modal */}
+      {showSampleModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Extensions Excel Upload Sample Format"
+          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-3xl rounded-3xl bg-white p-6 shadow-2xl space-y-4 border border-purple-200">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-lg font-black text-[#1e1b4b] flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-emerald-700" />
+                  Excel Upload Format for Office Extensions
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Prepare your `.xlsx`, `.xls`, or `.csv` file with these columns. Existing extension numbers are updated automatically.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close sample format modal"
+                onClick={() => setShowSampleModal(false)}
+                className="p-2 rounded-xl hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-x-auto rounded-2xl border border-purple-100">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="bg-purple-50 text-[11px] uppercase text-purple-900">
+                  <tr>
+                    <th className="px-3 py-2.5 font-black">extensionNumber *</th>
+                    <th className="px-3 py-2.5 font-black">label *</th>
+                    <th className="px-3 py-2.5 font-black">department</th>
+                    <th className="px-3 py-2.5 font-black">assignedName</th>
+                    <th className="px-3 py-2.5 font-black">forwardToNumber</th>
+                    <th className="px-3 py-2.5 font-black">allowAiTransfer</th>
+                    <th className="px-3 py-2.5 font-black">status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {SAMPLE_EXTENSION_ROWS.map((row) => (
+                    <tr key={row.extensionNumber} className="hover:bg-slate-50">
+                      <td className="px-3 py-2 font-mono font-bold text-purple-800">{row.extensionNumber}</td>
+                      <td className="px-3 py-2 font-semibold">{row.label}</td>
+                      <td className="px-3 py-2">{row.department}</td>
+                      <td className="px-3 py-2">{row.assignedName}</td>
+                      <td className="px-3 py-2 font-mono">{row.forwardToNumber || '—'}</td>
+                      <td className="px-3 py-2">{row.allowAiTransfer}</td>
+                      <td className="px-3 py-2 font-bold">{row.status}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <button
+                type="button"
+                onClick={handleDownloadSampleExcel}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition-colors"
+              >
+                <Download className="w-4 h-4" /> Download Sample (.xlsx)
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowSampleModal(false);
+                    excelInputRef.current?.click();
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-black transition-colors"
+                >
+                  <Upload className="w-4 h-4" /> Upload Excel Now
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSampleModal(false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

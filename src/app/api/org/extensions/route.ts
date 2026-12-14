@@ -81,6 +81,77 @@ export async function POST(req: Request) {
     const { organizationId } = await requireOrganizationMember();
     const body = await req.json();
 
+    if (Array.isArray(body.items)) {
+      const existingRows = await prisma.officeExtension.findMany({
+        where: { organizationId },
+        select: { id: true, extensionNumber: true },
+      });
+      const existingMap = new Map(existingRows.map((r) => [r.extensionNumber, r.id]));
+
+      let createdCount = 0;
+      let updatedCount = 0;
+      let skippedCount = 0;
+
+      for (const raw of body.items.slice(0, 500)) {
+        const extNum = String(raw?.extensionNumber || '').trim();
+        const lbl = String(raw?.label || raw?.department || '').trim();
+        if (!extNum || !lbl) {
+          skippedCount += 1;
+          continue;
+        }
+        const dept = raw?.department ? String(raw.department).trim() : lbl;
+        const staffName = raw?.assignedName ? String(raw.assignedName).trim() : null;
+        const forwardTo = raw?.forwardToNumber ? String(raw.forwardToNumber).trim() : null;
+        const rawStatus = String(raw?.status || 'ONLINE').trim().toUpperCase();
+        const status = rawStatus === 'OFFLINE' || rawStatus === 'BUSY' ? rawStatus : 'ONLINE';
+        const allowAiTransfer =
+          raw?.allowAiTransfer === undefined
+            ? true
+            : !['false', '0', 'no', 'n'].includes(String(raw.allowAiTransfer).trim().toLowerCase());
+        const ringStrategy = forwardTo ? 'FORWARD_MOBILE' : 'SIP_PHONE';
+
+        const existingId = existingMap.get(extNum);
+        if (existingId) {
+          await prisma.officeExtension.update({
+            where: { id: existingId },
+            data: {
+              label: lbl,
+              department: dept,
+              assignedName: staffName,
+              forwardToNumber: forwardTo,
+              status,
+              allowAiTransfer,
+              ringStrategy,
+            },
+          });
+          updatedCount += 1;
+        } else {
+          const createdRow = await prisma.officeExtension.create({
+            data: {
+              organizationId,
+              extensionNumber: extNum,
+              label: lbl,
+              department: dept,
+              assignedName: staffName,
+              forwardToNumber: forwardTo,
+              status,
+              allowAiTransfer,
+              ringStrategy,
+            },
+          });
+          existingMap.set(extNum, createdRow.id);
+          createdCount += 1;
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        createdCount,
+        updatedCount,
+        skippedCount,
+      });
+    }
+
     const extensionNumber = String(body.extensionNumber || '').trim();
     const label = String(body.label || '').trim();
     if (!extensionNumber || !label) {
