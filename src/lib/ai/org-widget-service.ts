@@ -73,7 +73,7 @@ export async function loadOrgWidgetContext(orgIdOrSlug: string): Promise<OrgWidg
   const welcomeMessage =
     (typeof cfg.welcomeMessage === 'string' && cfg.welcomeMessage.trim()) ||
     (primaryAgent?.greeting && primaryAgent.greeting.trim()) ||
-    `नमस्ते! ${org.name} मा स्वागत छ। म तपाईंलाई कसरी सहयोग गर्न सक्छु? Welcome to ${org.name}! How can I help you?`;
+    `नमस्कार ! म के सहयोग गर्न सक्छु?`;
 
   const knowledgeParts: string[] = [];
   if (primaryAgent?.systemPrompt) {

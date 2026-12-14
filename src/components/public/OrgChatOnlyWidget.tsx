@@ -23,7 +23,11 @@ export function OrgChatOnlyWidget({
 }) {
   const [minimized, setMinimized] = useState(false);
   const [messages, setMessages] = useState<ChatMsg[]>([
-    { id: 'welcome', role: 'assistant', text: initialWelcome },
+    {
+      id: 'welcome',
+      role: 'assistant',
+      text: initialWelcome || `नमस्कार ! ${organizationName} मा स्वागत छ। म के सहयोग गर्न सक्छु?`,
+    },
   ]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -97,12 +101,11 @@ export function OrgChatOnlyWidget({
         >
           <span className="relative w-10 h-10 rounded-full overflow-hidden border border-white/60 shrink-0">
             <Image
-              src="/images/nepali-ai-assistant.svg"
+              src="/images/nexus-concierge-avatar.jpg"
               alt={`${organizationName} AI Assistant`}
               fill
               sizes="40px"
-              unoptimized
-              className="object-cover"
+              className="object-cover object-top"
             />
           </span>
           <div className="text-left">
@@ -129,12 +132,11 @@ export function OrgChatOnlyWidget({
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="relative w-9 h-9 rounded-full overflow-hidden border border-white/60 shrink-0">
             <Image
-              src="/images/nepali-ai-assistant.svg"
+              src="/images/nexus-concierge-avatar.jpg"
               alt={`${organizationName} AI Assistant`}
               fill
               sizes="36px"
-              unoptimized
-              className="object-cover"
+              className="object-cover object-top"
             />
           </span>
           <div className="min-w-0">
