@@ -45,8 +45,9 @@ export default function robots(): MetadataRoute.Robots {
     'OAI-SearchBot',
     'ChatGPT-User',
     'PerplexityBot',
-    'ClaudeBot',
-    'Google-Extended',
+    'Perplexity-User',
+    'Claude-User',
+    'Claude-SearchBot',
   ];
 
   return {
@@ -56,6 +57,5 @@ export default function robots(): MetadataRoute.Robots {
       disallow: PRIVATE_DISALLOW,
     })),
     sitemap: `${SITE_URL}/sitemap.xml`,
-    host: SITE_URL,
   };
 }
