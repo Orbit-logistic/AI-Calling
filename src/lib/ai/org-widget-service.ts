@@ -12,6 +12,56 @@ export interface OrgWidgetContext {
   chatEnabled: boolean;
   syncToCrm: boolean;
   knowledgeText: string;
+  liveStatusLine: string;
+}
+
+function computeNepalLiveOfficeStatus(
+  businessHours: unknown,
+  knowledgeText: string
+): string {
+  const nepalNow = new Date(Date.now() + 5.75 * 60 * 60 * 1000);
+  const yyyy = nepalNow.getUTCFullYear();
+  const mm = String(nepalNow.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(nepalNow.getUTCDate()).padStart(2, '0');
+  const todayYmd = `${yyyy}-${mm}-${dd}`;
+  const hh = String(nepalNow.getUTCHours()).padStart(2, '0');
+  const min = String(nepalNow.getUTCMinutes()).padStart(2, '0');
+  const time24 = `${hh}:${min}`;
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const todayDay = dayNames[nepalNow.getUTCDay()];
+
+  const bh = (businessHours as { start?: string; end?: string; closedDays?: string[] } | null) || {};
+  const startStr = String(bh.start || '09:00');
+  const endStr = String(bh.end || '17:00');
+
+  for (const line of knowledgeText.split(/\r?\n/)) {
+    if (line.includes(todayYmd) && /(holiday|office closed|सार्वजनिक बिदा|बन्द)/i.test(line)) {
+      return `CURRENT NEPAL DATE & TIME: ${todayYmd} ${time24} (${todayDay}, Asia/Kathmandu). LIVE OFFICE STATUS RIGHT NOW: CLOSED (Public Holiday / Calendar Event: ${line.trim()}).`;
+    }
+  }
+
+  if (Array.isArray(bh.closedDays) && bh.closedDays.includes(todayDay)) {
+    return `CURRENT NEPAL DATE & TIME: ${todayYmd} ${time24} (${todayDay}, Asia/Kathmandu). LIVE OFFICE STATUS RIGHT NOW: CLOSED (Weekly closed day: ${todayDay}; regular hours ${startStr}-${endStr}).`;
+  }
+
+  const currentMins = nepalNow.getUTCHours() * 60 + nepalNow.getUTCMinutes();
+  const [sH, sM] = startStr.split(':').map(Number);
+  const [eH, eM] = endStr.split(':').map(Number);
+  if (!Number.isNaN(sH) && !Number.isNaN(eH)) {
+    const startMins = sH * 60 + (sM || 0);
+    const endMins = eH * 60 + (eM || 0);
+    const isOpen =
+      startMins <= endMins
+        ? currentMins >= startMins && currentMins <= endMins
+        : currentMins >= startMins || currentMins <= endMins;
+    return `CURRENT NEPAL DATE & TIME: ${todayYmd} ${time24} (${todayDay}, Asia/Kathmandu). LIVE OFFICE STATUS RIGHT NOW: ${
+      isOpen
+        ? `OPEN (Regular hours ${startStr} to ${endStr}).`
+        : `CLOSED (Current time ${time24} is outside office hours ${startStr} to ${endStr}).`
+    }`;
+  }
+
+  return `CURRENT NEPAL DATE & TIME: ${todayYmd} ${time24} (${todayDay}, Asia/Kathmandu).`;
 }
 
 export function slugifyOrgName(name: string): string {
@@ -30,6 +80,7 @@ export async function loadOrgWidgetContext(orgIdOrSlug: string): Promise<OrgWidg
       id: true,
       name: true,
       isActive: true,
+      businessHours: true,
       organizationBalance: { select: { remainingMinutes: true } },
     },
   });
@@ -40,6 +91,7 @@ export async function loadOrgWidgetContext(orgIdOrSlug: string): Promise<OrgWidg
         id: true,
         name: true,
         isActive: true,
+        businessHours: true,
         organizationBalance: { select: { remainingMinutes: true } },
       },
     });
@@ -83,6 +135,9 @@ export async function loadOrgWidgetContext(orgIdOrSlug: string): Promise<OrgWidg
     knowledgeParts.push(kbContext.contextText);
   }
 
+  const knowledgeText = knowledgeParts.join('\n\n');
+  const liveStatusLine = computeNepalLiveOfficeStatus(org.businessHours, knowledgeText);
+
   return {
     organizationId: org.id,
     organizationName: org.name,
@@ -93,7 +148,8 @@ export async function loadOrgWidgetContext(orgIdOrSlug: string): Promise<OrgWidg
     voiceEnabled: cfg.voiceEnabled !== false,
     chatEnabled: cfg.chatEnabled !== false,
     syncToCrm: cfg.syncToCrm !== false,
-    knowledgeText: knowledgeParts.join('\n\n'),
+    knowledgeText,
+    liveStatusLine,
   };
 }
 
