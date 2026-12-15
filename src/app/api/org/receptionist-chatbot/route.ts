@@ -261,15 +261,40 @@ export async function POST(request: Request) {
       if (cfg.workingHours) {
         const match = String(cfg.workingHours).match(/(\d{1,2}:\d{2})\s*[-–]\s*(\d{1,2}:\d{2})/);
         if (match) {
-          await prisma.organization.update({
-            where: { id: user.organizationId },
-            data: {
-              businessHours: {
-                start: match[1].padStart(5, '0'),
-                end: match[2].padStart(5, '0'),
+          const toMins = (v: string) => {
+            const [h, m] = v.split(':').map(Number);
+            return h * 60 + m;
+          };
+          const validClock = (v: string) => {
+            const [h, m] = v.split(':').map(Number);
+            return h >= 0 && h <= 23 && m >= 0 && m <= 59;
+          };
+          const startHm = match[1].padStart(5, '0');
+          let endHm = match[2].padStart(5, '0');
+          // A bare end earlier than start (e.g. "09:00 - 04:00") means afternoon (16:00)
+          if (validClock(endHm) && toMins(endHm) <= toMins(startHm) && toMins(endHm) < 720) {
+            endHm = `${String(Number(endHm.slice(0, 2)) + 12).padStart(2, '0')}:${endHm.slice(3)}`;
+          }
+          if (validClock(startHm) && validClock(endHm) && toMins(startHm) < toMins(endHm)) {
+            const org = await prisma.organization.findUnique({
+              where: { id: user.organizationId },
+              select: { businessHours: true },
+            });
+            const prev =
+              org?.businessHours && typeof org.businessHours === 'object' && !Array.isArray(org.businessHours)
+                ? (org.businessHours as Record<string, unknown>)
+                : {};
+            await prisma.organization.update({
+              where: { id: user.organizationId },
+              data: {
+                businessHours: {
+                  ...prev,
+                  start: startHm,
+                  end: endHm,
+                } as Prisma.InputJsonObject,
               },
-            },
-          });
+            });
+          }
         }
       }
     }

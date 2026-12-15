@@ -253,15 +253,84 @@ function sanitizeGreetingForSpeech(text) {
     .trim();
 }
 
-function isWithinBusinessHours(businessHours, calendarKbContent = '') {
+// Parses "HH:MM", "H:MM AM/PM" into minutes since midnight. Returns { mins, hadMeridiem } or null.
+function parseClockToMins(raw) {
+  const m = String(raw || '').trim().toUpperCase().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2]);
+  if (Number.isNaN(h) || Number.isNaN(min) || h > 23 || min > 59) return null;
+  if (m[3] === 'PM' && h < 12) h += 12;
+  if (m[3] === 'AM' && h === 12) h = 0;
+  return { mins: h * 60 + min, hadMeridiem: Boolean(m[3]) };
+}
+
+function minsToHm(mins) {
+  const h = Math.floor(mins / 60) % 24;
+  const m = mins % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+// Normalizes a start/end pair to 24h "HH:MM". A bare end time earlier than start
+// (e.g. "09:00" - "04:00") is read as afternoon (16:00), the common office-hours typo.
+function normalizeHoursPair(startRaw, endRaw) {
+  const s = parseClockToMins(startRaw);
+  const e = parseClockToMins(endRaw);
+  if (!s || !e) return null;
+  let endMins = e.mins;
+  if (endMins <= s.mins && !e.hadMeridiem && endMins < 12 * 60 && endMins + 12 * 60 > s.mins) {
+    endMins += 12 * 60;
+  }
+  return { startMins: s.mins, endMins, start: minsToHm(s.mins), end: minsToHm(endMins) };
+}
+
+function spokenTimeNe(hm) {
+  const parsed = parseClockToMins(hm);
+  if (!parsed) return String(hm || '');
+  const h24 = Math.floor(parsed.mins / 60);
+  const min = parsed.mins % 60;
+  const toNe = (n) => String(n).replace(/\d/g, (d) => '०१२३४५६७८९'[Number(d)]);
+  let period = 'राति';
+  if (h24 >= 5 && h24 < 12) period = 'बिहान';
+  else if (h24 >= 12 && h24 < 16) period = 'दिउँसो';
+  else if (h24 >= 16 && h24 < 20) period = 'बेलुका';
+  const h12 = h24 % 12 || 12;
+  const clock = min === 0 ? toNe(h12) : `${toNe(h12)}:${toNe(String(min).padStart(2, '0'))}`;
+  return `${period} ${clock} बजे`;
+}
+
+function parseOfficeScheduleFromKb(content) {
+  const text = String(content || '');
+  const idx = text.indexOf('JSON:');
+  if (idx === -1) return null;
+  try {
+    const parsed = JSON.parse(text.slice(idx + 5).trim());
+    return Array.isArray(parsed) && parsed.length === 7 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function isWithinBusinessHours(businessHours, calendarKbContent = '', officeSchedule = null) {
   const offsetMin =
     typeof businessHours?.timezoneOffsetMinutes === 'number'
       ? businessHours.timezoneOffsetMinutes
       : 345; // Default Nepal Standard Time (+05:45)
   const nowUtcMs = Date.now() + offsetMin * 60_000;
   const localNow = new Date(nowUtcMs);
-  const startStr = String(businessHours?.start || '09:00');
-  const endStr = String(businessHours?.end || '17:00');
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const todayIdx = localNow.getUTCDay();
+  const todayName = dayNames[todayIdx];
+
+  // Today's hours: per-day schedule (source of truth) first, then the org-level pair.
+  const todaySchedule = Array.isArray(officeSchedule)
+    ? officeSchedule.find((d) => String(d?.day || '').slice(0, 3).toLowerCase() === todayName.toLowerCase())
+    : null;
+  const rawStart = todaySchedule?.openTime || businessHours?.start || '09:00';
+  const rawEnd = todaySchedule?.closeTime || businessHours?.end || '17:00';
+  const norm = normalizeHoursPair(rawStart, rawEnd);
+  const startStr = norm ? norm.start : String(rawStart);
+  const endStr = norm ? norm.end : String(rawEnd);
 
   // 1. Check public holidays in [OFFICE_CALENDAR] KB entries
   if (calendarKbContent) {
@@ -284,10 +353,13 @@ function isWithinBusinessHours(businessHours, calendarKbContent = '') {
     }
   }
 
-  // 2. Check weekly closed days (e.g. ["Sun", "Sat"])
-  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const todayName = dayNames[localNow.getUTCDay()];
-  if (Array.isArray(businessHours?.closedDays) && businessHours.closedDays.includes(todayName)) {
+  // 2. Weekly closed days: per-day schedule, or closedDays in either "Sat" or "Saturday" form
+  const closedByList =
+    Array.isArray(businessHours?.closedDays) &&
+    businessHours.closedDays.some(
+      (d) => String(d || '').slice(0, 3).toLowerCase() === todayName.toLowerCase()
+    );
+  if (closedByList || (todaySchedule && todaySchedule.open === false)) {
     return {
       isOpen: false,
       reason: 'WEEKLY_CLOSED',
@@ -297,26 +369,15 @@ function isWithinBusinessHours(businessHours, calendarKbContent = '') {
     };
   }
 
-  if (!businessHours || !businessHours.start || !businessHours.end) {
+  if (!todaySchedule && (!businessHours || !businessHours.start || !businessHours.end)) {
     return { isOpen: true, reason: 'OPEN', start: startStr, end: endStr };
   }
 
   const currentMins = localNow.getUTCHours() * 60 + localNow.getUTCMinutes();
-  const parseTimeMins = (raw) => {
-    const m = String(raw || '').trim().toUpperCase().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/);
-    if (!m) return null;
-    let h = Number(m[1]);
-    const min = Number(m[2]);
-    if (Number.isNaN(h) || Number.isNaN(min)) return null;
-    if (m[3] === 'PM' && h < 12) h += 12;
-    if (m[3] === 'AM' && h === 12) h = 0;
-    return h * 60 + min;
-  };
-  const startMins = parseTimeMins(startStr);
-  const endMins = parseTimeMins(endStr);
-  if (startMins === null || endMins === null) {
+  if (!norm) {
     return { isOpen: true, reason: 'OPEN', start: startStr, end: endStr };
   }
+  const { startMins, endMins } = norm;
   const isOpen =
     startMins <= endMins
       ? currentMins >= startMins && currentMins <= endMins
@@ -1172,7 +1233,8 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
     const calendarKbContent = calendarKbs.map((k) => String(k.content || '')).join('\n');
     const nepalNow = new Date(Date.now() + 5.75 * 60 * 60 * 1000);
     const nepalDateYmd = `${nepalNow.getUTCFullYear()}-${String(nepalNow.getUTCMonth() + 1).padStart(2, '0')}-${String(nepalNow.getUTCDate()).padStart(2, '0')}`;
-    const bhStatus = isWithinBusinessHours(matched.organization?.businessHours || null, calendarKbContent);
+    const officeSchedule = parseOfficeScheduleFromKb(officeHourKbs[0]?.content);
+    const bhStatus = isWithinBusinessHours(matched.organization?.businessHours || null, calendarKbContent, officeSchedule);
     const schedulePart = [
       `=== CURRENT OFFICE STATUS & CALENDAR (${nepalDateYmd} Nepal Time) ===`,
       `Status: ${bhStatus.isOpen ? 'OPEN' : `CLOSED (${bhStatus.reason}${bhStatus.holidayName ? `: ${bhStatus.holidayName}` : ''})`} | Hours: ${bhStatus.start} - ${bhStatus.end}`,
@@ -1239,12 +1301,13 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
     return {
       trusted: true,
       organizationId: matched.organizationId,
-      organizationName: matched.organization?.name || 'Organization',
+      organizationName: String(recpCfg.spokenName || '').trim() || matched.organization?.name || 'Organization',
       trunk: matched,
       agentGreeting: cleanGreetingForPrompt,
       routing: {
         businessHours: matched.organization?.businessHours || null,
         calendarKbContent,
+        officeSchedule,
         afterHoursTarget: effectiveAfterHours,
         confidenceThreshold: primaryAgent?.confidenceThreshold ?? 0.8,
         fallbackTarget: effectiveFallback,
@@ -2506,7 +2569,8 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
           callState.greeted = true;
           const bh = isWithinBusinessHours(
             callState.routing?.businessHours,
-            callState.routing?.calendarKbContent
+            callState.routing?.calendarKbContent,
+            callState.routing?.officeSchedule
           );
           if (!bh.isOpen) {
             const afterTarget = callState.routing?.afterHoursTarget || 'Voicemail';
@@ -2515,7 +2579,7 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
               callState.routing?.extensions || []
             );
             if (transferExt) {
-              const msgAfter = `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। कार्यालय समय ${bh.start} देखि ${bh.end} सम्म मात्र हो। तपाईंको कल अफ-आवर डेस्कमा पठाइँदैछ।`;
+              const msgAfter = `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। कार्यालय समय ${spokenTimeNe(bh.start)}देखि ${spokenTimeNe(bh.end)}सम्म मात्र हो। तपाईंको कल अफ-आवर डेस्कमा पठाइँदैछ।`;
               callState.history.push({ role: 'agent', text: msgAfter });
               if (callState.voiceEngine === ENGINES.RAPIDX) {
                 startRapidXEngine(callState, msgAfter);
@@ -2531,10 +2595,10 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
             callState.voicemailMode = true;
             const vmPrompt =
               bh.reason === 'HOLIDAY'
-                ? `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। आज ${bh.holidayName || 'सार्वजनिक बिदा'} को कारण कार्यालय बन्द छ। यदि तपाईंलाई कुनै जानकारी चाहिएको छ भने कृपया सोध्नुहोस्।`
+                ? `आज ${bh.holidayName || 'सार्वजनिक बिदा'} को कारण ${orgCtx.organizationName} बन्द छ। यदि तपाईंलाई कुनै जानकारी चाहिएको छ भने कृपया सोध्नुहोस्।`
                 : bh.reason === 'WEEKLY_CLOSED'
-                  ? `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। आज साप्ताहिक बिदाको दिन भएकाले कार्यालय बन्द छ। यदि तपाईंलाई कुनै जानकारी चाहिएको छ भने कृपया सोध्नुहोस्।`
-                  : `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। हाल कार्यालय समय (${bh.start} देखि ${bh.end} सम्म) नभएकोले कार्यालय बन्द छ। यदि तपाईंलाई कुनै जानकारी चाहिएको छ भने कृपया सोध्नुहोस्।`;
+                  ? `आज साप्ताहिक बिदाको दिन भएकाले ${orgCtx.organizationName} बन्द छ। यदि तपाईंलाई कुनै जानकारी चाहिएको छ भने कृपया सोध्नुहोस्।`
+                  : `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। हाल कार्यालय बन्द छ। कार्यालय समय ${spokenTimeNe(bh.start)}देखि ${spokenTimeNe(bh.end)}सम्म हो। यदि तपाईंलाई कुनै जानकारी चाहिएको छ भने कृपया सोध्नुहोस्।`;
             if (callState.voiceEngine === ENGINES.RAPIDX) {
               startRapidXEngine(callState, vmPrompt);
               return;
@@ -2944,6 +3008,8 @@ module.exports = {
   fetchAppProxy,
   speakTextToCall,
   isWithinBusinessHours,
+  spokenTimeNe,
+  normalizeHoursPair,
   buildRegisterRequest,
   parseDigestChallenge,
   buildDigestAuthHeader,

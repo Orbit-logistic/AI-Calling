@@ -62,6 +62,7 @@ export default function AiReceptionistPage() {
 
   const [enabled, setEnabled] = useState(true);
   const [greeting, setGreeting] = useState('');
+  const [spokenName, setSpokenName] = useState('');
   const [language, setLanguage] = useState('ne-NP');
   const [voiceTonePreset, setVoiceTonePreset] = useState<VoiceTonePreset>('neutral');
   const [workingHours, setWorkingHours] = useState('10:00 - 17:00');
@@ -90,6 +91,7 @@ export default function AiReceptionistPage() {
             cfg.greeting ||
               'नमस्ते! स्वागत छ। तपाईं कुन सेवा वा विभागको बारेमा बुझ्न चाहनुहुन्छ? आवश्यक परे म सिधै सम्बन्धित डेस्कमा कल पठाइदिनेछु।'
           );
+          setSpokenName(cfg.spokenName || '');
           setLanguage(cfg.language || 'ne-NP');
           setVoiceTonePreset(getVoiceTonePreset(cfg.voiceTonePreset));
           setWorkingHours(cfg.workingHours || '10:00 - 17:00');
@@ -138,6 +140,7 @@ export default function AiReceptionistPage() {
           enabled,
           config: {
             greeting,
+            spokenName: spokenName.trim(),
             language,
             voiceTonePreset,
             workingHours,
@@ -400,6 +403,20 @@ export default function AiReceptionistPage() {
               />
               Active 24/7
             </label>
+          </div>
+
+          <div>
+            <label htmlFor="spoken-name" className="block text-xs font-bold uppercase tracking-wider text-purple-950/75 mb-1.5">
+              Organization Name Spoken by AI (e.g. नगरपालिका नाम)
+            </label>
+            <input
+              id="spoken-name"
+              type="text"
+              value={spokenName}
+              onChange={(e) => setSpokenName(e.target.value)}
+              placeholder={orgName}
+              className="w-full rounded-xl p-2.5 text-sm border border-purple-300/40 focus:outline-none focus:ring-2 focus:ring-purple-600"
+            />
           </div>
 
           <div>
