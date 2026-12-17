@@ -23,7 +23,10 @@ export default async function EmbeddedOrgWidgetPage({
 
   return (
     <div className="min-h-screen bg-transparent">
-      <style>{`html, body { background: transparent !important; background-image: none !important; }`}</style>
+      <style>{`
+        html, body { background: transparent !important; background-image: none !important; }
+        body > div[aria-hidden="true"] { display: none !important; }
+      `}</style>
       <OrgChatOnlyWidget
         organizationId={ctx.organizationId}
         organizationName={ctx.organizationName}
