@@ -142,7 +142,8 @@ function DualSidebarInner({ role }: { role?: string }) {
         const orgUnlocked = data.entitlements?.unlockedModules ?? [];
         const userRestricted =
           Boolean(data.userAccess?.restrictModules) &&
-          data.userAccess?.role !== 'SUPER_ADMIN';
+          data.userAccess?.role !== 'SUPER_ADMIN' &&
+          data.userAccess?.role !== 'ORGANIZATION_ADMIN';
         const userAllowed = data.userAccess?.allowedModules ?? [];
 
         if (orgStrict && userRestricted) {

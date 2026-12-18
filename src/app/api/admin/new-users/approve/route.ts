@@ -48,6 +48,7 @@ export async function POST(req: Request) {
     let org = await prisma.organization.findFirst?.({
       where: { name: { equals: finalCompanyName, mode: 'insensitive' } },
     });
+    let orgCreated = false;
     if (!org) {
       org = await prisma.organization.create({
         data: {
@@ -58,6 +59,7 @@ export async function POST(req: Request) {
           commerceMinutes: isCommerceActive ? 500 : 0
         }
       });
+      orgCreated = true;
     }
 
     await prisma.pendingRegistration.update?.({
@@ -76,42 +78,44 @@ export async function POST(req: Request) {
       }
     }
 
-    // Preserve the visitor's chosen Pricing / Trial plan in WebhookEvent billing request log
-    if (pending.pbxProfile) {
+    // All new organizations start locked (strictLock=true); modules open only when Super Admin approves a request or manually unlocks them.
+    if (orgCreated) {
+      const explicitlyGranted: NexusModuleSlug[] = isOmnichannelActive ? ['omnichannel'] : [];
+      await applyEntitlementUnlock({
+        organizationId: org.id,
+        modules: explicitlyGranted,
+        source: 'ADMIN',
+        strictLock: true,
+        replaceExisting: true,
+      });
+    }
+
+    // Preserve the visitor's chosen Pricing / Trial plan as a PENDING unlock request for Super Admin review
+    if (pending.pbxProfile && prisma.webhookEvent?.create) {
       const normalizedPlan = pending.pbxProfile.trim().toLowerCase();
       const matchedKey = Object.keys(PLAN_TO_MODULES).find(
         (key) => normalizedPlan.includes(key.toLowerCase()),
       );
-      const baseModules: NexusModuleSlug[] = matchedKey
+      const requestedModules: NexusModuleSlug[] = matchedKey
         ? PLAN_TO_MODULES[matchedKey]
         : ['ai_pbx'];
-      const initialModules = isOmnichannelActive
-        ? Array.from(new Set<NexusModuleSlug>([...baseModules, 'omnichannel']))
-        : baseModules;
 
       await prisma.webhookEvent.create({
         data: {
           organizationId: org.id,
           eventType: 'BILLING_PLAN_REQUEST',
-          status: 'APPROVED',
+          status: 'PENDING',
           payload: {
             planName: pending.pbxProfile,
             suite: 'Onboarding Selection',
             currency: 'NPR',
-            priceLabel: 'Approved Onboarding',
-            status: 'APPROVED_ONBOARDING',
-            selectedModules: initialModules,
+            priceLabel: 'Pending Super Admin Approval',
+            status: 'PENDING_REVIEW',
+            selectedModules: requestedModules,
             requestedByEmail: pending.email,
             requestedAt: new Date().toISOString(),
           },
         },
-      });
-
-      await applyEntitlementUnlock({
-        organizationId: org.id,
-        modules: initialModules,
-        source: 'ADMIN',
-        strictLock: true,
       });
     }
 

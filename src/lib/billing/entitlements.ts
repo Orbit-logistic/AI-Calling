@@ -210,6 +210,7 @@ export async function applyEntitlementUnlock(params: {
   strictLock?: boolean;
   replaceExisting?: boolean;
 }) {
+  if (!prisma?.featureConfiguration?.upsert) return;
   const { organizationId, modules, source, strictLock = true, replaceExisting = false } = params;
 
   await prisma.featureConfiguration.upsert({

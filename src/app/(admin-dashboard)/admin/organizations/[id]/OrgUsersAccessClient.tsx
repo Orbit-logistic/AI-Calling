@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Lock, ShieldCheck, Users, X } from 'lucide-react';
 
@@ -25,9 +25,11 @@ export interface ModuleCatalogItem {
 export default function OrgUsersAccessClient({
   initialUsers,
   modulesCatalog,
+  orgEntitlements,
 }: {
   initialUsers: OrgUserSummary[];
   modulesCatalog: ModuleCatalogItem[];
+  orgEntitlements?: { strictLock: boolean; unlockedModules: string[] };
 }) {
   const router = useRouter();
   const [users, setUsers] = useState<OrgUserSummary[]>(initialUsers);
@@ -36,6 +38,18 @@ export default function OrgUsersAccessClient({
   const [allowedModules, setAllowedModules] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!editingUser) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) setEditingUser(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingUser, saving]);
+
+  const isOrgModuleUnlocked = (slug: string) =>
+    !orgEntitlements?.strictLock || orgEntitlements.unlockedModules.includes(slug);
 
   const openManageModal = (user: OrgUserSummary) => {
     setEditingUser(user);
@@ -124,13 +138,17 @@ export default function OrgUsersAccessClient({
                     {[u.jobTitle, u.department].filter(Boolean).join(' · ') || '—'}
                   </td>
                   <td className="py-2.5 px-3 text-xs">
-                    {u.restrictModules ? (
+                    {u.role === 'ORGANIZATION_ADMIN' ? (
+                      <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 font-medium">
+                        Org Admin ({orgEntitlements?.strictLock ? `${orgEntitlements.unlockedModules.length}/${modulesCatalog.length} Org Unlocked` : 'All Open'})
+                      </span>
+                    ) : u.restrictModules ? (
                       <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 font-medium">
                         Restricted ({u.allowedModules.length} modules)
                       </span>
                     ) : (
                       <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium">
-                        Full Access
+                        Full Org Access
                       </span>
                     )}
                   </td>
@@ -155,8 +173,18 @@ export default function OrgUsersAccessClient({
       )}
 
       {editingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl bg-white border border-gray-200 shadow-2xl p-6 space-y-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !saving) setEditingUser(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Manage User Module Access for ${editingUser.name || editingUser.email}`}
+            className="w-full max-w-lg rounded-2xl bg-white border border-gray-200 shadow-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between border-b pb-3">
               <div>
                 <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
@@ -169,12 +197,35 @@ export default function OrgUsersAccessClient({
               </div>
               <button
                 type="button"
+                aria-label="Close access dialog"
                 onClick={() => setEditingUser(null)}
                 className="p-1.5 rounded-full hover:bg-gray-100 text-gray-500"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {editingUser.role === 'ORGANIZATION_ADMIN' && (
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-xs text-indigo-950 space-y-1">
+                <div className="font-bold">Organization Admin Access Rule</div>
+                <p>
+                  Organization Admins inherit whatever modules Super Admin unlocks in{' '}
+                  <strong>Super Admin Feature Unlock Controls</strong> below ({orgEntitlements?.strictLock ? `${orgEntitlements.unlockedModules.length} of ${modulesCatalog.length} unlocked` : 'All Open'}).
+                </p>
+                {restrictModules && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRestrictModules(false);
+                      setAllowedModules([]);
+                    }}
+                    className="mt-1 inline-flex items-center px-2.5 py-1 rounded-lg bg-indigo-700 text-white font-bold text-[11px] hover:bg-indigo-600"
+                  >
+                    Turn OFF User Restriction (Match Org Unlocked Modules)
+                  </button>
+                )}
+              </div>
+            )}
 
             <label className="flex items-center justify-between p-3 rounded-xl border bg-gray-50 cursor-pointer">
               <div>
@@ -197,22 +248,34 @@ export default function OrgUsersAccessClient({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
                 {modulesCatalog.map((mod) => {
                   const checked = allowedModules.includes(mod.slug);
+                  const orgOpen = isOrgModuleUnlocked(mod.slug);
                   return (
                     <label
                       key={mod.slug}
-                      className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      className={`flex items-center justify-between gap-2 p-2.5 rounded-lg border text-xs font-semibold cursor-pointer ${
                         checked
                           ? 'border-indigo-300 bg-indigo-50 text-indigo-900'
                           : 'border-gray-200 bg-white text-gray-600'
                       }`}
                     >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleModule(mod.slug)}
-                        className="rounded border-gray-300 text-indigo-600"
-                      />
-                      <span>{mod.name}</span>
+                      <span className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleModule(mod.slug)}
+                          className="rounded border-gray-300 text-indigo-600 shrink-0"
+                        />
+                        <span className="truncate">{mod.name}</span>
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                          orgOpen
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-100 text-slate-500'
+                        }`}
+                      >
+                        {orgOpen ? 'Org Open' : 'Org Locked'}
+                      </span>
                     </label>
                   );
                 })}

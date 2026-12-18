@@ -153,6 +153,7 @@ export default async function OrgDetailPage(props: { params: Promise<{ id: strin
       <OrgUsersAccessClient
         initialUsers={serializedUsers}
         modulesCatalog={modulesCatalogForUsers}
+        orgEntitlements={entitlements}
       />
 
       <OrgWidgetEmbedClient orgId={org.id} orgName={org.name} origin={origin} />

@@ -1034,8 +1034,13 @@ export default function OrganizationTeamPage() {
             if (e.target === e.currentTarget) setShowInviteModal(false);
           }}
         >
-          <div className="crystal-glass-box bg-white/95 rounded-3xl p-6 md:p-7 w-full max-w-2xl shadow-2xl border border-purple-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-5">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add Colleague and Send Email OTP"
+            className="crystal-glass-box bg-white/95 rounded-3xl w-full max-w-2xl shadow-2xl border border-purple-200 max-h-[90vh] flex flex-col overflow-hidden"
+          >
+            <div className="flex items-center justify-between p-6 md:px-7 pb-4 border-b border-purple-100 shrink-0">
               <div>
                 <h3 className="text-xl font-black text-[#1e1b4b] flex items-center gap-2">
                   <UserPlus className="w-5 h-5 text-purple-700" />
@@ -1055,7 +1060,7 @@ export default function OrganizationTeamPage() {
               </button>
             </div>
 
-            <form onSubmit={handleInviteSubmit} className="space-y-4">
+            <form onSubmit={handleInviteSubmit} className="flex-1 min-h-0 overflow-y-auto p-6 md:px-7 pt-4 space-y-4">
               {/* Industry Preset Selector */}
               <div className="space-y-1.5">
                 <label className="text-xs font-black uppercase tracking-wider text-purple-950/75">
@@ -1389,8 +1394,13 @@ export default function OrganizationTeamPage() {
             if (e.target === e.currentTarget) setEditingMember(null);
           }}
         >
-          <div className="crystal-glass-box bg-white/95 rounded-3xl p-6 w-full max-w-xl shadow-2xl border border-purple-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Edit Access for ${editingMember.name || editingMember.email}`}
+            className="crystal-glass-box bg-white/95 rounded-3xl w-full max-w-xl shadow-2xl border border-purple-200 max-h-[90vh] flex flex-col overflow-hidden"
+          >
+            <div className="flex items-center justify-between p-6 pb-4 border-b border-purple-100 shrink-0">
               <h3 className="text-lg font-black text-[#1e1b4b] flex items-center gap-2">
                 <Edit3 className="w-5 h-5 text-purple-700" />
                 Edit Access: {editingMember.name || editingMember.email}
@@ -1405,7 +1415,7 @@ export default function OrganizationTeamPage() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveEdit} className="space-y-4">
+            <form onSubmit={handleSaveEdit} className="flex-1 min-h-0 overflow-y-auto p-6 pt-4 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-purple-950/80 mb-1">Designation / Post</label>
@@ -1581,8 +1591,13 @@ export default function OrganizationTeamPage() {
             if (e.target === e.currentTarget) setShowDeptModal(false);
           }}
         >
-          <div className="crystal-glass-box bg-white/95 rounded-3xl p-6 w-full max-w-lg shadow-2xl border border-purple-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add or Configure Department"
+            className="crystal-glass-box bg-white/95 rounded-3xl w-full max-w-lg shadow-2xl border border-purple-200 max-h-[90vh] flex flex-col overflow-hidden"
+          >
+            <div className="flex items-center justify-between p-6 pb-4 border-b border-purple-100 shrink-0">
               <h3 className="text-lg font-black text-[#1e1b4b] flex items-center gap-2">
                 <Tags className="w-5 h-5 text-purple-700" />
                 Add / Configure Department
@@ -1597,7 +1612,7 @@ export default function OrganizationTeamPage() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveDepartment} className="space-y-3.5">
+            <form onSubmit={handleSaveDepartment} className="flex-1 min-h-0 overflow-y-auto p-6 pt-4 space-y-3.5">
               <div>
                 <label htmlFor="dept-name" className="block text-xs font-bold text-purple-950/80 mb-1">
                   Department / Section Name *

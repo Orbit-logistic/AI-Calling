@@ -11,6 +11,14 @@ const {
       updateMany: vi.fn(),
     },
     organization: {
+      findFirst: vi.fn(),
+      create: vi.fn(),
+    },
+    featureConfiguration: {
+      upsert: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    webhookEvent: {
       create: vi.fn(),
     },
   },
@@ -44,7 +52,11 @@ beforeEach(() => {
     pbxProfile: null,
   });
   prismaMock.pendingRegistration.updateMany.mockResolvedValue({ count: 1 });
+  prismaMock.organization.findFirst.mockResolvedValue(null);
   prismaMock.organization.create.mockResolvedValue({ id: 'organization-1' });
+  prismaMock.featureConfiguration.upsert.mockResolvedValue({});
+  prismaMock.featureConfiguration.updateMany.mockResolvedValue({ count: 0 });
+  prismaMock.webhookEvent.create.mockResolvedValue({});
   sendActivationCodeEmailMock.mockResolvedValue(undefined);
 });
 
@@ -101,5 +113,49 @@ describe('/api/admin/new-users/approve', () => {
     expect(response.status).toBe(409);
     expect(prismaMock.organization.create).not.toHaveBeenCalled();
     expect(sendActivationCodeEmailMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps all modules strict-locked and marks requested plan as PENDING until Super Admin approves', async () => {
+    prismaMock.pendingRegistration.findUnique.mockResolvedValue({
+      id: 'registration-2',
+      firstName: 'Krishana',
+      lastName: 'Thapa',
+      email: 'krishana@example.com',
+      companyName: 'New Hospital',
+      status: 'PENDING',
+      pbxProfile: 'Phone AI Business Receptionist (+ Web)',
+    });
+
+    const response = await POST(
+      new Request('http://localhost/api/admin/new-users/approve', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: 'registration-2',
+          companyName: 'New Hospital',
+          isOmnichannelActive: false,
+          isCommerceActive: false,
+          initialMinutes: '0',
+        }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(prismaMock.webhookEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventType: 'BILLING_PLAN_REQUEST',
+          status: 'PENDING',
+        }),
+      }),
+    );
+    expect(prismaMock.featureConfiguration.upsert).toHaveBeenCalledTimes(1);
+    expect(prismaMock.featureConfiguration.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          featureKey: 'CALL_TAGGING',
+          configData: { strictLock: true },
+        }),
+      }),
+    );
   });
 });

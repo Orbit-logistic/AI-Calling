@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
 import { Role } from '@prisma/client';
 import { ACTIVATION_CODE_TTL_MS } from '@/lib/auth/activation-code';
+import { applyEntitlementUnlock } from '@/lib/billing/entitlements';
 import { prisma } from '@/lib/db';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -79,6 +80,12 @@ export async function POST(req: Request) {
           name: fallbackOrgName,
           isActive: true,
         },
+      });
+      await applyEntitlementUnlock({
+        organizationId: org.id,
+        modules: [],
+        source: 'ADMIN',
+        strictLock: true,
       });
     }
 

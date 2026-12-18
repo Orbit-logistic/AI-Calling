@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient, Role } from '@prisma/client';
+import { Role } from '@prisma/client';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
-
-const prisma = new PrismaClient();
+import { applyEntitlementUnlock } from '@/lib/billing/entitlements';
+import { prisma } from '@/lib/db';
 
 export async function POST(req: Request) {
   try {
@@ -26,6 +26,13 @@ export async function POST(req: Request) {
         isCommerceActive: Boolean(isCommerceActive),
         commerceMinutes: isCommerceActive ? 500 : 0
       }
+    });
+
+    await applyEntitlementUnlock({
+      organizationId: org.id,
+      modules: isOmnichannelActive ? ['omnichannel'] : [],
+      source: 'ADMIN',
+      strictLock: true,
     });
 
     // 2. Setup Balance

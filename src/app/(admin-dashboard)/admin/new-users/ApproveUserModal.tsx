@@ -45,8 +45,8 @@ export default function ApproveUserModal({
   const [errorText, setErrorText] = useState('');
   const [formData, setFormData] = useState({
     companyName: user?.companyName || '',
-    isOmnichannelActive: true,
-    isCommerceActive: true,
+    isOmnichannelActive: false,
+    isCommerceActive: false,
     initialMinutes: '500',
   });
 
