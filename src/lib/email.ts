@@ -1,6 +1,24 @@
+import dns from 'node:dns';
 import nodemailer from 'nodemailer';
+import { prisma } from '@/lib/db';
+import { decryptSecret } from '@/lib/encryption';
+
+try {
+  dns.setDefaultResultOrder?.('ipv4first');
+} catch {
+  // Ignore on runtimes that do not support setDefaultResultOrder
+}
 
 const NEXUS_SENDER_EMAIL = 'nexusaicall@gmail.com';
+
+export interface SmtpOverrideConfig {
+  host?: string;
+  port?: number;
+  user?: string;
+  pass?: string;
+  from?: string;
+  source?: 'db' | 'env';
+}
 
 export function getPublicAppUrl() {
   const raw =
@@ -38,13 +56,42 @@ function htmlEscape(value: string) {
   });
 }
 
-export function createSmtpTransporter() {
-  const host = process.env.SMTP_HOST || 'smtp.gmail.com';
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
-  const port = Number(process.env.SMTP_PORT) || 587;
-  const from = process.env.SMTP_FROM?.trim() || 'nexusaicall@gmail.com';
+export async function resolveDbSmtpOverride(): Promise<SmtpOverrideConfig | undefined> {
+  if (!process.env.DATABASE_URL || process.env.VITEST) return undefined;
+  try {
+    const row = await prisma.systemSmtpConfig?.findUnique?.({
+      where: { id: 'default' },
+    });
+    if (!row || !row.isActive || !row.user || !row.encryptedPass) {
+      return undefined;
+    }
+    const pass = decryptSecret(row.encryptedPass).trim();
+    if (!pass) return undefined;
+    return {
+      host: row.host.trim(),
+      port: row.port,
+      user: row.user.trim(),
+      pass,
+      from: (row.fromEmail || row.user).trim(),
+      source: 'db',
+    };
+  } catch (err) {
+    console.warn('Could not load SystemSmtpConfig from DB, falling back to env:', err instanceof Error ? err.message : err);
+    return undefined;
+  }
+}
 
+export function createSmtpTransporter(override?: SmtpOverrideConfig) {
+  const source = override?.source ?? 'env';
+  const host = (override?.host || process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+  const user = (override?.user || process.env.SMTP_USER || '').trim();
+  const pass = (override?.pass || process.env.SMTP_PASS || '').trim();
+  const port = Number(override?.port ?? process.env.SMTP_PORT) || 587;
+  const from = (override?.from || process.env.SMTP_FROM || (source === 'db' ? user : '') || NEXUS_SENDER_EMAIL).trim();
+
+  if (!/^[a-z0-9.-]+$/i.test(host)) {
+    throw new Error('SMTP_HOST must be a valid hostname (for example smtp.gmail.com).');
+  }
   if (!user || !pass) {
     throw new Error('SMTP_USER and SMTP_PASS must be configured to send email.');
   }
@@ -52,11 +99,17 @@ export function createSmtpTransporter() {
     throw new Error('SMTP_FROM must be a valid email address.');
   }
   if (host.toLowerCase() === 'smtp.gmail.com') {
-    if (user.toLowerCase() !== NEXUS_SENDER_EMAIL) {
-      throw new Error(`For Gmail SMTP, SMTP_USER must be ${NEXUS_SENDER_EMAIL}.`);
-    }
-    if (from.toLowerCase() !== NEXUS_SENDER_EMAIL) {
-      throw new Error(`For Gmail SMTP, SMTP_FROM must be ${NEXUS_SENDER_EMAIL}.`);
+    if (source === 'db') {
+      if (from.toLowerCase() !== user.toLowerCase()) {
+        throw new Error(`For Gmail SMTP, From Email must match SMTP User (${user}).`);
+      }
+    } else {
+      if (user.toLowerCase() !== NEXUS_SENDER_EMAIL) {
+        throw new Error(`For Gmail SMTP, SMTP_USER must be ${NEXUS_SENDER_EMAIL}.`);
+      }
+      if (from.toLowerCase() !== NEXUS_SENDER_EMAIL) {
+        throw new Error(`For Gmail SMTP, SMTP_FROM must be ${NEXUS_SENDER_EMAIL}.`);
+      }
     }
   }
 
@@ -66,13 +119,15 @@ export function createSmtpTransporter() {
       port,
       secure: port === 465,
       auth: { user, pass },
+      connectionTimeout: 12000,
+      greetingTimeout: 10000,
     }),
     from,
   };
 }
 
 export async function sendTestEmail(to: string) {
-  const { transporter, from } = createSmtpTransporter();
+  const { transporter, from } = createSmtpTransporter(await resolveDbSmtpOverride());
   const result = await transporter.sendMail({
     from: `"Nexus AI" <${from}>`,
     to,
@@ -96,7 +151,7 @@ export async function sendPasswordResetEmail({
   actionUrl: string;
   code?: string;
 }) {
-  const { transporter, from } = createSmtpTransporter();
+  const { transporter, from } = createSmtpTransporter(await resolveDbSmtpOverride());
   const safeActionUrl = htmlEscape(actionUrl);
   const otpText = code
     ? `Enter this 6-digit OTP code on the Nexus AI password reset page: ${code}\n\nThis OTP expires in 15 minutes.\n\n`
@@ -141,7 +196,7 @@ export async function sendColleagueInviteEmail({
   code: string;
   activationUrl: string;
 }) {
-  const { transporter, from } = createSmtpTransporter();
+  const { transporter, from } = createSmtpTransporter(await resolveDbSmtpOverride());
   const safeFirstName = htmlEscape(firstName);
   const safeOrgName = htmlEscape(organizationName);
   const safeJobTitle = htmlEscape(jobTitle);
@@ -180,7 +235,7 @@ export async function sendActivationCodeEmail({
   code: string;
   activationUrl: string;
 }) {
-  const { transporter, from } = createSmtpTransporter();
+  const { transporter, from } = createSmtpTransporter(await resolveDbSmtpOverride());
   const safeFirstName = htmlEscape(firstName);
   const safeActivationUrl = htmlEscape(activationUrl);
 

@@ -1,9 +1,21 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, X, Building2, User } from 'lucide-react';
 import { Button } from '@/components/Button';
+
+export interface ApproveModalResult {
+  message: string;
+  emailSent?: boolean;
+  smtpDiagnostic?: string;
+  manualFallback?: {
+    code: string;
+    activationUrl: string;
+  };
+  recipientName?: string;
+  recipientEmail?: string;
+}
 
 export interface PendingUserItem {
   id: string;
@@ -27,9 +39,10 @@ export default function ApproveUserModal({
   user: PendingUserItem | null; 
   isOpen: boolean; 
   onClose: () => void;
-  onApproved: () => void;
+  onApproved: (result?: ApproveModalResult) => void;
 }) {
   const [loading, setLoading] = useState(false);
+  const [errorText, setErrorText] = useState('');
   const [formData, setFormData] = useState({
     companyName: user?.companyName || '',
     isOmnichannelActive: true,
@@ -37,10 +50,20 @@ export default function ApproveUserModal({
     initialMinutes: '500',
   });
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, loading, onClose]);
+
   if (!user) return null;
 
   const handleApprove = async () => {
     setLoading(true);
+    setErrorText('');
     try {
       const res = await fetch(`/api/admin/new-users/approve`, {
         method: 'POST',
@@ -54,11 +77,17 @@ export default function ApproveUserModal({
       const result = await res.json();
       if (!res.ok) throw new Error(result.error || 'Failed to approve user.');
 
-      alert(result.message || 'User approved.');
-      onApproved();
+      onApproved({
+        message: result.message || 'User approved.',
+        emailSent: result.emailSent,
+        smtpDiagnostic: result.smtpDiagnostic,
+        manualFallback: result.manualFallback,
+        recipientName: `${user.firstName} ${user.lastName}`.trim(),
+        recipientEmail: user.email,
+      });
       onClose();
     } catch (error: unknown) {
-      alert(error instanceof Error ? error.message : 'Failed to approve user.');
+      setErrorText(error instanceof Error ? error.message : 'Failed to approve user.');
     } finally {
       setLoading(false);
     }
@@ -67,18 +96,31 @@ export default function ApproveUserModal({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-gray-900/50 dark:bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-gray-900/50 dark:bg-slate-950/80 backdrop-blur-sm overflow-y-auto"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !loading) onClose();
+          }}
+        >
           <motion.div 
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="approve-reg-title"
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
             className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-white/10 rounded-2xl w-full max-w-xl my-8 overflow-hidden shadow-2xl"
           >
             <div className="p-6 border-b border-gray-200 dark:border-white/10 flex justify-between items-center bg-gray-50 dark:bg-slate-800/50 sticky top-0 z-10">
-              <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 text-emerald-500"/> Review & Approve Registration
+              <h3 id="approve-reg-title" className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <CheckCircle2 className="w-5 h-5 text-emerald-500"/> Review &amp; Approve Registration
               </h3>
-              <button onClick={onClose} className="text-gray-500 hover:text-gray-900 dark:text-white transition-colors">
+              <button
+                type="button"
+                aria-label="Close approval modal"
+                onClick={onClose}
+                className="text-gray-500 hover:text-gray-900 dark:text-white transition-colors"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -152,8 +194,17 @@ export default function ApproveUserModal({
                 </div>
               </div>
 
+              {errorText && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
+                >
+                  {errorText}
+                </div>
+              )}
+
               <div className="flex gap-3 pt-4 border-t border-gray-200 dark:border-white/10">
-                <Button onClick={onClose} className="flex-1 bg-transparent hover:bg-gray-100 dark:hover:bg-slate-800 text-gray-600 dark:text-slate-400 font-bold border border-gray-200 dark:border-white/10">Cancel</Button>
+                <Button type="button" onClick={onClose} className="flex-1 bg-transparent hover:bg-gray-100 dark:hover:bg-slate-800 text-gray-600 dark:text-slate-400 font-bold border border-gray-200 dark:border-white/10">Cancel</Button>
                 <Button onClick={handleApprove} disabled={loading} className="flex-[2] bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-[0_0_15px_rgba(16,185,129,0.3)] transition-all">
                   {loading ? 'Approving & Provisioning...' : 'Approve & Send Code'}
                 </Button>

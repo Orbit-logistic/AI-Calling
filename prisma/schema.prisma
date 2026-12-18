@@ -177,6 +177,19 @@ model BillingConfig {
   updatedAt              DateTime      @updatedAt
 }
 
+model SystemSmtpConfig {
+  id            String   @id @default("default")
+  host          String   @default("smtp.gmail.com")
+  port          Int      @default(587)
+  user          String
+  encryptedPass String
+  fromEmail     String?
+  isActive      Boolean  @default(true)
+  updatedBy     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
 model TelephonyProvider {
   id            String   @id @default(cuid())
   name          String

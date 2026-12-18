@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
-import { Building, Globe, Mail, Phone, CheckCircle2, XCircle, Users, Edit, Trash2, X } from 'lucide-react';
-import ApproveUserModal, { type PendingUserItem } from './ApproveUserModal';
+import { Building, Globe, Mail, Phone, CheckCircle2, XCircle, Users, Edit, Trash2, X, Settings, Copy, Check } from 'lucide-react';
+import ApproveUserModal, { type ApproveModalResult, type PendingUserItem } from './ApproveUserModal';
 
 interface ActiveUserItem {
   id: string;
@@ -34,6 +34,27 @@ export default function NewUsersPage() {
   const [smtpMessage, setSmtpMessage] = useState('');
   const [testEmail, setTestEmail] = useState('');
   const [testEmailSending, setTestEmailSending] = useState(false);
+  const [actionNotice, setActionNotice] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+  const [manualFallback, setManualFallback] = useState<{
+    email?: string;
+    name?: string;
+    code: string;
+    activationUrl: string;
+  } | null>(null);
+  const [copiedFallback, setCopiedFallback] = useState(false);
+
+  // Super Admin SMTP Settings Drawer/Panel (Option B)
+  const [showSmtpPanel, setShowSmtpPanel] = useState(false);
+  const [smtpSource, setSmtpSource] = useState<'database' | 'env' | 'unconfigured'>('env');
+  const [smtpHasPassword, setSmtpHasPassword] = useState(false);
+  const [smtpSaving, setSmtpSaving] = useState(false);
+  const [smtpForm, setSmtpForm] = useState({
+    host: 'smtp.gmail.com',
+    port: '587',
+    user: 'nexusaicall@gmail.com',
+    fromEmail: 'nexusaicall@gmail.com',
+    password: '',
+  });
 
   // Edit Modal State
   const [editingUser, setEditingUser] = useState<ActiveUserItem | null>(null);
@@ -66,8 +87,12 @@ export default function NewUsersPage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetch('/api/admin/new-users'), fetch('/api/admin/users')])
-      .then(async ([resPending, resActive]) => {
+    Promise.all([
+      fetch('/api/admin/new-users'),
+      fetch('/api/admin/users'),
+      fetch('/api/admin/smtp-config'),
+    ])
+      .then(async ([resPending, resActive, resSmtp]) => {
         if (!active) return;
         if (resPending.ok) {
           const data = await resPending.json();
@@ -79,6 +104,20 @@ export default function NewUsersPage() {
         if (resActive.ok) {
           const data = await resActive.json();
           if (active) setActiveUsers(data.users || []);
+        }
+        if (resSmtp.ok) {
+          const smtpData = await resSmtp.json();
+          if (active && smtpData?.config) {
+            setSmtpSource(smtpData.config.source || 'env');
+            setSmtpHasPassword(Boolean(smtpData.config.hasPassword));
+            setSmtpForm((prev) => ({
+              ...prev,
+              host: smtpData.config.host || prev.host,
+              port: String(smtpData.config.port || 587),
+              user: smtpData.config.user || prev.user,
+              fromEmail: smtpData.config.fromEmail || smtpData.config.user || prev.fromEmail,
+            }));
+          }
         }
         if (active) setLoading(false);
       })
@@ -109,9 +148,10 @@ export default function NewUsersPage() {
     });
     if (res.ok) {
       setEditingUser(null);
+      setActionNotice({ type: 'ok', text: 'User role updated successfully.' });
       fetchUsers();
     } else {
-      alert("Error updating user.");
+      setActionNotice({ type: 'err', text: 'Error updating user.' });
     }
   };
 
@@ -119,6 +159,7 @@ export default function NewUsersPage() {
     if (!confirm("Are you sure you want to delete this user? This cannot be undone.")) return;
     const res = await fetch(`/api/admin/users/${id}`, { method: 'DELETE' });
     if (res.ok) {
+      setActionNotice({ type: 'ok', text: 'User deleted.' });
       fetchUsers();
     }
   };
@@ -129,8 +170,9 @@ export default function NewUsersPage() {
     });
     if (res.ok) {
       setPendingUsers((prev) => prev.filter((u) => u.id !== id));
+      setActionNotice({ type: 'ok', text: 'Pending registration rejected.' });
     } else {
-      alert('Failed to reject request.');
+      setActionNotice({ type: 'err', text: 'Failed to reject request.' });
     }
   };
 
@@ -146,22 +188,103 @@ export default function NewUsersPage() {
     }
   };
 
-  const handleResendActivationCode = async (id: string) => {
-    setResendingId(id);
+  const handleResendActivationCode = async (user: ApprovedUserItem) => {
+    setResendingId(user.id);
+    setActionNotice(null);
+    setManualFallback(null);
     try {
       const response = await fetch('/api/admin/new-users/resend-activation-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id }),
+        body: JSON.stringify({ id: user.id }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Could not send activation code.');
-      alert(result.message || 'A new activation code was sent.');
+      if (!response.ok) {
+        if (result.manualFallback) {
+          setManualFallback({
+            email: user.email,
+            name: `${user.firstName} ${user.lastName}`.trim(),
+            code: result.manualFallback.code,
+            activationUrl: result.manualFallback.activationUrl,
+          });
+        }
+        throw new Error(result.error || 'Could not send activation code.');
+      }
+      setActionNotice({ type: 'ok', text: result.message || 'A new activation code was sent.' });
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'Could not send activation code.');
+      setActionNotice({
+        type: 'warn',
+        text: error instanceof Error ? error.message : 'Could not send activation code.',
+      });
     } finally {
       setResendingId(null);
     }
+  };
+
+  const handleSaveSmtpConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSmtpSaving(true);
+    setSmtpMessage('');
+    try {
+      const res = await fetch('/api/admin/smtp-config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          host: smtpForm.host,
+          port: Number(smtpForm.port) || 587,
+          user: smtpForm.user,
+          fromEmail: smtpForm.fromEmail,
+          password: smtpForm.password,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not save SMTP settings.');
+      }
+      setSmtpSource('database');
+      setSmtpHasPassword(true);
+      setSmtpForm((prev) => ({ ...prev, password: '' }));
+      setSmtpMessage(data.message || 'SMTP settings saved.');
+    } catch (err) {
+      setSmtpMessage(err instanceof Error ? err.message : 'Could not save SMTP settings.');
+    } finally {
+      setSmtpSaving(false);
+    }
+  };
+
+  const handleResetSmtpConfig = async () => {
+    setSmtpSaving(true);
+    setSmtpMessage('');
+    try {
+      const res = await fetch('/api/admin/smtp-config', { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not reset SMTP settings.');
+      const refresh = await fetch('/api/admin/smtp-config').then((r) => (r.ok ? r.json() : null));
+      if (refresh?.config) {
+        setSmtpSource(refresh.config.source || 'env');
+        setSmtpHasPassword(Boolean(refresh.config.hasPassword));
+        setSmtpForm({
+          host: refresh.config.host || 'smtp.gmail.com',
+          port: String(refresh.config.port || 587),
+          user: refresh.config.user || '',
+          fromEmail: refresh.config.fromEmail || '',
+          password: '',
+        });
+      }
+      setSmtpMessage(data.message || 'Reverted to .env SMTP configuration.');
+    } catch (err) {
+      setSmtpMessage(err instanceof Error ? err.message : 'Could not reset SMTP settings.');
+    } finally {
+      setSmtpSaving(false);
+    }
+  };
+
+  const handleCopyFallback = async () => {
+    if (!manualFallback) return;
+    const text = `Nexus AI Activation\nLink: ${manualFallback.activationUrl}\nOTP Code: ${manualFallback.code}`;
+    await navigator.clipboard.writeText(text);
+    setCopiedFallback(true);
+    setTimeout(() => setCopiedFallback(false), 2500);
   };
 
   const handleTestSmtp = async () => {
@@ -212,22 +335,49 @@ export default function NewUsersPage() {
         user={approvingUser} 
         isOpen={!!approvingUser} 
         onClose={() => setApprovingUser(null)}
-        onApproved={fetchUsers}
+        onApproved={(res?: ApproveModalResult) => {
+          if (res) {
+            setActionNotice({
+              type: res.emailSent ? 'ok' : 'warn',
+              text: res.message,
+            });
+            if (res.manualFallback) {
+              setManualFallback({
+                email: res.recipientEmail,
+                name: res.recipientName,
+                code: res.manualFallback.code,
+                activationUrl: res.manualFallback.activationUrl,
+              });
+            } else {
+              setManualFallback(null);
+            }
+          }
+          void fetchUsers();
+        }}
       />
-      <div className="flex justify-between items-center">
+      <div className="flex flex-col lg:flex-row justify-between lg:items-center gap-4">
         <div>
           <h1 className="text-3xl font-bold text-gray-900 dark:text-white flex items-center gap-3">
             <span className="bg-indigo-100 dark:bg-indigo-500/20 p-2 rounded-xl text-indigo-600 dark:text-indigo-400">
               <Users className="w-8 h-8" />
             </span>
-            Users & Approvals
+            Users &amp; Approvals
           </h1>
-          <p className="text-gray-500 mt-2">Manage pending registrations and active admin users.</p>
+          <p className="text-gray-500 mt-2">Manage pending registrations, SMTP email server, and active admin users.</p>
         </div>
-        <div className="flex w-full max-w-sm flex-col items-end gap-2">
+        <div className="flex w-full max-w-md flex-col items-end gap-2">
           <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              onClick={() => setShowSmtpPanel((v) => !v)}
+              aria-expanded={showSmtpPanel}
+              className="bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 dark:bg-slate-900 dark:border-white/15 dark:text-indigo-300"
+            >
+              <Settings className="w-4 h-4 mr-1.5" />
+              {showSmtpPanel ? 'Hide SMTP Settings' : 'Configure SMTP'}
+            </Button>
             <Button onClick={handleTestSmtp} disabled={smtpChecking || testEmailSending}>
-              {smtpChecking ? 'Checking Gmail SMTP...' : 'Check Gmail SMTP'}
+              {smtpChecking ? 'Checking SMTP...' : 'Check Gmail SMTP'}
             </Button>
           </div>
           <form onSubmit={handleSendTestEmail} className="flex w-full gap-2">
@@ -252,9 +402,10 @@ export default function NewUsersPage() {
           </form>
           {smtpMessage && (
             <p
+              role="status"
               aria-live="polite"
-              className={`max-w-sm text-right text-sm ${
-                smtpMessage.startsWith('Gmail SMTP login verified') || smtpMessage.startsWith('Test email sent')
+              className={`max-w-md text-right text-sm ${
+                smtpMessage.includes('verified') || smtpMessage.startsWith('Test email sent') || smtpMessage.includes('successfully!')
                   ? 'text-emerald-600 dark:text-emerald-400'
                   : 'text-red-600 dark:text-red-400'
               }`}
@@ -265,20 +416,222 @@ export default function NewUsersPage() {
         </div>
       </div>
 
-      <div className="flex border-b border-gray-200 dark:border-gray-800">
+      {/* Super Admin SMTP Configuration Panel (Option B) */}
+      {showSmtpPanel && (
+        <section
+          aria-label="SMTP Email Server Settings"
+          className="bg-white dark:bg-slate-900 border border-indigo-200 dark:border-white/10 rounded-2xl p-6 shadow-sm space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 dark:border-white/10 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <Mail className="w-4 h-4 text-indigo-600" />
+                SMTP Server Settings (Database Override)
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Active source:{' '}
+                <strong className="text-indigo-700 dark:text-indigo-300">
+                  {smtpSource === 'database'
+                    ? 'Database (Encrypted)'
+                    : smtpSource === 'env'
+                      ? 'Server .env'
+                      : 'Not configured'}
+                </strong>
+                . Passwords are AES-256-GCM encrypted before saving.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() =>
+                  setSmtpForm((p) => ({ ...p, host: 'smtp.gmail.com', port: '587' }))
+                }
+                className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-semibold hover:bg-indigo-100"
+              >
+                Preset: Gmail (587)
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setSmtpForm((p) => ({ ...p, host: 'smtp-relay.brevo.com', port: '587' }))
+                }
+                className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200"
+              >
+                Preset: Brevo
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setSmtpForm((p) => ({ ...p, host: 'smtp.resend.com', port: '465' }))
+                }
+                className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold hover:bg-slate-200"
+              >
+                Preset: Resend
+              </button>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveSmtpConfig} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div>
+              <label htmlFor="smtp-host" className="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">
+                SMTP Host *
+              </label>
+              <input
+                id="smtp-host"
+                type="text"
+                required
+                value={smtpForm.host}
+                onChange={(e) => setSmtpForm((p) => ({ ...p, host: e.target.value }))}
+                placeholder="smtp.gmail.com"
+                className="w-full rounded-xl border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-slate-950 px-3 py-2 text-sm text-gray-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label htmlFor="smtp-port" className="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">
+                Port *
+              </label>
+              <input
+                id="smtp-port"
+                type="number"
+                required
+                min={1}
+                max={65535}
+                value={smtpForm.port}
+                onChange={(e) => setSmtpForm((p) => ({ ...p, port: e.target.value }))}
+                placeholder="587"
+                className="w-full rounded-xl border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-slate-950 px-3 py-2 text-sm text-gray-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label htmlFor="smtp-user" className="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">
+                SMTP Email / User *
+              </label>
+              <input
+                id="smtp-user"
+                type="text"
+                required
+                value={smtpForm.user}
+                onChange={(e) => setSmtpForm((p) => ({ ...p, user: e.target.value }))}
+                placeholder="nexusaicall@gmail.com"
+                className="w-full rounded-xl border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-slate-950 px-3 py-2 text-sm text-gray-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label htmlFor="smtp-from" className="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">
+                From Email
+              </label>
+              <input
+                id="smtp-from"
+                type="email"
+                value={smtpForm.fromEmail}
+                onChange={(e) => setSmtpForm((p) => ({ ...p, fromEmail: e.target.value }))}
+                placeholder="nexusaicall@gmail.com"
+                className="w-full rounded-xl border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-slate-950 px-3 py-2 text-sm text-gray-900 dark:text-white"
+              />
+            </div>
+            <div>
+              <label htmlFor="smtp-pass" className="block text-xs font-bold text-gray-600 dark:text-gray-300 mb-1">
+                App Password {smtpSource === 'database' && smtpHasPassword ? '(Saved)' : '*'}
+              </label>
+              <input
+                id="smtp-pass"
+                type="password"
+                value={smtpForm.password}
+                onChange={(e) => setSmtpForm((p) => ({ ...p, password: e.target.value }))}
+                placeholder={smtpSource === 'database' && smtpHasPassword ? 'Leave blank to keep' : '16-char App Password'}
+                className="w-full rounded-xl border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-slate-950 px-3 py-2 text-sm text-gray-900 dark:text-white"
+              />
+            </div>
+            <div className="sm:col-span-2 lg:col-span-5 flex flex-wrap items-center justify-end gap-2 pt-1">
+              {smtpSource === 'database' && (
+                <Button
+                  type="button"
+                  onClick={handleResetSmtpConfig}
+                  disabled={smtpSaving}
+                  className="bg-gray-100 hover:bg-gray-200 text-gray-700 dark:bg-slate-800 dark:text-gray-300"
+                >
+                  Revert to .env
+                </Button>
+              )}
+              <Button type="submit" disabled={smtpSaving} className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold">
+                {smtpSaving ? 'Saving & Verifying...' : 'Save & Verify SMTP'}
+              </Button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* Accessible Action Status + Manual Fallback Card */}
+      {actionNotice && (
+        <div
+          role={actionNotice.type === 'err' ? 'alert' : 'status'}
+          aria-live="polite"
+          className={`rounded-xl border px-4 py-3 text-sm font-medium flex flex-col gap-2 ${
+            actionNotice.type === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : actionNotice.type === 'warn'
+                ? 'border-amber-200 bg-amber-50 text-amber-900'
+                : 'border-red-200 bg-red-50 text-red-800'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span>{actionNotice.text}</span>
+            <button
+              type="button"
+              aria-label="Dismiss notification"
+              onClick={() => setActionNotice(null)}
+              className="p-1 rounded hover:bg-black/5"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {manualFallback && (
+            <div className="rounded-lg bg-white/90 border border-amber-200 p-3 text-xs text-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="font-bold text-slate-900">
+                  Manual Activation Fallback {manualFallback.email ? `(${manualFallback.email})` : ''}
+                </div>
+                <div>
+                  OTP Code: <span className="font-mono font-black text-indigo-700 text-sm">{manualFallback.code}</span>
+                </div>
+                <div className="truncate font-mono text-[11px] text-slate-600">{manualFallback.activationUrl}</div>
+              </div>
+              <Button
+                type="button"
+                onClick={handleCopyFallback}
+                className="shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
+              >
+                {copiedFallback ? <Check className="w-3.5 h-3.5 mr-1" /> : <Copy className="w-3.5 h-3.5 mr-1" />}
+                {copiedFallback ? 'Copied!' : 'Copy Link & Code'}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div role="tablist" aria-label="Registration approval sections" className="flex border-b border-gray-200 dark:border-gray-800">
         <button 
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'pending'}
           onClick={() => setActiveTab('pending')}
           className={`px-6 py-3 font-medium text-sm border-b-2 transition-colors ${activeTab === 'pending' ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400' : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'}`}
         >
           Pending Registrations ({pendingUsers.length})
         </button>
         <button 
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'approved'}
           onClick={() => setActiveTab('approved')}
           className={`px-6 py-3 font-medium text-sm border-b-2 transition-colors ${activeTab === 'approved' ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400' : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'}`}
         >
           Approved - Activation ({approvedUsers.length})
         </button>
         <button 
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'active'}
           onClick={() => setActiveTab('active')}
           className={`px-6 py-3 font-medium text-sm border-b-2 transition-colors ${activeTab === 'active' ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400' : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'}`}
         >
@@ -365,7 +718,7 @@ export default function NewUsersPage() {
                   <p className="text-sm text-gray-500 mt-1">{user.email}</p>
                 </div>
                 <Button
-                  onClick={() => handleResendActivationCode(user.id)}
+                  onClick={() => handleResendActivationCode(user)}
                   disabled={resendingId === user.id}
                   className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-5 py-2 shadow disabled:opacity-60"
                 >
@@ -419,14 +772,22 @@ export default function NewUsersPage() {
                   </td>
                   <td className="px-6 py-4">
                     <div className="flex items-center gap-2">
-                      <button onClick={() => {
+                      <button
+                        type="button"
+                        aria-label={`Edit role for ${user.email}`}
+                        onClick={() => {
                         setEditingUser(user);
                         setEditRole(user.role);
                         setEditOrgId(user.organizationId || '');
                       }} className="p-2 text-gray-400 hover:text-indigo-600 bg-gray-100 dark:bg-gray-800 rounded-lg">
                         <Edit className="w-4 h-4" />
                       </button>
-                      <button onClick={() => handleDeleteUser(user.id)} className="p-2 text-gray-400 hover:text-red-600 bg-gray-100 dark:bg-gray-800 rounded-lg">
+                      <button
+                        type="button"
+                        aria-label={`Delete user ${user.email}`}
+                        onClick={() => handleDeleteUser(user.id)}
+                        className="p-2 text-gray-400 hover:text-red-600 bg-gray-100 dark:bg-gray-800 rounded-lg"
+                      >
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>

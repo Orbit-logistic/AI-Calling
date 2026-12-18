@@ -110,6 +110,14 @@ function main() {
     console.warn(`WARNING: NEXTAUTH_SECRET in ${sources.NEXTAUTH_SECRET || 'env'} has only ${nextAuth.length} chars (< 32)!`);
   }
 
+  const smtpHost = merged.SMTP_HOST || process.env.SMTP_HOST || 'smtp.gmail.com(default)';
+  const smtpPort = merged.SMTP_PORT || process.env.SMTP_PORT || '587(default)';
+  const smtpUser = merged.SMTP_USER || process.env.SMTP_USER || '';
+  const smtpPass = merged.SMTP_PASS || process.env.SMTP_PASS || '';
+  console.log(
+    `SMTP env -> host:${smtpHost}, port:${smtpPort}, user:${smtpUser ? 'set' : 'unset'} (${sources.SMTP_USER || 'unset'}), passLen:${smtpPass.length}`
+  );
+
   let prismaDbUrl = dbUrl;
   if ((dbUrl.includes('pgbouncer=true') || dbUrl.includes(':6543')) && directUrl && !directUrl.includes('localhost')) {
     prismaDbUrl = directUrl;

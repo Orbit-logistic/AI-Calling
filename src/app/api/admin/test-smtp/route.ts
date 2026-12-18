@@ -1,12 +1,24 @@
 import { NextResponse } from 'next/server';
 import { AuthorizationError, requireSuperAdmin } from '@/lib/authorization';
 import { prisma } from '@/lib/db';
+import { decryptSecret } from '@/lib/encryption';
 import { createSmtpTransporter, sendTestEmail } from '@/lib/email';
 
 export async function GET() {
   try {
     await requireSuperAdmin();
-    const { transporter } = createSmtpTransporter();
+    const dbRow = await prisma.systemSmtpConfig?.findUnique?.({ where: { id: 'default' } }).catch(() => null);
+    const { transporter } =
+      dbRow && dbRow.isActive && dbRow.user && dbRow.encryptedPass
+        ? createSmtpTransporter({
+            host: dbRow.host.trim(),
+            port: dbRow.port,
+            user: dbRow.user.trim(),
+            pass: decryptSecret(dbRow.encryptedPass).trim(),
+            from: (dbRow.fromEmail || dbRow.user).trim(),
+            source: 'db',
+          })
+        : createSmtpTransporter();
     const success = await transporter.verify();
     return NextResponse.json({ success });
   } catch (error: unknown) {
@@ -67,9 +79,14 @@ function smtpErrorResponse(error: unknown, message: string) {
     /^[A-Z0-9_]+$/.test(error.code)
       ? error.code
       : undefined;
+  const rawMessage = error instanceof Error ? error.message : '';
   const errorMessage =
     code === 'EAUTH'
       ? 'Gmail rejected the SMTP login. Update the server SMTP_PASS with a valid Google App Password for nexusaicall@gmail.com.'
-      : `${message} Check the Gmail configuration and server network access.`;
+      : code === 'EDNS' || code === 'ENOTFOUND' || code === 'EAI_AGAIN'
+        ? `SMTP DNS lookup failed (${code}). Check SMTP Host (e.g. smtp.gmail.com) in SMTP Settings.`
+        : rawMessage.includes('SMTP_') || rawMessage.includes('Gmail SMTP')
+          ? rawMessage
+          : `${message} Check the Gmail configuration and server network access.`;
   return NextResponse.json({ error: errorMessage, ...(code ? { code } : {}) }, { status: 503 });
 }

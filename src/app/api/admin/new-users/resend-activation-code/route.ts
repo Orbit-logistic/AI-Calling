@@ -3,6 +3,7 @@ import { AuthorizationError, requireSuperAdmin } from '@/lib/authorization';
 import { createActivationCode } from '@/lib/auth/activation-code';
 import { createActivationUrl, sendActivationCodeEmail } from '@/lib/email';
 import { prisma } from '@/lib/db';
+import { formatSafeSmtpErrorMessage } from '@/lib/smtp-diagnostics';
 
 export async function POST(req: Request) {
   try {
@@ -41,12 +42,32 @@ export async function POST(req: Request) {
       );
     }
 
-    await sendActivationCodeEmail({
-      to: pending.email,
-      firstName: pending.firstName,
-      code: activation.code,
-      activationUrl: createActivationUrl(pending.id),
-    });
+    const activationUrl = createActivationUrl(pending.id);
+    try {
+      await sendActivationCodeEmail({
+        to: pending.email,
+        firstName: pending.firstName,
+        code: activation.code,
+        activationUrl,
+      });
+    } catch (emailError: unknown) {
+      const diagnostic = formatSafeSmtpErrorMessage(
+        emailError,
+        'Could not send the activation code. Check SMTP settings and try again.'
+      );
+      console.error('Failed to resend activation code email:', emailError);
+      return NextResponse.json(
+        {
+          success: false,
+          error: diagnostic,
+          manualFallback: {
+            code: activation.code,
+            activationUrl,
+          },
+        },
+        { status: 503 }
+      );
+    }
 
     return NextResponse.json({ success: true, message: 'A new activation code was sent.' });
   } catch (error: unknown) {

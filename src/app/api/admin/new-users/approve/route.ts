@@ -5,6 +5,7 @@ import { createActivationUrl, sendActivationCodeEmail } from '@/lib/email';
 import { prisma } from '@/lib/db';
 import { applyEntitlementUnlock, NexusModuleSlug, PLAN_TO_MODULES } from '@/lib/billing/entitlements';
 import { saveOrganizationIndustry } from '@/lib/calendar/googleCalendarService';
+import { formatSafeSmtpErrorMessage } from '@/lib/smtp-diagnostics';
 
 export async function POST(req: Request) {
   try {
@@ -140,16 +141,22 @@ export async function POST(req: Request) {
       }
     }
 
+    const activationUrl = createActivationUrl(pending.id);
     let emailSent = false;
+    let smtpDiagnostic: string | null = null;
     try {
       await sendActivationCodeEmail({
         to: pending.email,
         firstName: pending.firstName,
         code: activation.code,
-        activationUrl: createActivationUrl(pending.id),
+        activationUrl,
       });
       emailSent = true;
     } catch (emailError) {
+      smtpDiagnostic = formatSafeSmtpErrorMessage(
+        emailError,
+        'Could not send the activation email. Check SMTP Settings and resend the code.'
+      );
       console.error('Failed to send activation code email after approval:', emailError);
     }
 
@@ -157,9 +164,18 @@ export async function POST(req: Request) {
       success: true,
       orgId: org.id,
       emailSent,
+      ...(smtpDiagnostic ? { smtpDiagnostic } : {}),
+      ...(!emailSent
+        ? {
+            manualFallback: {
+              code: activation.code,
+              activationUrl,
+            },
+          }
+        : {}),
       message: emailSent
         ? 'Registration approved and activation code email accepted by SMTP.'
-        : 'Registration approved, but the activation email could not be sent. Check SMTP settings and resend the code from Approved registrations.',
+        : `Registration approved, but the activation email could not be sent (${smtpDiagnostic}). Check SMTP settings or share the fallback code/link below.`,
     });
   } catch (error: unknown) {
     if (error instanceof AuthorizationError) {
