@@ -4,21 +4,16 @@ export const ACTIVATION_CODE_TTL_MS = 15 * 60 * 1000;
 export const ACTIVATION_CODE_MAX_ATTEMPTS = 5;
 
 function getActivationCodeSecret() {
-  const nextAuthSecret = process.env.NEXTAUTH_SECRET?.trim();
-  if (nextAuthSecret) {
-    if (nextAuthSecret.length < 32) {
-      throw new Error('NEXTAUTH_SECRET must be configured with at least 32 characters to issue activation codes.');
+  const candidates = [
+    process.env.NEXTAUTH_SECRET?.trim(),
+    process.env.ENCRYPTION_KEY?.trim(),
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(),
+  ];
+
+  for (const candidate of candidates) {
+    if (candidate && candidate.length >= 32) {
+      return candidate;
     }
-    return nextAuthSecret;
-  }
-
-  const fallbackSecret =
-    process.env.ENCRYPTION_KEY?.trim() ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    '';
-
-  if (fallbackSecret.length >= 32) {
-    return fallbackSecret;
   }
 
   throw new Error('NEXTAUTH_SECRET must be configured with at least 32 characters to issue activation codes.');

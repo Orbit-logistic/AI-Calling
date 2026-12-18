@@ -26,12 +26,14 @@ describe('activation email codes', () => {
 
   it('requires a strong server-side secret before generating a code', () => {
     vi.stubEnv('NEXTAUTH_SECRET', 'short');
+    vi.stubEnv('ENCRYPTION_KEY', '');
+    vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '');
 
     expect(() => createActivationCode('registration-1')).toThrow('NEXTAUTH_SECRET');
   });
 
-  it('falls back to ENCRYPTION_KEY when NEXTAUTH_SECRET is not set', () => {
-    vi.stubEnv('NEXTAUTH_SECRET', '');
+  it('falls back to ENCRYPTION_KEY when NEXTAUTH_SECRET is unset or shorter than 32 chars', () => {
+    vi.stubEnv('NEXTAUTH_SECRET', 'short-placeholder');
     vi.stubEnv('ENCRYPTION_KEY', '0123456789abcdef0123456789abcdef');
 
     const pendingId = 'registration-fallback-1';
