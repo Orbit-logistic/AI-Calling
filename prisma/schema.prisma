@@ -31,12 +31,44 @@ enum BillingPolicy {
   PER_SECOND
 }
 
+enum IndustryType {
+  government_services
+  e_governance_utilities
+  hotels_hospitality
+  healthcare_hospitals
+  schools_colleges
+  automobile_service
+  manufacturing_enterprise
+  financial_cooperatives
+  insurance_remittance
+  it_software_saas
+  telecom_isp
+  real_estate_construction
+  private_corporate
+  legal_audit_consulting
+  retail_ecommerce
+  logistics_transport
+  manpower_foreign_employment
+  ngo_ingo_development
+  media_events_entertainment
+  others
+}
+
+enum TicketPriority {
+  low
+  medium
+  high
+  urgent
+}
+
 model Organization {
-  id        String   @id @default(cuid())
-  name      String
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String       @id @default(cuid())
+  name         String
+  industryType IndustryType @default(others)
+  slaHours     Int          @default(24)
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
 
   // New Subscription Flags
   isOmnichannelActive   Boolean   @default(false)
@@ -79,6 +111,8 @@ model Organization {
   officeExtensions         OfficeExtension[]
   coldCallLeads            ColdCallLead[]
   voiceProfile             VoiceProfile?
+  routingRules             DepartmentRoutingRule[]
+  crmRecords               CrmRecord[]
 }
 
 model User {
@@ -88,10 +122,11 @@ model User {
   phone           String?       @unique
   avatarUrl       String?
   role            Role          @default(VIEWER)
-  jobTitle        String?
-  department      String?
-  allowedModules  String[]      @default([])
-  restrictModules Boolean       @default(false)
+  jobTitle           String?
+  department         String?
+  allowedModules     String[]      @default([])
+  allowedPermissions String[]      @default([])
+  restrictModules    Boolean       @default(false)
   organizationId  String?
   organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
   createdAt       DateTime      @default(now())
@@ -585,6 +620,7 @@ model PendingRegistration {
   organizationId           String?
   assignedRole             Role     @default(ORGANIZATION_ADMIN)
   allowedModules           String[] @default([])
+  allowedPermissions       String[] @default([])
   restrictModules          Boolean  @default(false)
   invitedById              String?
   activationCodeHash       String?
@@ -899,4 +935,60 @@ model OfficeExtension {
 
   @@unique([organizationId, extensionNumber])
   @@index([organizationId])
+}
+
+model DepartmentRoutingRule {
+  id              String         @id @default(cuid())
+  organizationId  String
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  departmentName  String
+  keywordsJson    Json // string[]
+  wardOrBranch    String?
+  assigneeUserId  String?
+  priorityDefault TicketPriority @default(medium)
+  pbxExtension    String?
+  notifyEmail     String?
+  notifyWhatsapp  String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@unique([organizationId, departmentName])
+  @@index([organizationId])
+}
+
+model CrmRecord {
+  id             String           @id @default(cuid())
+  organizationId String
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  industryType   IndustryType
+  title          String
+  phone          String?
+  stage          String           @default("new")
+  priority       TicketPriority   @default(medium)
+  assignedDept   String
+  assignedUserId String?
+  slaDueAt       DateTime?
+  metadataJson   Json // Sector-specific fields
+  events         CrmRecordEvent[]
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([organizationId])
+  @@index([organizationId, assignedDept])
+  @@index([organizationId, priority])
+  @@index([organizationId, slaDueAt])
+}
+
+model CrmRecordEvent {
+  id          String    @id @default(cuid())
+  crmRecordId String
+  crmRecord   CrmRecord @relation(fields: [crmRecordId], references: [id], onDelete: Cascade)
+  eventType   String // 'ai_routed' | 'forwarded' | 'escalated' | 'stage_updated'
+  fromDept    String?
+  toDept      String?
+  actorType   String // 'ai' | 'user' | 'system'
+  note        String?
+  createdAt   DateTime  @default(now())
+
+  @@index([crmRecordId])
 }

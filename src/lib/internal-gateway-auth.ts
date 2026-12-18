@@ -22,6 +22,7 @@ export const GATEWAY_PROXY_PATHS = [
   '/api/org/otp/verify',
   '/api/org/calendar/slots',
   '/api/org/calendar/book',
+  '/api/crm/route-call',
 ] as const;
 
 export function isGatewayProxyPath(pathname: string): boolean {

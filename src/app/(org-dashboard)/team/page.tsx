@@ -12,15 +12,27 @@ import {
   Mail,
   Pencil,
   Phone,
+  Plus,
   RefreshCw,
   Shield,
   ShieldCheck,
+  Tags,
   Trash2,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { Button } from '@/components/Button';
+import {
+  INDUSTRY_CONFIG,
+  INDUSTRY_TYPES,
+  type IndustryType,
+} from '@/lib/crm/industryConfig';
+import {
+  CRM_PERMISSIONS,
+  suggestPermissionsForRoleDept,
+  type PermissionOption,
+} from '@/lib/crm/permissions';
 
 interface ModuleItem {
   slug: string;
@@ -36,6 +48,7 @@ interface TeamMember {
   jobTitle: string | null;
   department: string | null;
   allowedModules: string[];
+  allowedPermissions: string[];
   restrictModules: boolean;
   createdAt: string;
 }
@@ -50,9 +63,22 @@ interface PendingInvite {
   department: string | null;
   assignedRole: string;
   allowedModules: string[];
+  allowedPermissions: string[];
   restrictModules: boolean;
   activationCodeExpiresAt: string | null;
   createdAt: string;
+}
+
+interface RoutingRuleItem {
+  id: string;
+  departmentName: string;
+  keywordsJson: string[] | unknown;
+  wardOrBranch?: string | null;
+  assigneeUserId?: string | null;
+  priorityDefault: 'low' | 'medium' | 'high' | 'urgent';
+  pbxExtension?: string | null;
+  notifyEmail?: string | null;
+  notifyWhatsapp?: string | null;
 }
 
 const INDUSTRY_PRESETS: Array<{
@@ -121,10 +147,25 @@ export default function OrganizationTeamPage() {
   const [modulesCatalog, setModulesCatalog] = useState<ModuleItem[]>(DEFAULT_MODULES);
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
+  const [orgIndustry, setOrgIndustry] = useState<IndustryType>('others');
+  const [orgSlaHours, setOrgSlaHours] = useState<number>(24);
+  const [departments, setDepartments] = useState<string[]>([]);
+  const [routingRules, setRoutingRules] = useState<RoutingRuleItem[]>([]);
 
   const [showGuide, setShowGuide] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
+  const [showDeptModal, setShowDeptModal] = useState(false);
   const [editingMember, setEditingMember] = useState<TeamMember | null>(null);
+
+  // Add/Edit Department modal state
+  const [deptNameInput, setDeptNameInput] = useState('');
+  const [deptKeywordsInput, setDeptKeywordsInput] = useState('');
+  const [deptPriorityInput, setDeptPriorityInput] = useState<'low' | 'medium' | 'high' | 'urgent'>('medium');
+  const [deptExtInput, setDeptExtInput] = useState('');
+  const [deptNotifyEmailInput, setDeptNotifyEmailInput] = useState('');
+  const [deptNotifyWaInput, setDeptNotifyWaInput] = useState('');
+  const [deptAssigneeInput, setDeptAssigneeInput] = useState('');
+  const [savingDept, setSavingDept] = useState(false);
 
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [resendingId, setResendingId] = useState<string | null>(null);
@@ -136,10 +177,14 @@ export default function OrganizationTeamPage() {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [jobTitle, setJobTitle] = useState('Receptionist');
-  const [department, setDepartment] = useState('Corporate Office');
+  const [department, setDepartment] = useState('General Desk');
+  const [customDepartment, setCustomDepartment] = useState('');
   const [role, setRole] = useState('AGENT');
   const [restrictModules, setRestrictModules] = useState(true);
   const [selectedModules, setSelectedModules] = useState<string[]>(['customer_crm', 'office_extensions']);
+  const [selectedPermissions, setSelectedPermissions] = useState<string[]>(
+    suggestPermissionsForRoleDept({ role: 'AGENT', department: 'Reception', industryType: 'others' })
+  );
   const [submitting, setSubmitting] = useState(false);
 
   // Edit member form state
@@ -148,6 +193,7 @@ export default function OrganizationTeamPage() {
   const [editDepartment, setEditDepartment] = useState('');
   const [editRestrictModules, setEditRestrictModules] = useState(false);
   const [editAllowedModules, setEditAllowedModules] = useState<string[]>([]);
+  const [editAllowedPermissions, setEditAllowedPermissions] = useState<string[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
 
   const loadTeam = useCallback(async () => {
@@ -165,6 +211,17 @@ export default function OrganizationTeamPage() {
       }
       setForbiddenMsg(null);
       setOrganizationName(data.organization?.name || 'Your Organization');
+      const effIndustry = (data.organization?.effectiveIndustry || 'others') as IndustryType;
+      setOrgIndustry(effIndustry);
+      setOrgSlaHours(Number(data.organization?.slaHours || 24));
+      const deptList = Array.isArray(data.departments)
+        ? data.departments
+        : INDUSTRY_CONFIG[effIndustry]?.defaultDepartments || ['General Desk'];
+      setDepartments(deptList);
+      setRoutingRules(Array.isArray(data.routingRules) ? data.routingRules : []);
+      if (deptList.length > 0 && (!department || department === 'General Desk')) {
+        setDepartment(deptList[0]);
+      }
       setCurrentUserId(data.currentUserId || '');
       setUnlockedModules(Array.isArray(data.unlockedModules) ? data.unlockedModules : []);
       setStrictLock(Boolean(data.strictLock));
@@ -204,6 +261,7 @@ export default function OrganizationTeamPage() {
     setSubmitting(true);
     setFeedback(null);
     try {
+      const effectiveDept = department === '__CUSTOM__' ? customDepartment.trim() : department;
       const res = await fetch('/api/org/team', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -213,15 +271,28 @@ export default function OrganizationTeamPage() {
           email,
           phone,
           jobTitle,
-          department,
+          department: effectiveDept,
           role,
           restrictModules: role === 'ORGANIZATION_ADMIN' ? false : restrictModules,
           allowedModules: role === 'ORGANIZATION_ADMIN' ? [] : selectedModules,
+          allowedPermissions: role === 'ORGANIZATION_ADMIN' ? [] : selectedPermissions,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || 'Could not invite colleague.');
+        throw new Error(data.error || 'Could not invite user.');
+      }
+      // Also ensure custom department exists in routing rules if newly typed
+      if (department === '__CUSTOM__' && effectiveDept) {
+        await fetch('/api/crm/routing-rules', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            departmentName: effectiveDept,
+            keywords: [effectiveDept.toLowerCase()],
+            priorityDefault: 'medium',
+          }),
+        }).catch(() => {});
       }
       setFeedback({
         type: data.emailSent ? 'success' : 'error',
@@ -232,6 +303,7 @@ export default function OrganizationTeamPage() {
       setLastName('');
       setEmail('');
       setPhone('');
+      setCustomDepartment('');
       await loadTeam();
     } catch (err) {
       setFeedback({
@@ -298,6 +370,94 @@ export default function OrganizationTeamPage() {
         ? unlockedModules
         : ['customer_crm'],
     );
+    setEditAllowedPermissions(
+      Array.isArray(member.allowedPermissions) && member.allowedPermissions.length > 0
+        ? member.allowedPermissions
+        : suggestPermissionsForRoleDept({
+            role: member.role,
+            department: member.department || '',
+            jobTitle: member.jobTitle || '',
+            industryType: orgIndustry,
+          })
+    );
+  };
+
+  const handleSaveDepartment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deptNameInput.trim()) return;
+    setSavingDept(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/crm/routing-rules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          departmentName: deptNameInput.trim(),
+          keywords: deptKeywordsInput,
+          priorityDefault: deptPriorityInput,
+          pbxExtension: deptExtInput.trim() || null,
+          notifyEmail: deptNotifyEmailInput.trim() || null,
+          notifyWhatsapp: deptNotifyWaInput.trim() || null,
+          assigneeUserId: deptAssigneeInput || null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to save department.');
+      setShowDeptModal(false);
+      setDeptNameInput('');
+      setDeptKeywordsInput('');
+      setDeptExtInput('');
+      setDeptNotifyEmailInput('');
+      setDeptNotifyWaInput('');
+      setDeptAssigneeInput('');
+      setFeedback({ type: 'success', text: `Department "${deptNameInput.trim()}" saved.` });
+      await loadTeam();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to save department.',
+      });
+    } finally {
+      setSavingDept(false);
+    }
+  };
+
+  const handleSeedSectorDepartments = async (nextIndustry?: IndustryType) => {
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/crm/routing-rules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'seed_sector_defaults',
+          industryType: nextIndustry || orgIndustry,
+          slaHours: orgSlaHours,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Failed to seed sector departments.');
+      setFeedback({
+        type: 'success',
+        text: `Sector departments synced (${json.seededCount ?? 0} newly added).`,
+      });
+      await loadTeam();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to sync sector departments.',
+      });
+    }
+  };
+
+  const handleDeleteRule = async (id: string, name: string) => {
+    if (!confirm(`Delete routing rule for department "${name}"?`)) return;
+    const res = await fetch(`/api/crm/routing-rules?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      setFeedback({ type: 'success', text: `Removed department rule "${name}".` });
+      await loadTeam();
+    }
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -315,6 +475,7 @@ export default function OrganizationTeamPage() {
           department: editDepartment,
           restrictModules: editRole === 'ORGANIZATION_ADMIN' ? false : editRestrictModules,
           allowedModules: editRole === 'ORGANIZATION_ADMIN' ? [] : editAllowedModules,
+          allowedPermissions: editRole === 'ORGANIZATION_ADMIN' ? [] : editAllowedPermissions,
         }),
       });
       const data = await res.json();
@@ -376,7 +537,7 @@ export default function OrganizationTeamPage() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl md:text-3xl font-black text-[#1e1b4b] tracking-tight">
-                Colleagues &amp; Office Users
+                Users &amp; Departments
               </h1>
               {organizationName && (
                 <span className="px-3 py-1 rounded-full bg-purple-100/90 border border-purple-200 text-purple-900 text-xs font-black inline-flex items-center gap-1.5">
@@ -384,9 +545,12 @@ export default function OrganizationTeamPage() {
                   {organizationName}
                 </span>
               )}
+              <span className="px-3 py-1 rounded-full bg-indigo-100/90 border border-indigo-200 text-indigo-900 text-xs font-bold">
+                {INDUSTRY_CONFIG[orgIndustry]?.label || 'Others'}
+              </span>
             </div>
             <p className="text-purple-950/70 text-sm font-medium mt-1">
-              Add staff members (Accountant, Receptionist, Teacher, Teller, Manager, etc.), assign module access, and send 6-digit OTP activation emails.
+              Create custom departments with AI keyword routing, add users with mobile &amp; email, and assign granular CRM report authorities.
             </p>
           </div>
         </div>
@@ -404,12 +568,23 @@ export default function OrganizationTeamPage() {
           <Button
             onClick={() => {
               setFeedback(null);
+              setShowDeptModal(true);
+            }}
+            className="bg-white hover:bg-purple-50 text-purple-900 border border-purple-300 text-xs font-black rounded-2xl px-4 py-2.5 shadow-sm inline-flex items-center gap-2"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Department</span>
+          </Button>
+
+          <Button
+            onClick={() => {
+              setFeedback(null);
               setShowInviteModal(true);
             }}
             className="bg-gradient-to-r from-purple-700 to-violet-700 hover:opacity-95 text-white text-xs font-black rounded-2xl px-5 py-2.5 shadow-lg inline-flex items-center gap-2"
           >
             <UserPlus className="w-4 h-4" />
-            <span>Add Colleague</span>
+            <span>Add User</span>
           </Button>
         </div>
       </div>
@@ -497,6 +672,138 @@ export default function OrganizationTeamPage() {
             </div>
             <div className="text-xs font-bold text-purple-950/65 uppercase tracking-wider">Org Modules Available</div>
           </div>
+        </div>
+      </div>
+
+      {/* Departments & Auto-Routing Rules Panel */}
+      <div className="crystal-glass-box rounded-3xl p-6 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-black text-[#1e1b4b] flex items-center gap-2">
+              <Tags className="w-5 h-5 text-purple-700" />
+              Organization Departments &amp; AI Call Routing ({departments.length})
+            </h2>
+            <p className="text-xs font-medium text-purple-950/65 mt-0.5">
+              Define departments for your sector, set call routing keywords, PBX extensions &amp; default SLA hours.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Organization industry sector"
+              value={orgIndustry}
+              onChange={(e) => {
+                const next = e.target.value as IndustryType;
+                setOrgIndustry(next);
+                void handleSeedSectorDepartments(next);
+              }}
+              className="rounded-xl border border-purple-200 bg-white px-3 py-2 text-xs font-bold text-[#1e1b4b]"
+            >
+              {INDUSTRY_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {INDUSTRY_CONFIG[t].label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => void handleSeedSectorDepartments(orgIndustry)}
+              className="px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 border border-purple-200 text-xs font-bold text-purple-900"
+            >
+              Load Sector Defaults
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setDeptNameInput('');
+                setDeptKeywordsInput('');
+                setDeptPriorityInput('medium');
+                setDeptExtInput('');
+                setDeptNotifyEmailInput('');
+                setDeptNotifyWaInput('');
+                setDeptAssigneeInput('');
+                setShowDeptModal(true);
+              }}
+              className="px-3.5 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-black inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Department
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+          {departments.map((dept) => {
+            const rule = routingRules.find(
+              (r) => r.departmentName.toLowerCase() === dept.toLowerCase()
+            );
+            const keywords = Array.isArray(rule?.keywordsJson)
+              ? (rule.keywordsJson as string[])
+              : [];
+            return (
+              <div
+                key={dept}
+                className="rounded-2xl bg-white/75 border border-purple-200/80 p-3.5 flex flex-col justify-between gap-2"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-sm text-[#1e1b4b] truncate">{dept}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                        rule?.priorityDefault === 'urgent'
+                          ? 'bg-rose-100 text-rose-800'
+                          : rule?.priorityDefault === 'high'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-indigo-100 text-indigo-800'
+                      }`}
+                    >
+                      {rule?.priorityDefault || 'default'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-medium text-purple-950/70">
+                    {keywords.length > 0 ? `Keywords: ${keywords.join(', ')}` : 'Sector default department (no keywords yet)'}
+                  </div>
+                  {(rule?.pbxExtension || rule?.notifyEmail) && (
+                    <div className="text-[10px] font-mono text-purple-900/75">
+                      {rule.pbxExtension ? `Ext: ${rule.pbxExtension} ` : ''}
+                      {rule.notifyEmail ? `• ${rule.notifyEmail}` : ''}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeptNameInput(dept);
+                      setDeptKeywordsInput(keywords.join(', '));
+                      setDeptPriorityInput(rule?.priorityDefault || 'medium');
+                      setDeptExtInput(rule?.pbxExtension || '');
+                      setDeptNotifyEmailInput(rule?.notifyEmail || '');
+                      setDeptNotifyWaInput(rule?.notifyWhatsapp || '');
+                      setDeptAssigneeInput(rule?.assigneeUserId || '');
+                      setShowDeptModal(true);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 text-[11px] font-bold text-purple-900"
+                  >
+                    Configure
+                  </button>
+                  {rule && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteRule(rule.id, rule.departmentName)}
+                      aria-label={`Delete ${rule.departmentName}`}
+                      className="p-1 rounded-lg text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -649,15 +956,29 @@ export default function OrganizationTeamPage() {
                             <ShieldCheck className="w-3.5 h-3.5" /> Full Org Access
                           </span>
                         ) : (
-                          <div className="flex flex-wrap gap-1">
-                            {member.allowedModules.map((slug) => (
-                              <span
-                                key={slug}
-                                className="px-2 py-0.5 rounded-md bg-white/80 border border-purple-200 text-[10px] font-bold text-purple-900"
-                              >
-                                {modulesCatalog.find((m) => m.slug === slug)?.label || slug}
-                              </span>
-                            ))}
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap gap-1">
+                              {member.allowedModules.map((slug) => (
+                                <span
+                                  key={slug}
+                                  className="px-2 py-0.5 rounded-md bg-white/80 border border-purple-200 text-[10px] font-bold text-purple-900"
+                                >
+                                  {modulesCatalog.find((m) => m.slug === slug)?.label || slug}
+                                </span>
+                              ))}
+                            </div>
+                            {Array.isArray(member.allowedPermissions) && member.allowedPermissions.length > 0 && (
+                              <div className="flex flex-wrap gap-1">
+                                {member.allowedPermissions.map((perm) => (
+                                  <span
+                                    key={perm}
+                                    className="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[9px] font-bold text-emerald-800"
+                                  >
+                                    {CRM_PERMISSIONS.find((p) => p.key === perm)?.label || perm}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
                       </td>
@@ -799,20 +1120,62 @@ export default function OrganizationTeamPage() {
                       type="text"
                       required
                       value={jobTitle}
-                      onChange={(e) => setJobTitle(e.target.value)}
-                      placeholder="Accountant, Receptionist, Teacher..."
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setJobTitle(val);
+                        setSelectedPermissions(
+                          suggestPermissionsForRoleDept({
+                            role,
+                            department: department === '__CUSTOM__' ? customDepartment : department,
+                            jobTitle: val,
+                            industryType: orgIndustry,
+                          })
+                        );
+                      }}
+                      placeholder="OPD Desk, Sales, Dispatch, Receptionist..."
                       className="w-full rounded-xl border border-purple-200 bg-white px-3.5 py-2.5 text-sm text-[#1e1b4b] outline-none focus:ring-2 focus:ring-purple-500/35"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-purple-950/80 mb-1">Department</label>
-                    <input
-                      type="text"
+                    <label htmlFor="invite-dept-select" className="block text-xs font-bold text-purple-950/80 mb-1">
+                      Department / Section *
+                    </label>
+                    <select
+                      id="invite-dept-select"
                       value={department}
-                      onChange={(e) => setDepartment(e.target.value)}
-                      placeholder="Accounts, Front Desk, Academics..."
-                      className="w-full rounded-xl border border-purple-200 bg-white px-3.5 py-2.5 text-sm text-[#1e1b4b] outline-none focus:ring-2 focus:ring-purple-500/35"
-                    />
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDepartment(val);
+                        if (val !== '__CUSTOM__') {
+                          setSelectedPermissions(
+                            suggestPermissionsForRoleDept({
+                              role,
+                              department: val,
+                              jobTitle,
+                              industryType: orgIndustry,
+                            })
+                          );
+                        }
+                      }}
+                      className="w-full rounded-xl border border-purple-200 bg-white px-3.5 py-2.5 text-sm font-bold text-[#1e1b4b] outline-none focus:ring-2 focus:ring-purple-500/35"
+                    >
+                      {departments.map((d) => (
+                        <option key={d} value={d}>
+                          {d}
+                        </option>
+                      ))}
+                      <option value="__CUSTOM__">+ Type Custom Department...</option>
+                    </select>
+                    {department === '__CUSTOM__' && (
+                      <input
+                        type="text"
+                        required
+                        value={customDepartment}
+                        onChange={(e) => setCustomDepartment(e.target.value)}
+                        placeholder="Enter new department name"
+                        className="mt-2 w-full rounded-xl border border-purple-300 bg-white px-3 py-2 text-xs text-[#1e1b4b]"
+                      />
+                    )}
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -838,7 +1201,18 @@ export default function OrganizationTeamPage() {
                 <label className="block text-xs font-bold text-purple-950/80">Permission Level (Role)</label>
                 <select
                   value={role}
-                  onChange={(e) => setRole(e.target.value)}
+                  onChange={(e) => {
+                    const nextRole = e.target.value;
+                    setRole(nextRole);
+                    setSelectedPermissions(
+                      suggestPermissionsForRoleDept({
+                        role: nextRole,
+                        department: department === '__CUSTOM__' ? customDepartment : department,
+                        jobTitle,
+                        industryType: orgIndustry,
+                      })
+                    );
+                  }}
                   className="w-full rounded-xl border border-purple-200 bg-white px-3.5 py-2.5 text-sm font-bold text-[#1e1b4b] outline-none focus:ring-2 focus:ring-purple-500/35"
                 >
                   {ROLE_OPTIONS.map((opt) => (
@@ -909,6 +1283,60 @@ export default function OrganizationTeamPage() {
                       })}
                     </div>
                   )}
+
+                  {/* Granular CRM Report & Action Authority Checkboxes */}
+                  <div className="pt-3 border-t border-purple-200/70 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-[#1e1b4b]">
+                        Granular CRM Report &amp; Department Authorities
+                      </span>
+                      <span className="text-[10px] font-semibold text-purple-900/70">
+                        Auto-suggested by Dept/Role — customize anytime
+                      </span>
+                    </div>
+                    {(['scope', 'report', 'action'] as PermissionOption['category'][]).map((cat) => (
+                      <div key={cat} className="space-y-1.5">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-purple-900/65">
+                          {cat === 'scope'
+                            ? 'Department Scope'
+                            : cat === 'report'
+                              ? 'CRM Reports & Queues Allowed'
+                              : 'Allowed Actions'}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {CRM_PERMISSIONS.filter((p) => p.category === cat).map((perm) => {
+                            const checked = selectedPermissions.includes(perm.key);
+                            return (
+                              <label
+                                key={perm.key}
+                                title={perm.desc}
+                                className={`flex items-start gap-2 p-2 rounded-xl border cursor-pointer text-[11px] font-bold ${
+                                  checked
+                                    ? 'bg-emerald-50/90 border-emerald-400 text-[#1e1b4b]'
+                                    : 'bg-white/70 border-purple-200/70 text-purple-950/75'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    toggleModuleSelection(perm.key, selectedPermissions, setSelectedPermissions)
+                                  }
+                                  className="accent-emerald-700 w-3.5 h-3.5 mt-0.5 shrink-0"
+                                />
+                                <span>
+                                  <span className="block">{perm.label}</span>
+                                  <span className="block text-[10px] font-normal text-purple-950/60">
+                                    {perm.desc}
+                                  </span>
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -964,13 +1392,27 @@ export default function OrganizationTeamPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-purple-950/80 mb-1">Department</label>
-                  <input
-                    type="text"
-                    value={editDepartment}
-                    onChange={(e) => setEditDepartment(e.target.value)}
-                    className="w-full rounded-xl border border-purple-200 bg-white px-3.5 py-2.5 text-sm text-[#1e1b4b] outline-none"
-                  />
+                  <label htmlFor="edit-dept-select" className="block text-xs font-bold text-purple-950/80 mb-1">
+                    Department
+                  </label>
+                  <select
+                    id="edit-dept-select"
+                    value={departments.includes(editDepartment) ? editDepartment : '__OTHER__'}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val !== '__OTHER__') setEditDepartment(val);
+                    }}
+                    className="w-full rounded-xl border border-purple-200 bg-white px-3.5 py-2.5 text-sm font-bold text-[#1e1b4b] outline-none"
+                  >
+                    {departments.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                    {!departments.includes(editDepartment) && editDepartment && (
+                      <option value="__OTHER__">{editDepartment}</option>
+                    )}
+                  </select>
                 </div>
               </div>
 
@@ -1046,6 +1488,43 @@ export default function OrganizationTeamPage() {
                       })}
                     </div>
                   )}
+
+                  {/* Edit Granular CRM Report & Action Authorities */}
+                  <div className="pt-3 border-t border-purple-200/70 space-y-2">
+                    <span className="block text-xs font-black text-[#1e1b4b]">
+                      Granular CRM Report &amp; Department Authorities
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {CRM_PERMISSIONS.map((perm) => {
+                        const checked = editAllowedPermissions.includes(perm.key);
+                        return (
+                          <label
+                            key={perm.key}
+                            title={perm.desc}
+                            className={`flex items-start gap-2 p-2 rounded-xl border cursor-pointer text-[11px] font-bold ${
+                              checked
+                                ? 'bg-emerald-50/90 border-emerald-400 text-[#1e1b4b]'
+                                : 'bg-white/70 border-purple-200/70 text-purple-950/75'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                toggleModuleSelection(
+                                  perm.key,
+                                  editAllowedPermissions,
+                                  setEditAllowedPermissions
+                                )
+                              }
+                              className="accent-emerald-700 w-3.5 h-3.5 mt-0.5 shrink-0"
+                            />
+                            <span>{perm.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -1063,6 +1542,159 @@ export default function OrganizationTeamPage() {
                   className="bg-gradient-to-r from-purple-700 to-violet-700 text-white text-xs font-black px-6 py-2.5 rounded-xl shadow-lg"
                 >
                   {savingEdit ? 'Saving...' : 'Save Changes'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Add / Configure Department Modal */}
+      {showDeptModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-purple-950/50 backdrop-blur-sm overflow-y-auto">
+          <div className="crystal-glass-box bg-white/95 rounded-3xl p-6 w-full max-w-lg shadow-2xl border border-purple-200 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-black text-[#1e1b4b] flex items-center gap-2">
+                <Tags className="w-5 h-5 text-purple-700" />
+                Add / Configure Department
+              </h3>
+              <button
+                type="button"
+                aria-label="Close department dialog"
+                onClick={() => setShowDeptModal(false)}
+                className="p-2 rounded-xl hover:bg-purple-100 text-purple-900"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDepartment} className="space-y-3.5">
+              <div>
+                <label htmlFor="dept-name" className="block text-xs font-bold text-purple-950/80 mb-1">
+                  Department / Section Name *
+                </label>
+                <input
+                  id="dept-name"
+                  type="text"
+                  required
+                  value={deptNameInput}
+                  onChange={(e) => setDeptNameInput(e.target.value)}
+                  placeholder="e.g. OPD/Appointments, Dispatch/Courier, राजस्व शाखा..."
+                  className="w-full rounded-xl border border-purple-200 bg-white px-3.5 py-2.5 text-sm text-[#1e1b4b]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="dept-keywords" className="block text-xs font-bold text-purple-950/80 mb-1">
+                  AI Call Routing Keywords (comma-separated)
+                </label>
+                <input
+                  id="dept-keywords"
+                  type="text"
+                  value={deptKeywordsInput}
+                  onChange={(e) => setDeptKeywordsInput(e.target.value)}
+                  placeholder="e.g. tax, राजस्व, मालपोत, receipt"
+                  className="w-full rounded-xl border border-purple-200 bg-white px-3.5 py-2.5 text-sm text-[#1e1b4b]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="dept-priority" className="block text-xs font-bold text-purple-950/80 mb-1">
+                    Default Priority
+                  </label>
+                  <select
+                    id="dept-priority"
+                    value={deptPriorityInput}
+                    onChange={(e) =>
+                      setDeptPriorityInput(e.target.value as 'low' | 'medium' | 'high' | 'urgent')
+                    }
+                    className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-sm font-bold text-[#1e1b4b]"
+                  >
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High (8h SLA)</option>
+                    <option value="urgent">Urgent (4h SLA)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="dept-ext" className="block text-xs font-bold text-purple-950/80 mb-1">
+                    PBX Extension (Optional)
+                  </label>
+                  <input
+                    id="dept-ext"
+                    type="text"
+                    value={deptExtInput}
+                    onChange={(e) => setDeptExtInput(e.target.value)}
+                    placeholder="e.g. 102"
+                    className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-sm text-[#1e1b4b]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="dept-email" className="block text-xs font-bold text-purple-950/80 mb-1">
+                    Notify Email (Alerts)
+                  </label>
+                  <input
+                    id="dept-email"
+                    type="email"
+                    value={deptNotifyEmailInput}
+                    onChange={(e) => setDeptNotifyEmailInput(e.target.value)}
+                    placeholder="dept@organization.com"
+                    className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-sm text-[#1e1b4b]"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="dept-wa" className="block text-xs font-bold text-purple-950/80 mb-1">
+                    Notify WhatsApp
+                  </label>
+                  <input
+                    id="dept-wa"
+                    type="text"
+                    value={deptNotifyWaInput}
+                    onChange={(e) => setDeptNotifyWaInput(e.target.value)}
+                    placeholder="+977 98..."
+                    className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-sm text-[#1e1b4b]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="dept-assignee" className="block text-xs font-bold text-purple-950/80 mb-1">
+                  Default Staff Assignee
+                </label>
+                <select
+                  id="dept-assignee"
+                  value={deptAssigneeInput}
+                  onChange={(e) => setDeptAssigneeInput(e.target.value)}
+                  className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-sm text-[#1e1b4b]"
+                >
+                  <option value="">Unassigned (Department Queue)</option>
+                  {members.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name || m.email} ({m.department || m.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <Button
+                  type="button"
+                  onClick={() => setShowDeptModal(false)}
+                  className="bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold px-4 py-2 rounded-xl"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={savingDept}
+                  className="bg-gradient-to-r from-purple-700 to-violet-700 text-white text-xs font-black px-5 py-2 rounded-xl shadow"
+                >
+                  {savingDept ? 'Saving...' : 'Save Department'}
                 </Button>
               </div>
             </form>

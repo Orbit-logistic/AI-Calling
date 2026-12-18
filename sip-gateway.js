@@ -1673,6 +1673,24 @@ async function finalizeCallRecord(callState, prismaClient = prisma) {
           },
         });
       }
+
+      if (hadAiConversation && (transcriptText || summaryText)) {
+        void fetchAppProxy('/api/crm/route-call', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            organizationId: callState.organizationId,
+            transcript: transcriptText || summaryText,
+            phone: String(callState.callerId || ''),
+            title: `Voice Call (${callState.callerId})`,
+            metadata: {
+              dbCallId: callState.dbCallId,
+              extension: callState.extension || null,
+              durationSeconds,
+            },
+          }),
+        }).catch(() => {});
+      }
     }
   } catch (err) {
     console.error('[DB] Failed to save call summary:', err.message);

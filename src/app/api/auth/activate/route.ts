@@ -165,6 +165,7 @@ export async function POST(req: Request) {
       jobTitle: pending.jobTitle || null,
       department: pending.department || null,
       allowedModules: isColleagueInvite ? pending.allowedModules : [],
+      allowedPermissions: isColleagueInvite ? pending.allowedPermissions : [],
       restrictModules: isColleagueInvite ? pending.restrictModules : false,
       ...(safePhone ? { phone: safePhone } : {}),
     };

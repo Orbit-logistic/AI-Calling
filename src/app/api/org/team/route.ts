@@ -6,6 +6,9 @@ import { createActivationCode } from '@/lib/auth/activation-code';
 import { getOrganizationEntitlements, NEXUS_MODULES } from '@/lib/billing/entitlements';
 import { prisma } from '@/lib/db';
 import { createActivationUrl, sendColleagueInviteEmail } from '@/lib/email';
+import { getOrganizationIndustry } from '@/lib/calendar/googleCalendarService';
+import { INDUSTRY_CONFIG, resolveIndustryTypeFromRaw } from '@/lib/crm/industryConfig';
+import { CRM_PERMISSIONS, VALID_PERMISSION_KEYS } from '@/lib/crm/permissions';
 
 const ALLOWED_INVITE_ROLES = new Set<Role>([
   Role.ORGANIZATION_ADMIN,
@@ -28,10 +31,10 @@ export async function GET() {
   try {
     const { user, organizationId } = await requireOrgAdminUser();
 
-    const [organization, entitlements, members, pendingInvites] = await Promise.all([
+    const [organization, entitlements, members, pendingInvites, routingRules, rawSector] = await Promise.all([
       prisma.organization.findUnique({
         where: { id: organizationId },
-        select: { id: true, name: true },
+        select: { id: true, name: true, industryType: true, slaHours: true },
       }),
       getOrganizationEntitlements(organizationId),
       prisma.user.findMany({
@@ -46,6 +49,7 @@ export async function GET() {
           jobTitle: true,
           department: true,
           allowedModules: true,
+          allowedPermissions: true,
           restrictModules: true,
           createdAt: true,
         },
@@ -63,21 +67,44 @@ export async function GET() {
           department: true,
           assignedRole: true,
           allowedModules: true,
+          allowedPermissions: true,
           restrictModules: true,
           activationCodeExpiresAt: true,
           createdAt: true,
           updatedAt: true,
         },
       }),
+      prisma.departmentRoutingRule.findMany({
+        where: { organizationId },
+        orderBy: { departmentName: 'asc' },
+      }),
+      getOrganizationIndustry(organizationId).catch(() => null),
     ]);
+
+    const effectiveIndustry =
+      organization?.industryType && organization.industryType !== 'others'
+        ? organization.industryType
+        : resolveIndustryTypeFromRaw(rawSector, organization?.name);
+    const industryConfig = INDUSTRY_CONFIG[effectiveIndustry];
+    const departmentNames = Array.from(
+      new Set([
+        ...routingRules.map((r) => r.departmentName),
+        ...industryConfig.defaultDepartments,
+      ])
+    );
 
     return NextResponse.json({
       success: true,
-      organization,
+      organization: organization
+        ? { ...organization, effectiveIndustry, sectorLabel: industryConfig.label }
+        : null,
       currentUserId: user.id,
       unlockedModules: entitlements.unlockedModules,
       strictLock: entitlements.strictLock,
       modulesCatalog: NEXUS_MODULES.map((m) => ({ slug: m.slug, label: m.label })),
+      permissionsCatalog: CRM_PERMISSIONS,
+      departments: departmentNames,
+      routingRules,
       members,
       pendingInvites,
     });
@@ -109,6 +136,15 @@ export async function POST(req: Request) {
           new Set<string>(
             (body.allowedModules as unknown[]).filter(
               (slug): slug is string => typeof slug === 'string' && VALID_MODULE_SLUGS.has(slug),
+            ),
+          ),
+        )
+      : [];
+    const allowedPermissions: string[] = Array.isArray(body.allowedPermissions)
+      ? Array.from(
+          new Set<string>(
+            (body.allowedPermissions as unknown[]).filter(
+              (perm): perm is string => typeof perm === 'string' && VALID_PERMISSION_KEYS.has(perm),
             ),
           ),
         )
@@ -189,6 +225,7 @@ export async function POST(req: Request) {
       organizationId,
       assignedRole,
       allowedModules: assignedRole === Role.ORGANIZATION_ADMIN ? [] : allowedModules,
+      allowedPermissions: assignedRole === Role.ORGANIZATION_ADMIN ? [] : allowedPermissions,
       restrictModules: assignedRole === Role.ORGANIZATION_ADMIN ? false : restrictModules,
       invitedById: adminUser.id,
       activationCodeHash: activation.hash,
@@ -235,6 +272,7 @@ export async function POST(req: Request) {
         department: invite.department,
         assignedRole: invite.assignedRole,
         allowedModules: invite.allowedModules,
+        allowedPermissions: invite.allowedPermissions,
         restrictModules: invite.restrictModules,
         activationCodeExpiresAt: invite.activationCodeExpiresAt,
       },

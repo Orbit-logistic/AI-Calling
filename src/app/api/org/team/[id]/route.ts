@@ -3,6 +3,7 @@ import { Role } from '@prisma/client';
 import { AuthorizationError, getCurrentUser } from '@/lib/authorization';
 import { NEXUS_MODULES } from '@/lib/billing/entitlements';
 import { prisma } from '@/lib/db';
+import { VALID_PERMISSION_KEYS } from '@/lib/crm/permissions';
 
 const ALLOWED_ROLES = new Set<Role>([
   Role.ORGANIZATION_ADMIN,
@@ -62,6 +63,18 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
             ),
           )
         : undefined;
+    const allowedPermissions: string[] | undefined =
+      nextRole === Role.ORGANIZATION_ADMIN
+        ? []
+        : Array.isArray(body.allowedPermissions)
+        ? Array.from(
+            new Set<string>(
+              (body.allowedPermissions as unknown[]).filter(
+                (perm): perm is string => typeof perm === 'string' && VALID_PERMISSION_KEYS.has(perm),
+              ),
+            ),
+          )
+        : undefined;
 
     if (restrictModules && allowedModules && allowedModules.length === 0) {
       return NextResponse.json(
@@ -78,6 +91,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         ...(department !== undefined ? { department: department || null } : {}),
         restrictModules,
         ...(allowedModules !== undefined ? { allowedModules } : {}),
+        ...(allowedPermissions !== undefined ? { allowedPermissions } : {}),
       },
       select: {
         id: true,
@@ -88,6 +102,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         jobTitle: true,
         department: true,
         allowedModules: true,
+        allowedPermissions: true,
         restrictModules: true,
         createdAt: true,
       },

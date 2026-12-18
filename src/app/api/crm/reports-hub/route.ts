@@ -4,6 +4,11 @@ import { prisma } from '@/lib/db';
 import { AuthorizationError, requireOrganizationMember } from '@/lib/authorization';
 import { dispatchDocumentsToClient, sendOtpToClient } from '@/lib/otp/emailOtpService';
 import { getOrganizationIndustry } from '@/lib/calendar/googleCalendarService';
+import {
+  hasGranularPermission,
+  isUserDepartmentScoped,
+  maskContactPii,
+} from '@/lib/crm/permissions';
 import { resolveIndustryProfile } from '@/lib/crm/industryProfiles';
 
 export type ReportPriority = 'CRITICAL' | 'IMPORTANT' | 'STANDARD';
@@ -198,11 +203,34 @@ export async function GET() {
       });
     }
 
-    const allReports = [...storedTasks, ...derivedTasks].sort((a, b) => {
+    const allReportsRaw = [...storedTasks, ...derivedTasks].sort((a, b) => {
       const rank = { CRITICAL: 0, IMPORTANT: 1, STANDARD: 2 };
       if (rank[a.priority] !== rank[b.priority]) return rank[a.priority] - rank[b.priority];
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
+
+    // Enforce granular CRM report permissions + PII masking for restricted staff
+    const deptScoped = isUserDepartmentScoped(user);
+    const canUrgentDoc = hasGranularPermission(user, 'crm.complaints_urgent') || hasGranularPermission(user, 'crm.otp_docs');
+    const canCallback = hasGranularPermission(user, 'crm.reception_queue') || hasGranularPermission(user, 'crm.opd_appointments') || hasGranularPermission(user, 'crm.sales_leads');
+    const userDeptLower = String(user.department || '').trim().toLowerCase();
+
+    const allReports = allReportsRaw
+      .filter((r) => {
+        if (!canUrgentDoc && r.queueType === 'URGENT_DOC') return false;
+        if (!canCallback && r.queueType === 'CALLBACK') return false;
+        if (deptScoped && userDeptLower) {
+          const text = `${r.title} ${r.details}`.toLowerCase();
+          // Keep general unassigned items or items matching user's department context
+          return text.includes(userDeptLower) || r.queueType === 'CALLBACK';
+        }
+        return true;
+      })
+      .map((r) => ({
+        ...r,
+        recipientPhone: maskContactPii(r.recipientPhone, user) || '',
+        recipientEmail: maskContactPii(r.recipientEmail, user) || '',
+      }));
 
     const summary = {
       total: allReports.length,
@@ -214,6 +242,9 @@ export async function GET() {
 
     return NextResponse.json({
       isAdmin: role === 'ORGANIZATION_ADMIN' || role === 'SUPER_ADMIN',
+      department: user.department || null,
+      deptScoped,
+      allowedPermissions: user.allowedPermissions || [],
       industrySector,
       industryProfile,
       autoReplyApproved: Boolean(state.autoReplyApproved),

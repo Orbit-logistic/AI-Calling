@@ -20,6 +20,7 @@ import {
   Bot,
   Lock,
 } from 'lucide-react';
+import { ImportantTasksWidget } from '@/components/dashboard/ImportantTasksWidget';
 
 interface DashboardPayload {
   org?: { name: string };
@@ -615,6 +616,9 @@ export default function WorkspaceDashboard() {
           </div>
         </div>
       </div>
+
+      {/* Sector-Aware Important Tasks & Auto-Routed Department Queue */}
+      <ImportantTasksWidget />
 
       {/* Bottom Row: Recent Calls & White-Labeled Voice Numbers */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
