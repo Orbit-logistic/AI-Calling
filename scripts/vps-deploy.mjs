@@ -39,12 +39,30 @@ function maskDbUrl(rawUrl) {
   }
 }
 
-function run(cmd, extraEnv = {}) {
+function run(cmd, extraEnv = {}, timeoutMs = 0) {
   console.log(`\n>>> ${cmd}`);
   execSync(cmd, {
     stdio: 'inherit',
     env: { ...process.env, ...extraEnv },
+    ...(timeoutMs > 0 ? { timeout: timeoutMs } : {}),
   });
+}
+
+function toSupabaseSessionPoolerUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.hostname.includes('pooler.supabase.com') && u.port === '6543') {
+      u.port = '5432';
+      u.searchParams.delete('pgbouncer');
+      if (!u.searchParams.has('connect_timeout')) {
+        u.searchParams.set('connect_timeout', '15');
+      }
+      return u.toString();
+    }
+    return rawUrl;
+  } catch {
+    return rawUrl;
+  }
 }
 
 function main() {
@@ -88,11 +106,17 @@ function main() {
   console.log(
     `Auth secret lengths -> NEXTAUTH_SECRET:${nextAuth.length} (${sources.NEXTAUTH_SECRET || 'unset'}), ENCRYPTION_KEY:${encKey.length}, SUPABASE_SERVICE_ROLE_KEY:${supaSrv.length}`
   );
+  if (nextAuth.length > 0 && nextAuth.length < 32) {
+    console.warn(`WARNING: NEXTAUTH_SECRET in ${sources.NEXTAUTH_SECRET || 'env'} has only ${nextAuth.length} chars (< 32)!`);
+  }
 
   let prismaDbUrl = dbUrl;
   if ((dbUrl.includes('pgbouncer=true') || dbUrl.includes(':6543')) && directUrl && !directUrl.includes('localhost')) {
     prismaDbUrl = directUrl;
     console.log('Detected pooler on DATABASE_URL; using DIRECT_URL for prisma db push.');
+  } else if (dbUrl.includes('pooler.supabase.com') && dbUrl.includes(':6543')) {
+    prismaDbUrl = toSupabaseSessionPoolerUrl(dbUrl);
+    console.log(`Converted Supabase transaction pooler (:6543) to session pooler (:5432) -> ${maskDbUrl(prismaDbUrl)}`);
   }
 
   console.log('\n=== 2. NPM INSTALL ===');
@@ -102,8 +126,8 @@ function main() {
   if (!prismaDbUrl) {
     throw new Error('DATABASE_URL is missing across all .env* files.');
   }
-  run('npx prisma db push --accept-data-loss', { DATABASE_URL: prismaDbUrl });
-  run('npx prisma generate', { DATABASE_URL: prismaDbUrl });
+  run('npx prisma db push --accept-data-loss', { DATABASE_URL: prismaDbUrl }, 90_000);
+  run('npx prisma generate', { DATABASE_URL: prismaDbUrl }, 60_000);
 
   console.log('\n=== 4. NEXT.JS PRODUCTION BUILD ===');
   run('npm run build', {
