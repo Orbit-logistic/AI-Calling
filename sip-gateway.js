@@ -903,6 +903,66 @@ async function fetchAppProxy(pathname, init = {}) {
   throw lastError || new Error(`All proxy endpoints unreachable for ${pathname}`);
 }
 
+/**
+ * Sends a signed HMAC-SHA256 webhook from sip-gateway.js to Next.js /api/crm/route-call
+ * with timestamp replay protection headers, callId idempotency key, and 3-attempt backoff retry.
+ */
+async function sendCallWebhook(payload, opts = {}) {
+  const secret = String(
+    opts.secret || process.env.SIP_WEBHOOK_SECRET || ENCRYPTION_KEY || ''
+  ).trim();
+  const maxAttempts = Math.max(1, Number(opts.maxAttempts || 3));
+  const baseDelayMs = Number(opts.baseDelayMs ?? 500);
+  const fetchFn = opts.fetchImpl || fetchAppProxyOrUrl;
+  const sleepFn = opts.sleepImpl || ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const nowSec = typeof opts.nowSec === 'number' ? opts.nowSec : Math.floor(Date.now() / 1000);
+
+  const rawBody = JSON.stringify(payload || {});
+  const timestamp = String(nowSec);
+  const signature = crypto
+    .createHmac('sha256', secret)
+    .update(`${timestamp}.${rawBody}`)
+    .digest('hex');
+
+  const headers = {
+    'Content-Type': 'application/json',
+    'x-webhook-timestamp': timestamp,
+    'x-webhook-signature': `sha256=${signature}`,
+    'x-idempotency-key': String(payload?.callId || ''),
+    [GATEWAY_TOKEN_HEADER]: computeGatewayToken(),
+  };
+
+  async function fetchAppProxyOrUrl(pathname, init) {
+    if (opts.appUrl) {
+      return fetch(`${String(opts.appUrl).replace(/\/+$/, '')}${pathname}`, init);
+    }
+    return fetchAppProxy(pathname, init);
+  }
+
+  let lastError = null;
+  let lastRes = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetchFn('/api/crm/route-call', {
+        method: 'POST',
+        headers,
+        body: rawBody,
+      });
+      if (res.ok || (res.status >= 400 && res.status < 500)) {
+        return res;
+      }
+      lastRes = res;
+    } catch (err) {
+      lastError = err;
+    }
+    if (attempt < maxAttempts) {
+      await sleepFn(baseDelayMs * Math.pow(3, attempt - 1));
+    }
+  }
+  if (lastRes) return lastRes;
+  throw lastError || new Error('sendCallWebhook failed after retries');
+}
+
 // Bounded in-memory TTS cache for repeated static announcements (greetings / holidays / after-hours)
 const staticTtsCache = new Map();
 const STATIC_TTS_CACHE_TTL_MS = 30 * 60_000;
@@ -1675,20 +1735,17 @@ async function finalizeCallRecord(callState, prismaClient = prisma) {
       }
 
       if (hadAiConversation && (transcriptText || summaryText)) {
-        void fetchAppProxy('/api/crm/route-call', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            organizationId: callState.organizationId,
-            transcript: transcriptText || summaryText,
-            phone: String(callState.callerId || ''),
-            title: `Voice Call (${callState.callerId})`,
-            metadata: {
-              dbCallId: callState.dbCallId,
-              extension: callState.extension || null,
-              durationSeconds,
-            },
-          }),
+        void sendCallWebhook({
+          callId: String(callState.dbCallId || callState.callId || `call-${Date.now()}`),
+          organizationId: callState.organizationId,
+          transcript: transcriptText || summaryText,
+          phone: String(callState.callerId || ''),
+          title: `Voice Call (${callState.callerId})`,
+          metadata: {
+            dbCallId: callState.dbCallId,
+            extension: callState.extension || null,
+            durationSeconds,
+          },
         }).catch(() => {});
       }
     }
@@ -3205,6 +3262,7 @@ module.exports = {
   computeGatewayToken,
   getAppProxyCandidates,
   fetchAppProxy,
+  sendCallWebhook,
   speakTextToCall,
   isWithinBusinessHours,
   spokenTimeNe,
