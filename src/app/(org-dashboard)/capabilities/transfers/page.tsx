@@ -92,6 +92,15 @@ export default function CallRoutingPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!editingNode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEditingNode(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingNode]);
+
   const handleAddNode = () => {
     if (!nodes.includes('business_hours')) {
       setNodes(['trigger', 'business_hours', 'ai', 'transfer']);
@@ -399,7 +408,12 @@ export default function CallRoutingPage() {
 
       {/* Node Editor Modal */}
       {editingNode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#140e36]/55 backdrop-blur-sm p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#140e36]/55 backdrop-blur-sm p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingNode(null);
+          }}
+        >
           <div className="crystal-glass-box bg-white border border-purple-200 rounded-3xl w-full max-w-md shadow-2xl p-6 space-y-5">
             <div className="flex justify-between items-center border-b border-purple-900/10 pb-3">
               <h2 className="text-lg font-black text-[#1e1b4b] capitalize">
@@ -407,6 +421,7 @@ export default function CallRoutingPage() {
               </h2>
               <button
                 type="button"
+                aria-label="Close node editor"
                 onClick={() => setEditingNode(null)}
                 className="p-2 hover:bg-purple-100 rounded-full transition-colors text-purple-900"
               >

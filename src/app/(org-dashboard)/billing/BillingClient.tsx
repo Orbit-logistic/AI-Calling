@@ -203,6 +203,19 @@ export default function BillingClient({
     };
   }, []);
 
+  useEffect(() => {
+    if (!fonepayModal && !paypalDirectModal && !showTopUp) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFonepayModal(null);
+        setPaypalDirectModal(null);
+        setShowTopUp(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [fonepayModal, paypalDirectModal, showTopUp]);
+
   const remainingMinutes = balance?.remainingMinutes ?? activeAssignment?.remainingMinutes ?? 0;
   const progressPercent =
     activeAssignment && activeAssignment.purchasedMinutes > 0
@@ -710,7 +723,12 @@ export default function BillingClient({
 
       {/* Fonepay Nepal QR Modal */}
       {fonepayModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140e36]/60 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140e36]/60 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setFonepayModal(null);
+          }}
+        >
           <form
             onSubmit={handleVerifyFonepay}
             className="crystal-glass-box rounded-3xl w-full max-w-md overflow-hidden shadow-2xl border border-white bg-white"
@@ -719,7 +737,7 @@ export default function BillingClient({
               <h3 className="text-base font-black text-rose-900 flex items-center gap-2">
                 <QrCode className="w-5 h-5 text-rose-600" /> Fonepay Payment (Nepal NPR)
               </h3>
-              <button type="button" onClick={() => setFonepayModal(null)}>
+              <button type="button" aria-label="Close Fonepay modal" onClick={() => setFonepayModal(null)}>
                 <X className="w-5 h-5 text-rose-900" />
               </button>
             </div>
@@ -780,7 +798,12 @@ export default function BillingClient({
 
       {/* PayPal Direct Account Reference Modal */}
       {paypalDirectModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140e36]/60 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140e36]/60 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPaypalDirectModal(null);
+          }}
+        >
           <form
             onSubmit={handleSubmitPayPalManualRef}
             className="crystal-glass-box rounded-3xl w-full max-w-md overflow-hidden shadow-2xl border border-white bg-white"
@@ -789,7 +812,7 @@ export default function BillingClient({
               <h3 className="text-base font-black text-sky-900 flex items-center gap-2">
                 <Globe2 className="w-5 h-5 text-sky-700" /> PayPal International Payment
               </h3>
-              <button type="button" onClick={() => setPaypalDirectModal(null)}>
+              <button type="button" aria-label="Close PayPal modal" onClick={() => setPaypalDirectModal(null)}>
                 <X className="w-5 h-5 text-sky-900" />
               </button>
             </div>
@@ -837,7 +860,12 @@ export default function BillingClient({
 
       {/* Top Up Not Available Modal (matching HeaderCreditBar) */}
       {showTopUp && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowTopUp(false);
+          }}
+        >
           <div
             role="dialog"
             aria-modal="true"

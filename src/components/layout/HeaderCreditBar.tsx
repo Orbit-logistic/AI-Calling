@@ -97,6 +97,15 @@ export const HeaderCreditBar = ({ initialUser }: { initialUser?: HeaderUserInfo 
   }, []);
 
   useEffect(() => {
+    if (!isModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModalOpen]);
+
+  useEffect(() => {
     (window as unknown as { openRechargeModal?: () => void }).openRechargeModal = () =>
       setIsModalOpen(true);
     return () => {
@@ -236,7 +245,12 @@ export const HeaderCreditBar = ({ initialUser }: { initialUser?: HeaderUserInfo 
       {/* Top Up Modal Overlay */}
       <AnimatePresence>
         {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md">
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setIsModalOpen(false);
+            }}
+          >
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}

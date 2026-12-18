@@ -241,6 +241,19 @@ export default function OrganizationTeamPage() {
     void loadTeam();
   }, [loadTeam]);
 
+  useEffect(() => {
+    if (!showInviteModal && !editingMember && !showDeptModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowInviteModal(false);
+        setEditingMember(null);
+        setShowDeptModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showInviteModal, editingMember, showDeptModal]);
+
   const activeIndustry = INDUSTRY_PRESETS.find((p) => p.id === selectedIndustry) || INDUSTRY_PRESETS[0];
 
   const handleIndustryChange = (industryId: string) => {
@@ -1015,7 +1028,12 @@ export default function OrganizationTeamPage() {
 
       {/* Add Colleague Modal */}
       {showInviteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-purple-950/50 backdrop-blur-sm overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-purple-950/50 backdrop-blur-sm overflow-y-auto"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowInviteModal(false);
+          }}
+        >
           <div className="crystal-glass-box bg-white/95 rounded-3xl p-6 md:p-7 w-full max-w-2xl shadow-2xl border border-purple-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-5">
               <div>
@@ -1029,6 +1047,7 @@ export default function OrganizationTeamPage() {
               </div>
               <button
                 type="button"
+                aria-label="Close add colleague dialog"
                 onClick={() => setShowInviteModal(false)}
                 className="p-2 rounded-xl hover:bg-purple-100 text-purple-900"
               >
@@ -1364,7 +1383,12 @@ export default function OrganizationTeamPage() {
 
       {/* Edit Colleague Modal */}
       {editingMember && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-purple-950/50 backdrop-blur-sm overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-purple-950/50 backdrop-blur-sm overflow-y-auto"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingMember(null);
+          }}
+        >
           <div className="crystal-glass-box bg-white/95 rounded-3xl p-6 w-full max-w-xl shadow-2xl border border-purple-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-black text-[#1e1b4b] flex items-center gap-2">
@@ -1373,6 +1397,7 @@ export default function OrganizationTeamPage() {
               </h3>
               <button
                 type="button"
+                aria-label="Close edit colleague dialog"
                 onClick={() => setEditingMember(null)}
                 className="p-2 rounded-xl hover:bg-purple-100 text-purple-900"
               >
@@ -1550,7 +1575,12 @@ export default function OrganizationTeamPage() {
       )}
       {/* Add / Configure Department Modal */}
       {showDeptModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-purple-950/50 backdrop-blur-sm overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-purple-950/50 backdrop-blur-sm overflow-y-auto"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowDeptModal(false);
+          }}
+        >
           <div className="crystal-glass-box bg-white/95 rounded-3xl p-6 w-full max-w-lg shadow-2xl border border-purple-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-black text-[#1e1b4b] flex items-center gap-2">

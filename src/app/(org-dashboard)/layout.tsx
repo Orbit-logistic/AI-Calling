@@ -52,8 +52,8 @@ export default async function OrgDashboardLayout({ children }: { children: React
             }}
           />
 
-          {/* Main Content Area */}
-          <main className="glass-theme-shell flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 relative z-10 flex flex-col justify-between">
+          {/* Main Content Area (no z-index stacking trap so page modals/drawers sit cleanly above HeaderCreditBar) */}
+          <main className="glass-theme-shell flex-1 min-w-0 overflow-y-auto p-4 md:p-6 lg:p-8 flex flex-col justify-between">
             <div className="max-w-7xl mx-auto w-full flex-1">
               {children}
             </div>

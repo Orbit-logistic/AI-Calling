@@ -190,6 +190,15 @@ export default function CustomerCRM() {
     };
   }, [refreshView]);
 
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerOpen]);
+
   const openCustomer360 = async (contactId: string) => {
     setDrawerOpen(true);
     setDrawerLoading(true);
@@ -1097,21 +1106,30 @@ export default function CustomerCRM() {
 
       {/* Customer 360 Profile Drawer */}
       {drawerOpen && (
-        <div className="fixed inset-0 z-[150] flex justify-end bg-purple-950/35 backdrop-blur-sm">
-          <div className="w-full max-w-xl h-full glass-frosted-card rounded-l-3xl p-6 overflow-y-auto shadow-2xl flex flex-col gap-5">
-            <div className="flex items-start justify-between border-b border-purple-950/10 pb-4">
-              <div>
+        <div
+          className="fixed inset-0 z-[150] flex justify-end bg-purple-950/35 backdrop-blur-sm"
+          onClick={() => setDrawerOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Customer 360 Timeline"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl h-full glass-frosted-card rounded-l-3xl shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="flex items-start justify-between border-b border-purple-950/10 p-6 pb-4 shrink-0 bg-white/80 backdrop-blur-md">
+              <div className="min-w-0 pr-3">
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-purple-800">
                   Customer 360° Timeline
                 </span>
-                <h2 className="text-2xl font-black text-[#1e1b4b]">
+                <h2 className="text-2xl font-black text-[#1e1b4b] truncate">
                   {drawerData?.contact?.name || 'Loading...'}
                 </h2>
-                <p className="text-xs font-medium text-purple-950/70 mt-0.5">
+                <p className="text-xs font-medium text-purple-950/70 mt-0.5 truncate">
                   {drawerData?.contact?.phone || ''} {drawerData?.contact?.email ? `• ${drawerData.contact.email}` : ''}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 {drawerData?.contact?.phone && (
                   <Button
                     size="sm"
@@ -1122,14 +1140,18 @@ export default function CustomerCRM() {
                   </Button>
                 )}
                 <button
+                  type="button"
+                  aria-label="Close customer profile drawer"
+                  title="Close (Esc)"
                   onClick={() => setDrawerOpen(false)}
-                  className="p-2 rounded-xl hover:bg-white/60 text-purple-900"
+                  className="p-2 rounded-xl bg-purple-100/80 hover:bg-purple-200 text-purple-950 transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
             </div>
 
+            <div className="flex-1 overflow-y-auto p-6 pt-5">
             {drawerLoading || !drawerData ? (
               <div className="py-12 text-center text-sm text-purple-950/60">Loading customer history...</div>
             ) : (
@@ -1198,6 +1220,7 @@ export default function CustomerCRM() {
                 </div>
               </div>
             )}
+            </div>
           </div>
         </div>
       )}

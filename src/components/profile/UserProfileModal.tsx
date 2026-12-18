@@ -118,6 +118,15 @@ export function UserProfileModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     let active = true;
 
     Promise.all([
@@ -279,7 +288,15 @@ export function UserProfileModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-[#140e36]/55 backdrop-blur-md">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Profile and Settings"
+      className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-[#140e36]/55 backdrop-blur-md"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="w-full max-w-2xl crystal-glass-box rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh] text-[#1e1b4b]">
         {/* Curved Header */}
         <div className="flex justify-between items-center p-5 sm:p-6 border-b border-purple-900/10 bg-white/55">
@@ -296,6 +313,7 @@ export function UserProfileModal({
           </div>
           <button
             type="button"
+            aria-label="Close profile dialog"
             onClick={onClose}
             className="p-2 rounded-full bg-white/80 border border-purple-200 text-purple-900 hover:bg-purple-50 transition-colors"
           >

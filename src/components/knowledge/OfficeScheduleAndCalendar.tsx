@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar as CalendarIcon,
   Check,
@@ -114,6 +114,15 @@ export function OfficeScheduleAndCalendar({
 
   const sundayOff = !(hours[0]?.open ?? true);
   const saturdayOff = !(hours[6]?.open ?? false);
+
+  useEffect(() => {
+    if (!popupOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPopupOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [popupOpen]);
 
   const toggleWeekendDay = async (dayIndex: 0 | 6) => {
     const nextHours = hours.map((d, i) => (i === dayIndex ? { ...d, open: !d.open } : d));
@@ -483,7 +492,12 @@ export function OfficeScheduleAndCalendar({
 
       {/* 3. 50% Screen Size Calendar & Holiday/Event Popup Modal */}
       {popupOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-sm p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 backdrop-blur-sm p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPopupOpen(false);
+          }}
+        >
           <div className="w-[95vw] md:w-[50vw] max-w-[780px] max-h-[88vh] overflow-y-auto rounded-3xl bg-white border border-purple-200 shadow-2xl p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-purple-100 pb-3">
               <div>

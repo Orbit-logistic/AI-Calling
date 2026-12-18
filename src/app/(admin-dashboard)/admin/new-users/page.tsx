@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/Button';
-import { Building, Globe, Mail, Phone, CheckCircle2, XCircle, Users, Edit, Trash2 } from 'lucide-react';
+import { Building, Globe, Mail, Phone, CheckCircle2, XCircle, Users, Edit, Trash2, X } from 'lucide-react';
 import ApproveUserModal, { type PendingUserItem } from './ApproveUserModal';
 
 interface ActiveUserItem {
@@ -89,6 +89,15 @@ export default function NewUsersPage() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!editingUser) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEditingUser(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingUser]);
 
   const handleUpdateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -431,9 +440,24 @@ export default function NewUsersPage() {
 
       {/* Edit User Modal */}
       {editingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/50 dark:bg-slate-950/80 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/50 dark:bg-slate-950/80 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingUser(null);
+          }}
+        >
            <form onSubmit={handleUpdateUser} className="bg-white dark:bg-slate-900 p-6 rounded-xl border border-gray-200 dark:border-white/10 w-full max-w-md shadow-2xl">
-              <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-6">Edit User Role</h3>
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-xl font-bold text-gray-900 dark:text-white">Edit User Role</h3>
+                <button
+                  type="button"
+                  aria-label="Close edit user dialog"
+                  onClick={() => setEditingUser(null)}
+                  className="p-1.5 rounded-lg text-gray-500 hover:text-gray-900 dark:hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email</label>

@@ -112,6 +112,15 @@ export default function ThreeWayCallingConfig() {
     };
   }, [fetchControlRoom]);
 
+  useEffect(() => {
+    if (!showCallLogsModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowCallLogsModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCallLogsModal]);
+
   const handleSaveSettings = async (
     nextAuto = autoRecord,
     nextTone = whisperTone,
@@ -586,6 +595,9 @@ export default function ThreeWayCallingConfig() {
           aria-modal="true"
           aria-labelledby="call-logs-dialog-title"
           className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-purple-950/40 backdrop-blur-md"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowCallLogsModal(false);
+          }}
         >
           <div className="crystal-glass-box rounded-3xl w-full max-w-5xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl border border-white/80">
             <div className="p-4 sm:p-5 border-b border-purple-900/10 flex flex-wrap items-center justify-between gap-3 bg-white/75">

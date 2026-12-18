@@ -133,6 +133,19 @@ export default function AiColdCallingPage() {
 
   // Add More Leads inline box
   const [showAddLeadsModal, setShowAddLeadsModal] = useState(false);
+
+  useEffect(() => {
+    if (!showCreateModal && !showAddLeadsModal && !transcriptLead) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowCreateModal(false);
+        setShowAddLeadsModal(false);
+        setTranscriptLead(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCreateModal, showAddLeadsModal, transcriptLead]);
   const [extraLeadsText, setExtraLeadsText] = useState('');
   const [extraImportCrm, setExtraImportCrm] = useState(false);
 
@@ -930,11 +943,16 @@ export default function AiColdCallingPage() {
 
       {/* Create Campaign Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md">
+        <div
+          className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowCreateModal(false);
+          }}
+        >
           <div className="crystal-glass-box rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl max-h-[90vh] flex flex-col">
             <div className="p-6 border-b border-purple-950/10 flex justify-between items-center bg-white/40">
               <h3 className="text-lg font-black text-[#1e1b4b]">Create AI Cold Calling Campaign</h3>
-              <button onClick={() => setShowCreateModal(false)} className="p-1.5 rounded-lg text-purple-900">
+              <button type="button" aria-label="Close modal" onClick={() => setShowCreateModal(false)} className="p-1.5 rounded-lg text-purple-900">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1051,11 +1069,16 @@ export default function AiColdCallingPage() {
 
       {/* Add Leads Modal */}
       {showAddLeadsModal && (
-        <div className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md">
+        <div
+          className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAddLeadsModal(false);
+          }}
+        >
           <div className="crystal-glass-box rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
             <div className="p-6 border-b border-purple-950/10 flex justify-between items-center bg-white/40">
               <h3 className="text-lg font-black text-[#1e1b4b]">Add Leads to Queue</h3>
-              <button onClick={() => setShowAddLeadsModal(false)} className="p-1.5 rounded-lg text-purple-900">
+              <button type="button" aria-label="Close modal" onClick={() => setShowAddLeadsModal(false)} className="p-1.5 rounded-lg text-purple-900">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1094,7 +1117,12 @@ export default function AiColdCallingPage() {
 
       {/* Transcript / Summary Modal */}
       {transcriptLead && (
-        <div className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md">
+        <div
+          className="fixed inset-0 z-[150] flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setTranscriptLead(null);
+          }}
+        >
           <div className="crystal-glass-box rounded-3xl w-full max-w-lg p-6 space-y-4 shadow-2xl">
             <div className="flex justify-between items-start">
               <div>
@@ -1103,7 +1131,7 @@ export default function AiColdCallingPage() {
                 </h3>
                 <p className="text-xs font-bold text-purple-800">{transcriptLead.outcome}</p>
               </div>
-              <button onClick={() => setTranscriptLead(null)} className="p-1.5 rounded-lg">
+              <button type="button" aria-label="Close transcript modal" onClick={() => setTranscriptLead(null)} className="p-1.5 rounded-lg">
                 <X className="w-5 h-5" />
               </button>
             </div>

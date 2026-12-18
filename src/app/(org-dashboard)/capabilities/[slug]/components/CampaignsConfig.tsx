@@ -132,6 +132,15 @@ export default function CampaignsConfig() {
     };
   }, [applyHub]);
 
+  useEffect(() => {
+    if (!showCreateModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowCreateModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showCreateModal]);
+
   const handleCsvSelect = async (file: File | null) => {
     if (!file) return;
     const text = await file.text();
@@ -551,12 +560,18 @@ export default function CampaignsConfig() {
 
       {/* CREATE CAMPAIGN MODAL */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140e36]/60 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140e36]/60 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowCreateModal(false);
+          }}
+        >
           <div className="bg-white border border-purple-200 rounded-3xl shadow-2xl w-full max-w-2xl overflow-hidden">
             <div className="p-5 border-b border-purple-200 flex justify-between items-center bg-purple-50/70">
               <h2 className="text-lg font-black text-[#1e1b4b]">Create New Outbound Campaign</h2>
               <button
                 type="button"
+                aria-label="Close campaign modal"
                 onClick={() => setShowCreateModal(false)}
                 className="p-1.5 rounded-full hover:bg-purple-100 text-purple-900"
               >

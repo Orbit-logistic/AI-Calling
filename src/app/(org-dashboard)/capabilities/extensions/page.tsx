@@ -77,6 +77,18 @@ export default function ExtensionsPage() {
   const [importingExcel, setImportingExcel] = useState(false);
   const excelInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (!showModal && !showSampleModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowModal(false);
+        setShowSampleModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showModal, showSampleModal]);
+
   const SAMPLE_EXTENSION_ROWS = [
     {
       extensionNumber: '101',
@@ -687,7 +699,12 @@ export default function ExtensionsPage() {
       {/* Create / Edit Modal */}
       <AnimatePresence>
         {showModal && (
-          <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md">
+          <div
+            className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-purple-950/35 backdrop-blur-md"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowModal(false);
+            }}
+          >
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -700,6 +717,7 @@ export default function ExtensionsPage() {
                 </h3>
                 <button
                   type="button"
+                  aria-label="Close extension dialog"
                   onClick={() => setShowModal(false)}
                   className="p-1.5 rounded-lg text-purple-900/60 hover:text-purple-950"
                 >
@@ -857,6 +875,9 @@ export default function ExtensionsPage() {
           aria-modal="true"
           aria-label="Extensions Excel Upload Sample Format"
           className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowSampleModal(false);
+          }}
         >
           <div className="w-full max-w-3xl rounded-3xl bg-white p-6 shadow-2xl space-y-4 border border-purple-200">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">

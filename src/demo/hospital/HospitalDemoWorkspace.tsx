@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Activity,
@@ -124,6 +124,18 @@ export function HospitalDemoWorkspace() {
     await fetch('/api/demo/logout', { method: 'POST' });
     router.refresh();
   };
+
+  useEffect(() => {
+    if (!selectedPatient && !simModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedPatient(null);
+        setSimModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedPatient, simModalOpen]);
 
   const handleSimulatePatientCall = () => {
     setSimRunning(true);
@@ -841,6 +853,9 @@ export function HospitalDemoWorkspace() {
           aria-modal="true"
           aria-label={`Patient 360 details for ${selectedPatient.name}`}
           className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-sm flex items-center justify-end"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelectedPatient(null);
+          }}
         >
           <div className="w-full max-w-md h-full bg-white p-6 overflow-y-auto shadow-2xl space-y-5">
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
@@ -905,6 +920,9 @@ export function HospitalDemoWorkspace() {
           aria-modal="true"
           aria-label="Simulate Live SIP Patient Call"
           className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSimModalOpen(false);
+          }}
         >
           <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">

@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Building2, ChevronDown, CheckCircle2, PhoneCall, MessageSquare, 
-  Bot, AlertTriangle, MapPin, TrendingUp, Clock, Zap, Send, Phone, User
+  Bot, AlertTriangle, MapPin, TrendingUp, Clock, Zap, Send, Phone, User, X
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -14,6 +14,15 @@ export default function WorkspaceDashboard() {
   const [payload, setPayload] = useState('');
   const [useRAG, setUseRAG] = useState(true);
   const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    if (!showDrawer) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowDrawer(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showDrawer]);
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -210,9 +219,21 @@ export default function WorkspaceDashboard() {
         )}
       </div>
 
+      {/* Backdrop for Quick Action Drawer */}
+      {showDrawer && (
+        <div
+          className="fixed inset-0 z-[140] bg-purple-950/30 backdrop-blur-xs"
+          onClick={() => setShowDrawer(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* Right Side Quick Message Drawer */}
-      <div 
-        className={`fixed top-0 right-0 h-full w-full sm:w-[400px] bg-white dark:bg-slate-900 border-l border-gray-200 dark:border-white/10 shadow-2xl z-50 transition-transform duration-300 transform ${showDrawer ? 'translate-x-0' : 'translate-x-full'}`}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick Action"
+        className={`fixed top-0 right-0 h-full w-full sm:w-[400px] bg-white dark:bg-slate-900 border-l border-gray-200 dark:border-white/10 shadow-2xl z-[150] transition-transform duration-300 transform ${showDrawer ? 'translate-x-0' : 'translate-x-full pointer-events-none'}`}
       >
         <div className="p-6 h-full flex flex-col relative overflow-hidden">
           <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-500/5 rounded-full blur-3xl pointer-events-none" />
@@ -221,11 +242,13 @@ export default function WorkspaceDashboard() {
             <h2 className="text-xl font-bold flex items-center gap-2">
               <Zap className="w-5 h-5 text-indigo-500" /> Quick Action
             </h2>
-            <button 
+            <button
+              type="button"
+              aria-label="Close quick action drawer"
               onClick={() => setShowDrawer(false)}
-              className="text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors"
+              className="p-2 rounded-xl text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:hover:text-white transition-colors"
             >
-              Close
+              <X className="w-5 h-5" />
             </button>
           </div>
 
