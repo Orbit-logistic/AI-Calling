@@ -29,4 +29,14 @@ describe('activation email codes', () => {
 
     expect(() => createActivationCode('registration-1')).toThrow('NEXTAUTH_SECRET');
   });
+
+  it('falls back to ENCRYPTION_KEY when NEXTAUTH_SECRET is not set', () => {
+    vi.stubEnv('NEXTAUTH_SECRET', '');
+    vi.stubEnv('ENCRYPTION_KEY', '0123456789abcdef0123456789abcdef');
+
+    const pendingId = 'registration-fallback-1';
+    const activation = createActivationCode(pendingId);
+    expect(activation.code).toMatch(/^[0-9]{6}$/);
+    expect(isActivationCodeValid(pendingId, activation.code, activation.hash)).toBe(true);
+  });
 });
