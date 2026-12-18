@@ -40,20 +40,28 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { prompt, history, knowledgeContext, organizationId } = body;
 
+    const callerSuppliedKb = typeof knowledgeContext === 'string' ? knowledgeContext.trim() : '';
+    const MAX_LLM_KB_CHARS = 12000;
     let liveOrgKnowledge = '';
     let voiceProfile: VoiceProfile | null = null;
     if (organizationId && typeof organizationId === 'string') {
-      const [kbData, savedVoiceProfile] = await Promise.all([
-        buildOrganizationKnowledgeContext(organizationId),
-        prisma.voiceProfile.findUnique({ where: { organizationId } }),
-      ]);
-      liveOrgKnowledge = kbData.contextText;
-      voiceProfile = voiceProfileFromRecord(savedVoiceProfile);
+      if (callerSuppliedKb) {
+        const savedVoiceProfile = await prisma.voiceProfile.findUnique({ where: { organizationId } });
+        voiceProfile = voiceProfileFromRecord(savedVoiceProfile);
+      } else {
+        const [kbData, savedVoiceProfile] = await Promise.all([
+          buildOrganizationKnowledgeContext(organizationId),
+          prisma.voiceProfile.findUnique({ where: { organizationId } }),
+        ]);
+        liveOrgKnowledge = String(kbData.contextText || '').slice(0, MAX_LLM_KB_CHARS);
+        voiceProfile = voiceProfileFromRecord(savedVoiceProfile);
+      }
     }
 
-    const mergedKnowledge = [liveOrgKnowledge, knowledgeContext ? String(knowledgeContext) : '']
-      .filter(Boolean)
-      .join('\n\n');
+    const mergedKnowledge = callerSuppliedKb
+      ? callerSuppliedKb.slice(0, MAX_LLM_KB_CHARS)
+      : liveOrgKnowledge;
+    const recentHistory = Array.isArray(history) ? history.slice(-8) : [];
     const audioTagGuidance =
       voiceProfile?.expressiveMode && voiceProfile.audioTags.length > 0
         ? `Use only these tags sparingly, at most one per reply, placed before the sentence they modify: ${voiceProfile.audioTags.map((tag) => `[${tag}]`).join(', ')}.`
@@ -130,8 +138,8 @@ ${mergedKnowledge}`;
         config.modelId && config.modelId !== 'default' ? config.modelId : 'gemini-2.5-flash';
 
       const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
-      if (Array.isArray(history) && history.length > 0) {
-        for (const msg of history) {
+      if (recentHistory.length > 0) {
+        for (const msg of recentHistory) {
           contents.push({
             role: msg.role === 'agent' ? 'model' : 'user',
             parts: [{ text: stripVoiceAudioTags(String(msg.text || '')) }],
@@ -143,8 +151,8 @@ ${mergedKnowledge}`;
       const callGroqFallback = async () => {
         if (!process.env.GROQ_API_KEY) return null;
         const messages = [{ role: 'system', content: systemPrompt }];
-        if (Array.isArray(history) && history.length > 0) {
-          history.forEach((msg: { role?: string; text?: string }) => {
+        if (recentHistory.length > 0) {
+          recentHistory.forEach((msg: { role?: string; text?: string }) => {
             messages.push({
               role: msg.role === 'agent' ? 'assistant' : 'user',
               content: stripVoiceAudioTags(String(msg.text || '')),
@@ -193,16 +201,24 @@ ${mergedKnowledge}`;
           ? config.baseUrl
           : `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
+      const supportsThinkingConfig = /2\.5|3\./i.test(model);
+      const generationConfig: Record<string, unknown> = {
+        temperature: 0.45,
+        maxOutputTokens: 250,
+      };
+      if (supportsThinkingConfig) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
       const requestBody = JSON.stringify({
         systemInstruction: {
           parts: [{ text: systemPrompt }],
         },
         contents,
-        generationConfig: {
-          temperature: 0.5,
-        },
+        generationConfig,
       });
 
+      let activeModel = model;
       let response = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -214,6 +230,7 @@ ${mergedKnowledge}`;
       let data = await response.json();
 
       if (!response.ok && response.status === 404 && model !== 'gemini-2.5-flash') {
+        activeModel = 'gemini-2.5-flash';
         const retryEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent`;
         response = await fetch(retryEndpoint, {
           method: 'POST',
@@ -221,7 +238,15 @@ ${mergedKnowledge}`;
             'Content-Type': 'application/json',
             ...googleAuthHeaders,
           },
-          body: requestBody,
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents,
+            generationConfig: {
+              temperature: 0.45,
+              maxOutputTokens: 250,
+              thinkingConfig: { thinkingBudget: 0 },
+            },
+          }),
         });
         data = await response.json();
       }
@@ -243,14 +268,22 @@ ${mergedKnowledge}`;
         throw new Error('Empty response returned by Google Gemini');
       }
 
-      return NextResponse.json(formatAgentResponse(replyText, voiceProfile));
+      const um = data?.usageMetadata || {};
+      const resHeaders = new Headers();
+      if (um.promptTokenCount !== undefined) resHeaders.set('x-nexus-prompt-tokens', String(um.promptTokenCount));
+      const outTok = um.candidatesTokenCount ?? um.responseTokenCount;
+      if (outTok !== undefined) resHeaders.set('x-nexus-output-tokens', String(outTok));
+      if (um.totalTokenCount !== undefined) resHeaders.set('x-nexus-total-tokens', String(um.totalTokenCount));
+      resHeaders.set('x-nexus-llm-model', activeModel);
+
+      return NextResponse.json(formatAgentResponse(replyText, voiceProfile), { headers: resHeaders });
     }
 
     // OpenAI or Groq (OpenAI-compatible chat completions)
     const messages = [{ role: 'system', content: systemPrompt }];
 
-    if (Array.isArray(history) && history.length > 0) {
-      history.forEach((msg: { role?: string; text?: string }) => {
+    if (recentHistory.length > 0) {
+      recentHistory.forEach((msg: { role?: string; text?: string }) => {
         messages.push({
           role: msg.role === 'agent' ? 'assistant' : 'user',
           content: stripVoiceAudioTags(String(msg.text || '')),
@@ -297,7 +330,16 @@ ${mergedKnowledge}`;
       throw new Error(data.error?.message || 'Failed to generate response');
     }
 
-    return NextResponse.json(formatAgentResponse(String(data.choices[0].message.content || ''), voiceProfile));
+    const usage = data?.usage || {};
+    const resHeaders = new Headers();
+    if (usage.prompt_tokens !== undefined) resHeaders.set('x-nexus-prompt-tokens', String(usage.prompt_tokens));
+    if (usage.completion_tokens !== undefined) resHeaders.set('x-nexus-output-tokens', String(usage.completion_tokens));
+    if (usage.total_tokens !== undefined) resHeaders.set('x-nexus-total-tokens', String(usage.total_tokens));
+    resHeaders.set('x-nexus-llm-model', model);
+
+    return NextResponse.json(formatAgentResponse(String(data.choices[0].message.content || ''), voiceProfile), {
+      headers: resHeaders,
+    });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     return NextResponse.json({ error: message }, { status: 500 });

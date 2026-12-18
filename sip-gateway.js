@@ -19,6 +19,7 @@ const crypto = require('crypto');
 const { PrismaClient } = require('@prisma/client');
 const { mulaw, alaw } = require('alawmulaw');
 const { ENGINES, resolveVoiceEngine, createRapidXSession } = require('./voice-engines');
+const { estimateCallApiCost } = require('./voice-engines/cost-estimator');
 
 const prisma = new PrismaClient();
 
@@ -195,6 +196,8 @@ function buildCallMetadata(callState) {
     voiceEngine: callState.voiceEngine || 'cascade',
     rtpPacketsIn: Number(callState.rtpPacketsIn) || 0,
     rtpPacketsOut: Number(callState.rtpPacketsOut) || 0,
+    apiUsage: callState.apiUsage || null,
+    estimatedApiCost: callState.estimatedApiCost || null,
     events: Array.isArray(callState.events) ? callState.events : [],
   };
 }
@@ -900,9 +903,36 @@ async function fetchAppProxy(pathname, init = {}) {
   throw lastError || new Error(`All proxy endpoints unreachable for ${pathname}`);
 }
 
-async function speakTextToCall(callState, text) {
+// Bounded in-memory TTS cache for repeated static announcements (greetings / holidays / after-hours)
+const staticTtsCache = new Map();
+const STATIC_TTS_CACHE_TTL_MS = 30 * 60_000;
+const STATIC_TTS_CACHE_MAX = 64;
+
+function getStaticTtsCacheKey(organizationId, text) {
+  return `${organizationId || 'global'}:${crypto.createHash('sha1').update(String(text || '')).digest('hex')}`;
+}
+
+async function speakTextToCall(callState, text, opts = {}) {
   if (!text || callState.closed) return;
   try {
+    const cacheable = Boolean(opts.cacheable) && text.length <= 420;
+    const cacheKey = cacheable ? getStaticTtsCacheKey(callState.organizationId, text) : null;
+    if (cacheKey && staticTtsCache.has(cacheKey)) {
+      const hit = staticTtsCache.get(cacheKey);
+      if (Date.now() - hit.ts < STATIC_TTS_CACHE_TTL_MS) {
+        appendCallEvent(
+          callState,
+          'TTS_CACHE_HIT',
+          'info',
+          `Streaming cached TTS audio (${hit.buf.length} bytes, Rs 0 TTS API cost)`
+        );
+        await sendUlawOverRtp(callState, hit.buf);
+        persistCallSnapshot(callState);
+        return;
+      }
+      staticTtsCache.delete(cacheKey);
+    }
+
     const res = await fetchAppProxy('/api/proxy/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -930,6 +960,17 @@ async function speakTextToCall(callState, text) {
       return;
     }
     const audioBuf = Buffer.from(await res.arrayBuffer());
+    if (!callState.apiUsage) {
+      callState.apiUsage = { engine: callState.voiceEngine || 'cascade', model: '', inputTokens: 0, outputTokens: 0, totalTokens: 0, sttSeconds: 0, ttsChars: 0 };
+    }
+    callState.apiUsage.ttsChars = (callState.apiUsage.ttsChars || 0) + text.length;
+    if (cacheKey && audioBuf.length > 0 && audioBuf.length < 512 * 1024) {
+      if (staticTtsCache.size >= STATIC_TTS_CACHE_MAX) {
+        const oldestKey = staticTtsCache.keys().next().value;
+        if (oldestKey) staticTtsCache.delete(oldestKey);
+      }
+      staticTtsCache.set(cacheKey, { buf: audioBuf, ts: Date.now() });
+    }
     appendCallEvent(
       callState,
       'TTS_AUDIO_SENT',
@@ -948,6 +989,7 @@ async function speakTextToCall(callState, text) {
 async function handleCallerUtterance(callState, pcmChunks) {
   if (callState.closed || callState.processingTurn) return;
   callState.processingTurn = true;
+  callState.lastSpeechAt = Date.now();
 
   try {
     const totalLen = pcmChunks.reduce((acc, c) => acc + c.length, 0);
@@ -957,6 +999,11 @@ async function handleCallerUtterance(callState, pcmChunks) {
       merged.set(c, pos);
       pos += c.length;
     }
+
+    if (!callState.apiUsage) {
+      callState.apiUsage = { engine: callState.voiceEngine || 'cascade', model: '', inputTokens: 0, outputTokens: 0, totalTokens: 0, sttSeconds: 0, ttsChars: 0 };
+    }
+    callState.apiUsage.sttSeconds = (callState.apiUsage.sttSeconds || 0) + totalLen / 8000;
 
     const wavBuffer = buildWavFromPcm16(merged, 8000);
     const formData = new FormData();
@@ -989,11 +1036,20 @@ async function handleCallerUtterance(callState, pcmChunks) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         prompt: userText,
-        history: callState.history.slice(0, -1),
+        history: callState.history.slice(0, -1).slice(-8),
         knowledgeContext: callState.knowledgeContext,
         organizationId: callState.organizationId || undefined,
       }),
     });
+
+    const pTok = Number(llmRes.headers?.get?.('x-nexus-prompt-tokens') || 0);
+    const oTok = Number(llmRes.headers?.get?.('x-nexus-output-tokens') || 0);
+    const tTok = Number(llmRes.headers?.get?.('x-nexus-total-tokens') || pTok + oTok);
+    const usedModel = llmRes.headers?.get?.('x-nexus-llm-model') || '';
+    if (usedModel) callState.apiUsage.model = usedModel;
+    callState.apiUsage.inputTokens = (callState.apiUsage.inputTokens || 0) + pTok;
+    callState.apiUsage.outputTokens = (callState.apiUsage.outputTokens || 0) + oTok;
+    callState.apiUsage.totalTokens = (callState.apiUsage.totalTokens || 0) + tTok;
 
     const llmData = await llmRes.json();
     if (!llmRes.ok) {
@@ -1238,8 +1294,8 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
     const schedulePart = [
       `=== CURRENT OFFICE STATUS & CALENDAR (${nepalDateYmd} Nepal Time) ===`,
       `Status: ${bhStatus.isOpen ? 'OPEN' : `CLOSED (${bhStatus.reason}${bhStatus.holidayName ? `: ${bhStatus.holidayName}` : ''})`} | Hours: ${bhStatus.start} - ${bhStatus.end}`,
-      ...officeHourKbs.map((k) => `[${k.name}]\n${String(k.content || '').slice(0, 2500)}`),
-      ...calendarKbs.map((k) => `[${k.name}]\n${String(k.content || '').slice(0, 4000)}`),
+      ...officeHourKbs.map((k) => `[${k.name}]\n${String(k.content || '').slice(0, 1500)}`),
+      ...calendarKbs.map((k) => `[${k.name}]\n${String(k.content || '').slice(0, 2000)}`),
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -1247,18 +1303,23 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
     const urgentPart =
       urgentKbs.length > 0
         ? '=== URGENT ACTIVE NOTICE BOARD (HIGHEST PRIORITY TODAY) ===\n' +
-          urgentKbs.map((k) => `[${k.name}]\n${k.content}`).join('\n\n')
+          urgentKbs.map((k) => `[${k.name}]\n${String(k.content || '').slice(0, 2500)}`).join('\n\n')
         : '';
+    // Keep total KB under ~9,500 chars so Gemini Live / Cascade doesn't pay huge prompt-token fees every turn
+    const MAX_REGULAR_KB_CHARS = 9500;
+    let remainingKbBudget = MAX_REGULAR_KB_CHARS;
+    const regularChunks = [];
+    for (const k of regularKbs) {
+      if (remainingKbBudget <= 200) break;
+      const text = String(k.content || '');
+      const sliceLen = Math.min(2500, remainingKbBudget);
+      const capped = text.slice(0, sliceLen);
+      remainingKbBudget -= capped.length;
+      regularChunks.push(`[${k.name}]\n${capped}`);
+    }
     const kbPart =
-      regularKbs.length > 0
-        ? 'USE THIS KNOWLEDGE BASE & WEBSITE CONTEXT TO ANSWER CALLER QUESTIONS:\n' +
-          regularKbs
-            .map((k) => {
-              const text = String(k.content || '');
-              const capped = String(k.name || '').startsWith('[WEB]') ? text.slice(0, 6000) : text.slice(0, 6000);
-              return `[${k.name}]\n${capped}`;
-            })
-            .join('\n\n')
+      regularChunks.length > 0
+        ? 'USE THIS KNOWLEDGE BASE & WEBSITE CONTEXT TO ANSWER CALLER QUESTIONS:\n' + regularChunks.join('\n\n')
         : '';
     const promptPart = primaryAgent?.systemPrompt ? `BEHAVIOR INSTRUCTIONS:\n${primaryAgent.systemPrompt}` : '';
     const cleanGreetingForPrompt = sanitizeGreetingForSpeech(receptionistGreeting);
@@ -1363,6 +1424,40 @@ async function finalizeCallRecord(callState, prismaClient = prisma) {
       recordingUrl = `/recordings/${fileName}`;
     }
 
+    const hadAiConversation =
+      durationSeconds > 0 &&
+      (Number(callState.rtpPacketsOut) > 0 || (Array.isArray(callState.history) && callState.history.length > 0));
+
+    let billingCfg = null;
+    if (prismaClient.billingConfig?.findFirst) {
+      try {
+        billingCfg = await prismaClient.billingConfig.findFirst({
+          select: { customerPricePerMinute: true, providerCostPerMinute: true },
+        });
+      } catch {
+        billingCfg = null;
+      }
+    }
+
+    const usageStats = callState.apiUsage || {};
+    const estimatedApiCost = hadAiConversation
+      ? estimateCallApiCost({
+          engine: usageStats.engine || callState.voiceEngine || 'cascade',
+          model: usageStats.model || callState.realtimeConfig?.model || '',
+          durationSeconds,
+          inputTokens: Number(usageStats.inputTokens || 0),
+          outputTokens: Number(usageStats.outputTokens || 0),
+          textInputTokens: Number(usageStats.textInputTokens || 0),
+          audioInputTokens: Number(usageStats.audioInputTokens || 0),
+          textOutputTokens: Number(usageStats.textOutputTokens || 0),
+          audioOutputTokens: Number(usageStats.audioOutputTokens || 0),
+          sttSeconds: Number(usageStats.sttSeconds || 0),
+          ttsChars: Number(usageStats.ttsChars || 0),
+          overrideCostPerMinuteNpr: Number(billingCfg?.providerCostPerMinute || 0),
+        })
+      : { usd: 0, npr: 0, usdToNpr: 136, source: 'no-ai-audio' };
+    callState.estimatedApiCost = estimatedApiCost;
+
     await prismaClient.call.update({
       where: { id: callState.dbCallId },
       data: {
@@ -1376,12 +1471,11 @@ async function finalizeCallRecord(callState, prismaClient = prisma) {
         endedAt: new Date(),
       },
     });
-    console.log(`[DB] Saved Call Summary & Transcript for ${callState.callId} (${durationSeconds}s)`);
+    console.log(
+      `[DB] Saved Call Summary & Transcript for ${callState.callId} (${durationSeconds}s, Est API Cost: Rs ${estimatedApiCost.npr})`
+    );
 
     // Automatic Round-up Call Minute & Balance Deduction (per-org custom Rs/min rate)
-    const hadAiConversation =
-      durationSeconds > 0 &&
-      (Number(callState.rtpPacketsOut) > 0 || (Array.isArray(callState.history) && callState.history.length > 0));
     if (
       hadAiConversation &&
       callState.organizationId &&
@@ -1396,16 +1490,13 @@ async function finalizeCallRecord(callState, prismaClient = prisma) {
         });
         if (!alreadyBilled) {
           const billedMinutes = Math.max(1, Math.ceil(durationSeconds / 60));
-          const [activePkg, billingCfg, currentBal] = await Promise.all([
+          const [activePkg, currentBal] = await Promise.all([
             prismaClient.packageAssignment?.findFirst
               ? prismaClient.packageAssignment.findFirst({
                   where: { organizationId: callState.organizationId, status: 'ACTIVE' },
                   orderBy: { purchasedAt: 'desc' },
                   select: { ratePerMinuteAtPurchase: true },
                 })
-              : null,
-            prismaClient.billingConfig?.findFirst
-              ? prismaClient.billingConfig.findFirst({ select: { customerPricePerMinute: true } })
               : null,
             prismaClient.organizationBalance.findUnique({
               where: { organizationId: callState.organizationId },
@@ -1440,10 +1531,22 @@ async function finalizeCallRecord(callState, prismaClient = prisma) {
               organizationId: callState.organizationId,
               callId: callState.dbCallId,
               billableMinutes: billedMinutes,
-              providerCost: 0,
+              providerCost: estimatedApiCost.npr,
               customerPrice: costAmount,
             },
           });
+
+          if (prismaClient.call?.update) {
+            await prismaClient.call
+              .update({
+                where: { id: callState.dbCallId },
+                data: {
+                  billableMinutes: billedMinutes,
+                  costNPR: costAmount,
+                },
+              })
+              .catch(() => {});
+          }
 
           if (prismaClient.billingTransaction?.create) {
             await prismaClient.billingTransaction.create({
@@ -1611,6 +1714,10 @@ function sendSipBye(callState) {
   if (callState.rtpWatchTimer) {
     clearTimeout(callState.rtpWatchTimer);
     callState.rtpWatchTimer = null;
+  }
+  if (callState.callGuardTimer) {
+    clearInterval(callState.callGuardTimer);
+    callState.callGuardTimer = null;
   }
   const pabxIp = callState.pabxIp;
   const pabxPort = callState.pabxPort || 5060;
@@ -1808,18 +1915,19 @@ function attachRtpVadHandler(rtpSocket, callState) {
     const rms = computeRms(pcm);
 
     if (rms > 450) {
+      callState.lastSpeechAt = Date.now();
       speechActive = true;
       silenceFrames = 0;
       utteranceChunks.push(pcm);
     } else if (speechActive) {
       utteranceChunks.push(pcm);
       silenceFrames += 1;
-      if (silenceFrames >= 42) {
+      if (silenceFrames >= 30) {
         const captured = utteranceChunks;
         speechActive = false;
         silenceFrames = 0;
         utteranceChunks = [];
-        if (captured.length >= 20) {
+        if (captured.length >= 16) {
           if (callState.voicemailMode) callState.voicemailLeft = true;
           handleCallerUtterance(callState, captured);
         }
@@ -1969,6 +2077,7 @@ async function initiateOutboundCall({ dialNumber, toNumber, organizationId, scri
     localToHeader: `<sip:${dialNumber}@${trunk.host}:${trunk.port || 5060}>`,
     localCseq: 1,
     startedAt: Date.now(),
+    lastSpeechAt: Date.now(),
     history: [],
     isSpeaking: false,
     processingTurn: false,
@@ -1978,6 +2087,17 @@ async function initiateOutboundCall({ dialNumber, toNumber, organizationId, scri
     direction: 'OUTBOUND',
     voiceEngine: resolvedEngine.engine,
     realtimeConfig: resolvedEngine.config,
+    apiUsage: {
+      engine: resolvedEngine.engine,
+      model: resolvedEngine.config?.model || '',
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      sttSeconds: 0,
+      ttsChars: 0,
+      silenceFramesSaved: 0,
+      audioFramesSent: 0,
+    },
     initialScript: script || primaryAgent?.greeting || '',
   };
 
@@ -2550,6 +2670,7 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
           localToHeader: localToHeaderMatch ? localToHeaderMatch[1].trim() : toHeader,
           localCseq: 1,
           startedAt: Date.now(),
+          lastSpeechAt: Date.now(),
           history: [],
           isSpeaking: false,
           processingTurn: false,
@@ -2558,6 +2679,18 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
           savedFinal: false,
           greetingTimer: null,
           rtpWatchTimer: null,
+          callGuardTimer: null,
+          apiUsage: {
+            engine: resolvedEngine.engine,
+            model: resolvedEngine.config?.model || '',
+            inputTokens: 0,
+            outputTokens: 0,
+            totalTokens: 0,
+            sttSeconds: 0,
+            ttsChars: 0,
+            silenceFramesSaved: 0,
+            audioFramesSent: 0,
+          },
         };
 
         const runInitialInboundStep = async () => {
@@ -2579,16 +2712,10 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
               callState.routing?.extensions || []
             );
             if (transferExt) {
+              // Do not open an expensive Gemini Live session just to read a fixed transfer announcement
               const msgAfter = `नमस्ते, ${orgCtx.organizationName} मा फोन गर्नुभएकोमा धन्यवाद। कार्यालय समय ${spokenTimeNe(bh.start)}देखि ${spokenTimeNe(bh.end)}सम्म मात्र हो। तपाईंको कल अफ-आवर डेस्कमा पठाइँदैछ।`;
               callState.history.push({ role: 'agent', text: msgAfter });
-              if (callState.voiceEngine === ENGINES.RAPIDX) {
-                startRapidXEngine(callState, msgAfter);
-                setTimeout(() => {
-                  if (!callState.closed) sendSipRefer(callState, transferExt);
-                }, 7000);
-                return;
-              }
-              await speakTextToCall(callState, msgAfter);
+              await speakTextToCall(callState, msgAfter, { cacheable: true });
               sendSipRefer(callState, transferExt);
               return;
             }
@@ -2604,7 +2731,7 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
               return;
             }
             callState.history.push({ role: 'agent', text: vmPrompt });
-            await speakTextToCall(callState, vmPrompt);
+            await speakTextToCall(callState, vmPrompt, { cacheable: true });
             return;
           }
 
@@ -2616,7 +2743,7 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
             return;
           }
           callState.history.push({ role: 'agent', text: greeting });
-          await speakTextToCall(callState, greeting);
+          await speakTextToCall(callState, greeting, { cacheable: true });
         };
         callState.runInitialInboundStep = runInitialInboundStep;
 
@@ -2670,6 +2797,32 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
         }, 4000);
         if (typeof callState.rtpWatchTimer.unref === 'function') {
           callState.rtpWatchTimer.unref();
+        }
+
+        // Idle-silence & max-call-duration guard so hung calls never drain Gemini credits indefinitely
+        const maxCallMs = parseInt(process.env.SIP_MAX_CALL_MS || '300000', 10) || 300000;
+        const idleHangupMs = parseInt(process.env.SIP_IDLE_HANGUP_MS || '45000', 10) || 45000;
+        if (typeof setInterval === 'function') {
+          callState.callGuardTimer = setInterval(() => {
+            if (callState.closed) {
+              clearInterval(callState.callGuardTimer);
+              callState.callGuardTimer = null;
+              return;
+            }
+            const now = Date.now();
+            const elapsed = now - callState.startedAt;
+            const idleFor = now - (callState.lastSpeechAt || callState.startedAt);
+            if (elapsed >= maxCallMs) {
+              appendCallEvent(callState, 'CALL_MAX_DURATION_TIMEOUT', 'warn', `Max call limit (${Math.round(maxCallMs / 1000)}s) reached; hanging up to prevent excess API spend`);
+              sendSipBye(callState);
+            } else if (elapsed >= 25000 && idleFor >= idleHangupMs && !callState.rapidx?.isSpeaking && !callState.isSpeaking) {
+              appendCallEvent(callState, 'CALL_IDLE_SILENCE_TIMEOUT', 'warn', `Caller silent for ${Math.round(idleFor / 1000)}s; auto-ending call`);
+              sendSipBye(callState);
+            }
+          }, 5000);
+          if (typeof callState.callGuardTimer.unref === 'function') {
+            callState.callGuardTimer.unref();
+          }
         }
       } catch (err) {
         if (rtpSocket) {
@@ -2757,6 +2910,10 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
           clearTimeout(callState.rtpWatchTimer);
           callState.rtpWatchTimer = null;
         }
+        if (callState.callGuardTimer) {
+          clearInterval(callState.callGuardTimer);
+          callState.callGuardTimer = null;
+        }
         appendCallEvent(
           callState,
           'SIP_BYE_ENDED',
@@ -2841,18 +2998,42 @@ const controlServer = http.createServer((req, res) => {
     const orgFilter = reqUrl.searchParams.get('organizationId') || '';
     const calls = Array.from(activeCalls.values())
       .filter((c) => !c.closed && (!orgFilter || c.organizationId === orgFilter))
-      .map((c) => ({
-        callId: c.callId,
-        dbCallId: c.dbCallId || null,
-        callerId: c.callerId || 'Unknown',
-        extension: c.extension || 'AI',
-        direction: c.direction || (String(c.callId || '').startsWith('out-') ? 'OUTBOUND' : 'INBOUND'),
-        startedAt: c.startedAt,
-        durationSeconds: Math.max(0, Math.round((Date.now() - c.startedAt) / 1000)),
-        interceptMode: c.interceptMode || 'NONE',
-        autoRecord: Boolean(c.routing?.autoRecord),
-        supervisorLinked: Boolean(c.supervisorRtpPort),
-      }));
+      .map((c) => {
+        const dur = Math.max(0, Math.round((Date.now() - c.startedAt) / 1000));
+        const u = c.apiUsage || {};
+        const est = estimateCallApiCost({
+          engine: u.engine || c.voiceEngine || 'cascade',
+          model: u.model || c.realtimeConfig?.model || '',
+          durationSeconds: dur,
+          inputTokens: Number(u.inputTokens || 0),
+          outputTokens: Number(u.outputTokens || 0),
+          textInputTokens: Number(u.textInputTokens || 0),
+          audioInputTokens: Number(u.audioInputTokens || 0),
+          textOutputTokens: Number(u.textOutputTokens || 0),
+          audioOutputTokens: Number(u.audioOutputTokens || 0),
+          sttSeconds: Number(u.sttSeconds || 0),
+          ttsChars: Number(u.ttsChars || 0),
+        });
+        return {
+          callId: c.callId,
+          dbCallId: c.dbCallId || null,
+          organizationId: c.organizationId || null,
+          organizationName: c.organizationName || 'Organization',
+          callerId: c.callerId || 'Unknown',
+          extension: c.extension || 'AI',
+          direction: c.direction || (String(c.callId || '').startsWith('out-') ? 'OUTBOUND' : 'INBOUND'),
+          startedAt: c.startedAt,
+          durationSeconds: dur,
+          voiceEngine: c.voiceEngine || 'cascade',
+          model: u.model || c.realtimeConfig?.model || 'gemini-2.5-flash',
+          totalTokens: Number(u.totalTokens || 0),
+          estimatedApiNpr: est.npr,
+          estimatedApiUsd: est.usd,
+          interceptMode: c.interceptMode || 'NONE',
+          autoRecord: Boolean(c.routing?.autoRecord),
+          supervisorLinked: Boolean(c.supervisorRtpPort),
+        };
+      });
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, calls }));
     return;

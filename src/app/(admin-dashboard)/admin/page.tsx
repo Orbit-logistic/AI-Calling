@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 import { requireSuperAdmin } from '@/lib/authorization';
 import { prisma } from '@/lib/db';
 import { Building2, Activity, Wallet, PhoneCall, Cpu, Network, ShieldCheck } from 'lucide-react';
+import { AdminDigitalCostMeter } from '@/components/admin/AdminDigitalCostMeter';
 
 export default async function SuperAdminOverview() {
   await requireSuperAdmin();
@@ -105,6 +106,9 @@ export default async function SuperAdminOverview() {
           </div>
         </div>
       </div>
+
+      {/* Live API Cost & Minute Digital Meter */}
+      <AdminDigitalCostMeter />
 
       {/* Global Infrastructure Health */}
       <h2 className="text-xl font-black text-[#1e1b4b] mt-2">Global Infrastructure Health</h2>

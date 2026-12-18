@@ -135,7 +135,20 @@ function readRapidXConfig(env = process.env) {
     endSensitivity: sensitivity('END', env.RAPIDX_END_SENSITIVITY, 'HIGH'),
     prefixPaddingMs: parseInt(env.RAPIDX_PREFIX_PADDING_MS || '80', 10) || 80,
     endpoint: env.RAPIDX_LIVE_ENDPOINT || undefined,
+    silenceGate: env.RAPIDX_SILENCE_GATE !== '0',
+    vadRmsThreshold: parseInt(env.RAPIDX_VAD_RMS || '220', 10) || 220,
+    trailingHoldFrames: parseInt(env.RAPIDX_TRAILING_HOLD_FRAMES || '30', 10) || 30,
   };
+}
+
+function pcmFrameRms(pcm) {
+  if (!pcm || !pcm.length) return 0;
+  let sum = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    const v = pcm[i];
+    sum += v * v;
+  }
+  return Math.sqrt(sum / pcm.length);
 }
 
 function buildSystemInstruction({ organizationName, knowledgeContext, direction }) {
@@ -206,6 +219,17 @@ class RapidXSession extends EventEmitter {
     this.pacer = null;
     this.readyTimer = null;
     this.greetingAudioTimer = null;
+    // Silence gate state: avoids streaming continuous silent frames to Gemini Live
+    this.silenceGate = this.config.silenceGate !== false;
+    this.vadRmsThreshold = Number(this.config.vadRmsThreshold || 220);
+    this.trailingHoldFrames = Number(this.config.trailingHoldFrames || 30);
+    this.initialGraceFrames = 12;
+    this.framesSeen = 0;
+    this.inSpeechBurst = false;
+    this.trailingLeft = 0;
+    this.preRoll = [];
+    this.silenceFramesSaved = 0;
+    this.audioFramesSent = 0;
   }
 
   get id() {
@@ -254,6 +278,22 @@ class RapidXSession extends EventEmitter {
     this.client.on('goAway', (timeLeft) => {
       this.logger.warn(`[RapidX ${cs.callId}] backend goAway, timeLeft=${JSON.stringify(timeLeft)}`);
     });
+    this.client.on('usage', (usage) => {
+      if (!cs.apiUsage) {
+        cs.apiUsage = { engine: ENGINE_ID, model: this.config.model || DEFAULT_MODEL };
+      }
+      cs.apiUsage.engine = ENGINE_ID;
+      cs.apiUsage.model = this.config.model || cs.apiUsage.model || DEFAULT_MODEL;
+      cs.apiUsage.inputTokens = Math.max(cs.apiUsage.inputTokens || 0, Number(usage.promptTokenCount || 0));
+      cs.apiUsage.outputTokens = Math.max(cs.apiUsage.outputTokens || 0, Number(usage.responseTokenCount || 0));
+      cs.apiUsage.totalTokens = Math.max(cs.apiUsage.totalTokens || 0, Number(usage.totalTokenCount || 0));
+      cs.apiUsage.textInputTokens = Math.max(cs.apiUsage.textInputTokens || 0, Number(usage.textInputTokens || 0));
+      cs.apiUsage.audioInputTokens = Math.max(cs.apiUsage.audioInputTokens || 0, Number(usage.audioInputTokens || 0));
+      cs.apiUsage.textOutputTokens = Math.max(cs.apiUsage.textOutputTokens || 0, Number(usage.textOutputTokens || 0));
+      cs.apiUsage.audioOutputTokens = Math.max(cs.apiUsage.audioOutputTokens || 0, Number(usage.audioOutputTokens || 0));
+      cs.apiUsage.silenceFramesSaved = this.silenceFramesSaved;
+      cs.apiUsage.audioFramesSent = this.audioFramesSent;
+    });
     this.client.on('error', (err) => {
       this.logger.error(`[RapidX ${cs.callId}] socket error: ${err.message}`);
       if (!this.ready) this._fail(err.message);
@@ -298,7 +338,57 @@ class RapidXSession extends EventEmitter {
 
   pushCallerPcm(pcm8k) {
     if (this.closed || !this.ready) return;
-    this.client.sendAudio(upsample8kTo16k(pcm8k, this.upsampleState));
+    this.framesSeen += 1;
+    if (!this.silenceGate) {
+      this.audioFramesSent += 1;
+      this.client.sendAudio(upsample8kTo16k(pcm8k, this.upsampleState));
+      return;
+    }
+
+    const rms = pcmFrameRms(pcm8k);
+    const hasSpeech = rms >= this.vadRmsThreshold;
+
+    if (hasSpeech) {
+      if (this.callState) this.callState.lastSpeechAt = this.nowImpl();
+      if (!this.inSpeechBurst) {
+        this.inSpeechBurst = true;
+        for (const buffered of this.preRoll) {
+          this.audioFramesSent += 1;
+          this.client.sendAudio(upsample8kTo16k(buffered, this.upsampleState));
+        }
+        this.preRoll = [];
+      }
+      this.trailingLeft = this.trailingHoldFrames;
+      this.audioFramesSent += 1;
+      this.client.sendAudio(upsample8kTo16k(pcm8k, this.upsampleState));
+      return;
+    }
+
+    // Initial short warm-up frames pass through so handshake/tests work immediately
+    if (this.framesSeen <= this.initialGraceFrames && !this.inSpeechBurst) {
+      this.audioFramesSent += 1;
+      this.client.sendAudio(upsample8kTo16k(pcm8k, this.upsampleState));
+      return;
+    }
+
+    if (this.inSpeechBurst) {
+      if (this.trailingLeft > 0) {
+        this.trailingLeft -= 1;
+        this.audioFramesSent += 1;
+        this.client.sendAudio(upsample8kTo16k(pcm8k, this.upsampleState));
+        if (this.trailingLeft === 0) {
+          this.inSpeechBurst = false;
+          this.client.endAudioStream();
+        }
+        return;
+      }
+      this.inSpeechBurst = false;
+    }
+
+    // Pure silence: keep tiny 4-frame pre-roll locally, drop streaming to Gemini Live
+    this.silenceFramesSaved += 1;
+    this.preRoll.push(pcm8k);
+    if (this.preRoll.length > 4) this.preRoll.shift();
   }
 
   get isSpeaking() {
@@ -478,6 +568,13 @@ class RapidXSession extends EventEmitter {
       this.greetingAudioTimer = null;
     }
     this._onTurnComplete();
+    if (this.callState) {
+      if (!this.callState.apiUsage) {
+        this.callState.apiUsage = { engine: ENGINE_ID, model: this.config.model || DEFAULT_MODEL };
+      }
+      this.callState.apiUsage.silenceFramesSaved = this.silenceFramesSaved;
+      this.callState.apiUsage.audioFramesSent = this.audioFramesSent;
+    }
     this.queue = [];
     this.queuedSamples = 0;
     if (this.client) this.client.close();

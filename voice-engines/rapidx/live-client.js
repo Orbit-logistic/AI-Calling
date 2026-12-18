@@ -124,6 +124,37 @@ class LiveClient extends EventEmitter {
 
     if (msg.goAway) this.emit('goAway', msg.goAway.timeLeft);
 
+    if (msg.usageMetadata) {
+      const um = msg.usageMetadata;
+      let textInputTokens = 0;
+      let audioInputTokens = 0;
+      let textOutputTokens = 0;
+      let audioOutputTokens = 0;
+      if (Array.isArray(um.promptTokensDetails)) {
+        for (const d of um.promptTokensDetails) {
+          const cnt = Number(d?.tokenCount || 0);
+          if (String(d?.modality || '').toUpperCase() === 'AUDIO') audioInputTokens += cnt;
+          else textInputTokens += cnt;
+        }
+      }
+      if (Array.isArray(um.responseTokensDetails)) {
+        for (const d of um.responseTokensDetails) {
+          const cnt = Number(d?.tokenCount || 0);
+          if (String(d?.modality || '').toUpperCase() === 'AUDIO') audioOutputTokens += cnt;
+          else textOutputTokens += cnt;
+        }
+      }
+      this.emit('usage', {
+        promptTokenCount: Number(um.promptTokenCount || 0),
+        responseTokenCount: Number(um.responseTokenCount || um.candidatesTokenCount || 0),
+        totalTokenCount: Number(um.totalTokenCount || 0),
+        textInputTokens,
+        audioInputTokens,
+        textOutputTokens,
+        audioOutputTokens,
+      });
+    }
+
     const sc = msg.serverContent;
     if (!sc) return;
 

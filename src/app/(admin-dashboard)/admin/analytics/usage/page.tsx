@@ -1,6 +1,7 @@
 import { requireSuperAdmin } from '@/lib/authorization';
 import { prisma } from '@/lib/db';
 import { Activity, PhoneCall, MessageSquare, DollarSign, Image as ImageIcon } from 'lucide-react';
+import { AdminDigitalCostMeter } from '@/components/admin/AdminDigitalCostMeter';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,6 +41,8 @@ export default async function AdminUsageAnalyticsPage() {
           </div>
         </div>
       </div>
+
+      <AdminDigitalCostMeter />
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
         <div className="glass-frosted-card rounded-3xl p-6 flex flex-col justify-center">
