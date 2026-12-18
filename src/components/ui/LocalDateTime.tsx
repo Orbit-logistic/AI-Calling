@@ -8,8 +8,8 @@ const NEPAL_LOCALE = 'en-US';
 const nepalDateFormatter = new Intl.DateTimeFormat(NEPAL_LOCALE, {
   timeZone: NEPAL_TIME_ZONE,
   year: 'numeric',
-  month: 'numeric',
-  day: 'numeric',
+  month: 'short',
+  day: '2-digit',
 });
 
 const nepalTimeFormatter = new Intl.DateTimeFormat(NEPAL_LOCALE, {
@@ -23,8 +23,8 @@ const nepalTimeFormatter = new Intl.DateTimeFormat(NEPAL_LOCALE, {
 const nepalDateTimeFormatter = new Intl.DateTimeFormat(NEPAL_LOCALE, {
   timeZone: NEPAL_TIME_ZONE,
   year: 'numeric',
-  month: 'numeric',
-  day: 'numeric',
+  month: 'short',
+  day: '2-digit',
   hour: 'numeric',
   minute: '2-digit',
   second: '2-digit',

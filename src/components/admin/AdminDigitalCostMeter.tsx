@@ -34,6 +34,7 @@ interface OrgMeterRow {
   organizationName: string;
   remainingMinutes: number;
   todayCalls: number;
+  todayChats: number;
   todaySeconds: number;
   todayBillableMinutes: number;
   todayTokens: number;
@@ -42,6 +43,7 @@ interface OrgMeterRow {
   todayApiCostUsd: number;
   todayBilledNpr: number;
   monthCalls: number;
+  monthChats: number;
   monthSeconds: number;
   monthBillableMinutes: number;
   monthTokens: number;
@@ -69,6 +71,7 @@ interface UsageMeterPayload {
   };
   today: {
     calls: number;
+    chats: number;
     seconds: number;
     exactMinutes: number;
     billableMinutes: number;
@@ -83,6 +86,7 @@ interface UsageMeterPayload {
   };
   month: {
     calls: number;
+    chats: number;
     seconds: number;
     exactMinutes: number;
     billableMinutes: number;
@@ -308,16 +312,21 @@ export function AdminDigitalCostMeter() {
         </div>
       )}
 
-      {/* Digital LED Meter Strip */}
-      <div className="rounded-2xl bg-gradient-to-r from-[#130b2b] via-[#1c1042] to-[#130b2b] text-white p-5 border border-purple-400/30 shadow-inner">
+      {/* Digital LED Meter Strip (no-glass-scope preserves crisp white/light text on dark surface) */}
+      <div className="no-glass-scope rounded-2xl bg-gradient-to-r from-[#130b2b] via-[#1c1042] to-[#130b2b] text-white p-5 border border-purple-400/30 shadow-inner">
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <div className="rounded-xl bg-white/5 border border-white/10 p-4">
             <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-purple-200/75">
-              <span>{period === 'today' ? "Today's Call Volume" : 'Monthly Call Volume'}</span>
+              <span>{period === 'today' ? "Today's Voice Calls" : 'Monthly Voice Calls'}</span>
               <PhoneCall className="w-4 h-4 text-sky-300" />
             </div>
             <div className="mt-2 font-mono tabular-nums text-2xl font-black text-sky-300">
               {summary?.calls ?? 0} <span className="text-xs font-semibold text-purple-200/70">calls</span>
+              {(summary?.chats ?? 0) > 0 && (
+                <span className="ml-2 text-xs font-semibold text-purple-200/70">
+                  + {summary?.chats} web chats
+                </span>
+              )}
             </div>
             <div className="mt-1 font-mono tabular-nums text-xs text-purple-100/80">
               Exact: {summary?.exactMinutes.toFixed(2) ?? '0.00'} min • Billed: {summary?.billableMinutes ?? 0} min
@@ -429,7 +438,8 @@ export function AdminDigitalCostMeter() {
               <tr className="border-b border-purple-950/10 text-purple-950/65 uppercase tracking-wider bg-white/50">
                 <th className="p-3 font-bold">Organization</th>
                 <th className="p-3 font-bold">Engine</th>
-                <th className="p-3 font-bold text-right">Calls</th>
+                <th className="p-3 font-bold text-right">Voice Calls</th>
+                <th className="p-3 font-bold text-right">Web Chats</th>
                 <th className="p-3 font-bold text-right">Minutes (Exact / Billed)</th>
                 <th className="p-3 font-bold text-right">Tokens</th>
                 <th className="p-3 font-bold text-right">API Cost (Rs / USD)</th>
@@ -440,6 +450,7 @@ export function AdminDigitalCostMeter() {
             <tbody className="divide-y divide-purple-950/10">
               {filteredOrgs.map((org) => {
                 const calls = period === 'today' ? org.todayCalls : org.monthCalls;
+                const chats = period === 'today' ? org.todayChats : org.monthChats;
                 const secs = period === 'today' ? org.todaySeconds : org.monthSeconds;
                 const billMins = period === 'today' ? org.todayBillableMinutes : org.monthBillableMinutes;
                 const tokens = period === 'today' ? org.todayTokens : org.monthTokens;
@@ -475,6 +486,7 @@ export function AdminDigitalCostMeter() {
                       </span>
                     </td>
                     <td className="p-3 text-right font-mono tabular-nums font-bold text-[#1e1b4b]">{calls}</td>
+                    <td className="p-3 text-right font-mono tabular-nums text-purple-950/75">{chats}</td>
                     <td className="p-3 text-right font-mono tabular-nums text-[#1e1b4b]">
                       {(secs / 60).toFixed(2)}m <span className="text-purple-950/50">/ {billMins}m</span>
                     </td>
@@ -500,7 +512,7 @@ export function AdminDigitalCostMeter() {
               })}
               {filteredOrgs.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="p-6 text-center text-purple-950/60 font-medium">
+                  <td colSpan={9} className="p-6 text-center text-purple-950/60 font-medium">
                     No matching organization call usage found.
                   </td>
                 </tr>

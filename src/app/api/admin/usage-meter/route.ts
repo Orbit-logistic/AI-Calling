@@ -57,6 +57,7 @@ interface OrgMeterBucket {
   organizationName: string;
   remainingMinutes: number;
   todayCalls: number;
+  todayChats: number;
   todaySeconds: number;
   todayBillableMinutes: number;
   todayTokens: number;
@@ -65,6 +66,7 @@ interface OrgMeterBucket {
   todayApiCostUsd: number;
   todayBilledNpr: number;
   monthCalls: number;
+  monthChats: number;
   monthSeconds: number;
   monthBillableMinutes: number;
   monthTokens: number;
@@ -103,6 +105,8 @@ export async function GET() {
         select: {
           id: true,
           organizationId: true,
+          fromNumber: true,
+          toNumber: true,
           durationSeconds: true,
           billableMinutes: true,
           costNPR: true,
@@ -153,6 +157,7 @@ export async function GET() {
           organizationName: orgName || 'Organization',
           remainingMinutes: balanceMap.get(orgId) ?? 0,
           todayCalls: 0,
+          todayChats: 0,
           todaySeconds: 0,
           todayBillableMinutes: 0,
           todayTokens: 0,
@@ -161,6 +166,7 @@ export async function GET() {
           todayApiCostUsd: 0,
           todayBilledNpr: 0,
           monthCalls: 0,
+          monthChats: 0,
           monthSeconds: 0,
           monthBillableMinutes: 0,
           monthTokens: 0,
@@ -187,6 +193,7 @@ export async function GET() {
 
     const todayTotals = {
       calls: 0,
+      chats: 0,
       seconds: 0,
       billableMinutes: 0,
       tokens: 0,
@@ -199,6 +206,7 @@ export async function GET() {
     };
     const monthTotals = {
       calls: 0,
+      chats: 0,
       seconds: 0,
       billableMinutes: 0,
       tokens: 0,
@@ -209,6 +217,8 @@ export async function GET() {
 
     for (const c of monthCalls) {
       const bucket = getBucket(c.organizationId);
+      const isWebChat =
+        c.toNumber === 'Website Widget' || String(c.fromNumber || '').startsWith('web-');
       const meta =
         c.providerMetadata && typeof c.providerMetadata === 'object' && !Array.isArray(c.providerMetadata)
           ? (c.providerMetadata as Record<string, unknown>)
@@ -224,46 +234,65 @@ export async function GET() {
           ? (meta.estimatedApiCost as Record<string, unknown>)
           : {};
 
-      const engine = String(apiUsage.engine || meta.voiceEngine || 'cascade');
-      if (engine === 'rapidx') bucket.primaryEngine = 'rapidx';
+      const engine = isWebChat
+        ? 'cascade'
+        : String(apiUsage.engine || meta.voiceEngine || 'cascade');
+      if (!isWebChat && engine === 'rapidx') bucket.primaryEngine = 'rapidx';
       const usageRec = usageByCallId.get(c.id);
-      const durSec = Number(c.durationSeconds || 0);
-      const billMins =
-        usageRec?.billableMinutes ||
-        Number(c.billableMinutes || 0) ||
-        (durSec > 0 ? Math.max(1, Math.ceil(durSec / 60)) : 0);
-      const billedNpr =
-        usageRec?.customerPrice ??
-        (Number(c.costNPR || 0) > 0 ? Number(c.costNPR) : billMins * defaultCustomerRate);
+      const durSec = isWebChat ? 0 : Number(c.durationSeconds || 0);
+      const billMins = isWebChat
+        ? 0
+        : usageRec?.billableMinutes ||
+          Number(c.billableMinutes || 0) ||
+          (durSec > 0 ? Math.max(1, Math.ceil(durSec / 60)) : 0);
+      const billedNpr = isWebChat
+        ? Number(usageRec?.customerPrice || 0)
+        : usageRec?.customerPrice ??
+          (Number(c.costNPR || 0) > 0 ? Number(c.costNPR) : billMins * defaultCustomerRate);
 
       let callApiNpr = Number(usageRec?.providerCost || 0) || Number(estMeta.npr || 0);
       let callApiUsd = Number(estMeta.usd || 0);
       const callTokens = Number(apiUsage.totalTokens || 0);
       const silenceSavedSec = Math.round(Number(apiUsage.silenceFramesSaved || 0) * 0.02);
 
-      if (callApiNpr <= 0 && durSec > 0) {
-        const est = estimateCallApiCost({
-          engine,
-          model: String(apiUsage.model || ''),
-          durationSeconds: durSec,
-          inputTokens: Number(apiUsage.inputTokens || 0),
-          outputTokens: Number(apiUsage.outputTokens || 0),
-          textInputTokens: Number(apiUsage.textInputTokens || 0),
-          audioInputTokens: Number(apiUsage.audioInputTokens || 0),
-          textOutputTokens: Number(apiUsage.textOutputTokens || 0),
-          audioOutputTokens: Number(apiUsage.audioOutputTokens || 0),
-          sttSeconds: Number(apiUsage.sttSeconds || 0),
-          ttsChars: Number(apiUsage.ttsChars || 0),
-          usdToNpr,
-          overrideCostPerMinuteNpr: overrideCostPerMin,
-        });
-        callApiNpr = est.npr;
-        callApiUsd = est.usd;
+      if (callApiNpr <= 0) {
+        if (isWebChat) {
+          const chatEst = estimateCallApiCost({
+            engine: 'cascade',
+            model: 'gemini-2.5-flash',
+            inputTokens: 1500,
+            outputTokens: 120,
+            sttSeconds: 0,
+            ttsChars: 0,
+            usdToNpr,
+          });
+          callApiNpr = chatEst.npr;
+          callApiUsd = chatEst.usd;
+        } else if (durSec > 0) {
+          const est = estimateCallApiCost({
+            engine,
+            model: String(apiUsage.model || ''),
+            durationSeconds: durSec,
+            inputTokens: Number(apiUsage.inputTokens || 0),
+            outputTokens: Number(apiUsage.outputTokens || 0),
+            textInputTokens: Number(apiUsage.textInputTokens || 0),
+            audioInputTokens: Number(apiUsage.audioInputTokens || 0),
+            textOutputTokens: Number(apiUsage.textOutputTokens || 0),
+            audioOutputTokens: Number(apiUsage.audioOutputTokens || 0),
+            sttSeconds: Number(apiUsage.sttSeconds || 0),
+            ttsChars: Number(apiUsage.ttsChars || 0),
+            usdToNpr,
+            overrideCostPerMinuteNpr: overrideCostPerMin,
+          });
+          callApiNpr = est.npr;
+          callApiUsd = est.usd;
+        }
       } else if (callApiUsd <= 0 && callApiNpr > 0) {
         callApiUsd = Number((callApiNpr / usdToNpr).toFixed(5));
       }
 
-      bucket.monthCalls += 1;
+      if (isWebChat) bucket.monthChats += 1;
+      else bucket.monthCalls += 1;
       bucket.monthSeconds += durSec;
       bucket.monthBillableMinutes += billMins;
       bucket.monthTokens += callTokens;
@@ -271,7 +300,8 @@ export async function GET() {
       bucket.monthApiCostUsd += callApiUsd;
       bucket.monthBilledNpr += billedNpr;
 
-      monthTotals.calls += 1;
+      if (isWebChat) monthTotals.chats += 1;
+      else monthTotals.calls += 1;
       monthTotals.seconds += durSec;
       monthTotals.billableMinutes += billMins;
       monthTotals.tokens += callTokens;
@@ -280,7 +310,8 @@ export async function GET() {
       monthTotals.billedNpr += billedNpr;
 
       if (c.createdAt >= todayStartUtc) {
-        bucket.todayCalls += 1;
+        if (isWebChat) bucket.todayChats += 1;
+        else bucket.todayCalls += 1;
         bucket.todaySeconds += durSec;
         bucket.todayBillableMinutes += billMins;
         bucket.todayTokens += callTokens;
@@ -289,7 +320,8 @@ export async function GET() {
         bucket.todayApiCostUsd += callApiUsd;
         bucket.todayBilledNpr += billedNpr;
 
-        todayTotals.calls += 1;
+        if (isWebChat) todayTotals.chats += 1;
+        else todayTotals.calls += 1;
         todayTotals.seconds += durSec;
         todayTotals.billableMinutes += billMins;
         todayTotals.tokens += callTokens;
@@ -297,8 +329,10 @@ export async function GET() {
         todayTotals.apiCostNpr += callApiNpr;
         todayTotals.apiCostUsd += callApiUsd;
         todayTotals.billedNpr += billedNpr;
-        if (engine === 'rapidx') todayTotals.rapidxCalls += 1;
-        else todayTotals.cascadeCalls += 1;
+        if (!isWebChat) {
+          if (engine === 'rapidx') todayTotals.rapidxCalls += 1;
+          else todayTotals.cascadeCalls += 1;
+        }
       }
     }
 

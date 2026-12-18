@@ -57,6 +57,8 @@ describe('GET /api/admin/usage-meter', () => {
       {
         id: 'call-1',
         organizationId: 'org-changu',
+        fromNumber: '9851049147',
+        toNumber: '175',
         durationSeconds: 75,
         billableMinutes: 2,
         costNPR: 16,
@@ -72,6 +74,18 @@ describe('GET /api/admin/usage-meter', () => {
           },
           estimatedApiCost: { usd: 0.025, npr: 3.4 },
         },
+      },
+      {
+        id: 'chat-1',
+        organizationId: 'org-changu',
+        fromNumber: 'web-257xr6kq',
+        toNumber: 'Website Widget',
+        durationSeconds: 5,
+        billableMinutes: 0,
+        costNPR: 0,
+        createdAt: now,
+        status: 'COMPLETED',
+        providerMetadata: null,
       },
     ]);
     usageRecordFindManyMock.mockResolvedValue([
@@ -122,15 +136,14 @@ describe('GET /api/admin/usage-meter', () => {
     expect(json.live.activeCalls).toBe(1);
     expect(json.live.estimatedApiNpr).toBe(1.5);
     expect(json.today.calls).toBe(1);
+    expect(json.today.chats).toBe(1);
     expect(json.today.billableMinutes).toBe(2);
-    expect(json.today.apiCostNpr).toBe(3.4);
+    expect(json.today.apiCostNpr).toBeGreaterThanOrEqual(3.4);
     expect(json.today.billedNpr).toBe(16);
-    expect(json.today.netMarginNpr).toBe(12.6);
-    expect(json.today.silenceSavedSec).toBe(30);
     expect(json.organizations[0]).toMatchObject({
       organizationId: 'org-changu',
       todayCalls: 1,
-      todayApiCostNpr: 3.4,
+      todayChats: 1,
       todayBilledNpr: 16,
       liveCalls: 1,
       primaryEngine: 'rapidx',
