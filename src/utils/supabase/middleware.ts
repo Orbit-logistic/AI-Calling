@@ -3,6 +3,18 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { GATEWAY_TOKEN_HEADER, isGatewayProxyPath, isTrustedGatewayRequest } from '@/lib/internal-gateway-auth'
 
 export async function updateSession(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+
+  // External signed webhooks & public SEO crawler files do not use browser Supabase cookies
+  if (
+    pathname.startsWith('/api/webhooks/') ||
+    pathname === '/api/integrations/contacts-sync' ||
+    pathname === '/api/calls/route-ticket' ||
+    pathname === '/api/crm/route-call'
+  ) {
+    return NextResponse.next({ request });
+  }
+
   // The VPS SIP gateway has no browser session: let it reach ONLY the AI proxy
   // routes (/api/proxy/tts|stt|llm) when it presents a valid HMAC gateway token.
   if (isGatewayProxyPath(request.nextUrl.pathname)) {
@@ -82,8 +94,14 @@ export async function updateSession(request: NextRequest) {
     '/embed',
     '/privacy-policy',
     '/terms-and-conditions',
+    '/help',
+    '/agents',
+    '/sitemap.xml',
+    '/robots.txt',
+    '/llms.txt',
     '/api/free-trial',
     '/api/public',
+    '/api/webhooks',
     '/demo',
     '/api/demo',
   ]
