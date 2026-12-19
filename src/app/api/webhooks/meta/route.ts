@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { decryptSecret } from '@/lib/encryption';
+import {
+  extractOmnichannelCreds,
+  handleOmnichannelInboundMessage,
+} from '@/lib/ai/omnichannel-ai-reply';
 
 const ALLOWED_PLATFORM_VERIFY_TOKENS = new Set(
   [
@@ -11,18 +14,6 @@ const ALLOWED_PLATFORM_VERIFY_TOKENS = new Set(
     .map((t) => String(t || '').trim())
     .filter(Boolean)
 );
-
-function extractCreds(credentials: unknown): Record<string, string> | null {
-  try {
-    const wrapper = credentials as { encrypted?: string } | null;
-    if (wrapper?.encrypted) {
-      return JSON.parse(decryptSecret(wrapper.encrypted)) as Record<string, string>;
-    }
-  } catch {
-    // Ignore malformed or undecryptable records
-  }
-  return null;
-}
 
 async function resolveOrgByChannelId(
   provider: 'WHATSAPP' | 'MESSENGER' | 'INSTAGRAM',
@@ -38,7 +29,7 @@ async function resolveOrgByChannelId(
   });
 
   for (const row of rows) {
-    const creds = extractCreds(row.credentials);
+    const creds = extractOmnichannelCreds(row.credentials);
     if (creds?.phone_number_id && creds.phone_number_id === channelId) {
       return row.organizationId;
     }
@@ -53,43 +44,7 @@ async function recordInboundMessage(params: {
   contactName: string;
   text: string;
 }) {
-  const { organizationId, platform, contactId, contactName, text } = params;
-
-  let conversation = await prisma.omnichannelConversation.findUnique({
-    where: {
-      organizationId_platform_contactId: {
-        organizationId,
-        platform,
-        contactId,
-      },
-    },
-  });
-
-  if (!conversation) {
-    conversation = await prisma.omnichannelConversation.create({
-      data: {
-        organizationId,
-        platform,
-        contactId,
-        contactName,
-        aiStatus: 'AI_ACTIVE',
-      },
-    });
-  } else {
-    conversation = await prisma.omnichannelConversation.update({
-      where: { id: conversation.id },
-      data: { lastMessageAt: new Date(), ...(contactName && contactName !== 'Unknown' ? { contactName } : {}) },
-    });
-  }
-
-  await prisma.omnichannelMessage.create({
-    data: {
-      conversationId: conversation.id,
-      senderType: 'CUSTOMER',
-      content: text,
-      status: 'DELIVERED',
-    },
-  });
+  await handleOmnichannelInboundMessage(params);
 }
 
 // Verify Webhook Challenge from Meta
@@ -119,7 +74,7 @@ export async function GET(req: Request) {
   });
 
   for (const row of integrations) {
-    const creds = extractCreds(row.credentials);
+    const creds = extractOmnichannelCreds(row.credentials);
     if (creds?.webhook_secret && creds.webhook_secret === token) {
       return new NextResponse(challenge || '', {
         status: 200,

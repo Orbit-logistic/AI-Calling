@@ -9,6 +9,7 @@ export default async function AdminOmnichannelPage() {
 
   const [organizationsRaw, integrations, pendingPlanEvents] = await Promise.all([
     prisma.organization.findMany({
+      where: { id: { not: 'nexus-ai-official' } },
       select: { id: true, name: true, isOmnichannelActive: true },
       orderBy: { name: 'asc' },
     }),

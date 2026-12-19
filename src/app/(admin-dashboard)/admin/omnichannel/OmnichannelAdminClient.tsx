@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import type { OmnichannelProvider } from '@/lib/omnichannel-credentials';
+import NexusOfficialOmnichannelPanel from './NexusOfficialOmnichannelPanel';
 
 type SvgIconProps = React.SVGProps<SVGSVGElement>;
 type ProviderIcon = (props: SvgIconProps) => React.ReactNode;
@@ -82,6 +83,7 @@ export default function OmnichannelAdminClient({
   pendingBillingRequests?: BillingOmniRequest[];
 }) {
   const router = useRouter();
+  const [activeTab, setActiveTab] = useState<'nexus' | 'clients'>('nexus');
   const [selectedOrgId, setSelectedOrgId] = useState(organizations[0]?.id || '');
   const [selectedProvider, setSelectedProvider] = useState<OmnichannelProvider>('WHATSAPP');
   const [saving, setSaving] = useState(false);
@@ -194,12 +196,42 @@ export default function OmnichannelAdminClient({
           <div>
             <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Omnichannel Master Control</h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
-              Approve Omnichannel access for organizations. Once unlocked, each organization enters its own API keys, phone numbers, and tokens in its workspace.
+              Connect Nexus AI&apos;s official social channels for direct client AI replies, or approve Omnichannel access for client organizations.
             </p>
           </div>
         </div>
+
+        <div className="mt-4 inline-flex rounded-xl bg-slate-100 p-1 border border-slate-200">
+          <button
+            type="button"
+            onClick={() => setActiveTab('nexus')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+              activeTab === 'nexus'
+                ? 'bg-white text-indigo-700 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Nexus AI Official Channels
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('clients')}
+            className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+              activeTab === 'clients'
+                ? 'bg-white text-indigo-700 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Client Organizations &amp; Approvals {totalPendingCount > 0 ? `(${totalPendingCount})` : ''}
+          </button>
+        </div>
       </div>
 
+      {activeTab === 'nexus' ? (
+        <div className="flex-1 p-8 pt-4">
+          <NexusOfficialOmnichannelPanel />
+        </div>
+      ) : (
       <div className="flex-1 p-8 pt-4 grid grid-cols-1 lg:grid-cols-12 gap-8">
         {/* Left Column: Pending Requests + Organization & Provider Selection */}
         <div className="lg:col-span-4 space-y-6">
@@ -473,6 +505,7 @@ export default function OmnichannelAdminClient({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }
