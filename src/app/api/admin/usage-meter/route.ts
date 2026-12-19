@@ -193,6 +193,7 @@ export async function GET() {
 
     const todayTotals = {
       calls: 0,
+      failedCalls: 0,
       chats: 0,
       seconds: 0,
       billableMinutes: 0,
@@ -206,6 +207,7 @@ export async function GET() {
     };
     const monthTotals = {
       calls: 0,
+      failedCalls: 0,
       chats: 0,
       seconds: 0,
       billableMinutes: 0,
@@ -291,8 +293,13 @@ export async function GET() {
         callApiUsd = Number((callApiNpr / usdToNpr).toFixed(5));
       }
 
+      const isFailedZeroCall =
+        !isWebChat &&
+        durSec === 0 &&
+        (c.status === 'FAILED' || c.status === 'BUSY' || c.status === 'CANCELLED');
+
       if (isWebChat) bucket.monthChats += 1;
-      else bucket.monthCalls += 1;
+      else if (!isFailedZeroCall) bucket.monthCalls += 1;
       bucket.monthSeconds += durSec;
       bucket.monthBillableMinutes += billMins;
       bucket.monthTokens += callTokens;
@@ -301,6 +308,7 @@ export async function GET() {
       bucket.monthBilledNpr += billedNpr;
 
       if (isWebChat) monthTotals.chats += 1;
+      else if (isFailedZeroCall) monthTotals.failedCalls += 1;
       else monthTotals.calls += 1;
       monthTotals.seconds += durSec;
       monthTotals.billableMinutes += billMins;
@@ -311,7 +319,7 @@ export async function GET() {
 
       if (c.createdAt >= todayStartUtc) {
         if (isWebChat) bucket.todayChats += 1;
-        else bucket.todayCalls += 1;
+        else if (!isFailedZeroCall) bucket.todayCalls += 1;
         bucket.todaySeconds += durSec;
         bucket.todayBillableMinutes += billMins;
         bucket.todayTokens += callTokens;
@@ -321,6 +329,7 @@ export async function GET() {
         bucket.todayBilledNpr += billedNpr;
 
         if (isWebChat) todayTotals.chats += 1;
+        else if (isFailedZeroCall) todayTotals.failedCalls += 1;
         else todayTotals.calls += 1;
         todayTotals.seconds += durSec;
         todayTotals.billableMinutes += billMins;
@@ -329,7 +338,7 @@ export async function GET() {
         todayTotals.apiCostNpr += callApiNpr;
         todayTotals.apiCostUsd += callApiUsd;
         todayTotals.billedNpr += billedNpr;
-        if (!isWebChat) {
+        if (!isWebChat && !isFailedZeroCall) {
           if (engine === 'rapidx') todayTotals.rapidxCalls += 1;
           else todayTotals.cascadeCalls += 1;
         }

@@ -104,6 +104,70 @@ function allocateRtpPort(trunk) {
   return fallback;
 }
 
+async function bindAvailableRtpSocket(
+  trunk,
+  createSocketFn = () => dgram.createSocket('udp4'),
+  maxAttempts = 20
+) {
+  let lastErr = null;
+  for (let i = 0; i < maxAttempts; i++) {
+    const candidatePort = allocateRtpPort(trunk);
+    const sock = createSocketFn();
+    try {
+      await bindUdpSocket(sock, candidatePort);
+      return { rtpSocket: sock, rtpPort: candidatePort };
+    } catch (err) {
+      lastErr = err;
+      try {
+        sock.close();
+      } catch {
+        // ignore
+      }
+      if (err?.code !== 'EADDRINUSE' && !String(err?.message || '').includes('EADDRINUSE')) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr || new Error('No free RTP UDP port available');
+}
+
+function emitBrowserAudioFrame(callState, pcmBuffer, source) {
+  if (!callState || callState.closed || !callState.browserAudioListeners?.size || !pcmBuffer?.length) {
+    return;
+  }
+  const payload = `data: ${JSON.stringify({
+    source,
+    sampleRate: 8000,
+    pcmBase64: pcmBuffer.toString('base64'),
+  })}\n\n`;
+  for (const res of callState.browserAudioListeners) {
+    try {
+      if (!res.writableEnded) {
+        res.write(payload);
+      } else {
+        callState.browserAudioListeners.delete(res);
+      }
+    } catch {
+      callState.browserAudioListeners.delete(res);
+    }
+  }
+}
+
+function closeBrowserAudioListeners(callState) {
+  if (!callState?.browserAudioListeners?.size) return;
+  for (const res of callState.browserAudioListeners) {
+    try {
+      if (!res.writableEnded) {
+        res.write('event: ended\ndata: {"reason":"call_ended"}\n\n');
+        res.end();
+      }
+    } catch {
+      // ignore
+    }
+  }
+  callState.browserAudioListeners.clear();
+}
+
 let LOCAL_IP = getLocalIpAddress();
 
 async function resolvePublicIpFallback() {
@@ -700,6 +764,10 @@ function sendUlawOverRtp(callState, ulawBuffer) {
       const packet = Buffer.concat([rtpHeader, payload]);
       callState.rtpPacketsOut = (callState.rtpPacketsOut || 0) + 1;
       callState.rtpSocket.send(packet, callState.remoteRtpPort, callState.remoteRtpIp, () => {});
+      if (callState.browserAudioListeners?.size) {
+        const aiPcm = callState.codecPayloadType === 8 ? alaw.decode(payload) : mulaw.decode(payload);
+        emitBrowserAudioFrame(callState, aiPcm, 'ai');
+      }
     }, 20);
   });
 }
@@ -718,6 +786,11 @@ function sendRtpPayload(callState, payload) {
   callState.rtpPacketsOut = (callState.rtpPacketsOut || 0) + 1;
   const packet = Buffer.concat([rtpHeader, payload]);
   callState.rtpSocket.send(packet, callState.remoteRtpPort, callState.remoteRtpIp, () => {});
+
+  if (callState.browserAudioListeners?.size) {
+    const aiPcm = callState.codecPayloadType === 8 ? alaw.decode(payload) : mulaw.decode(payload);
+    emitBrowserAudioFrame(callState, aiPcm, 'ai');
+  }
 
   // 3-Way Calling Dual-Audio Mirror: forward AI outbound audio to Supervisor SIP leg too
   if (
@@ -1887,6 +1960,7 @@ function sendSipBye(callState) {
   });
 
   stopVoiceEngine(callState);
+  closeBrowserAudioListeners(callState);
 
   if (callState.supervisorRtpSocket) {
     try {
@@ -1918,9 +1992,7 @@ async function initiateSupervisorBridge(parentCallState, supervisorExtension, mo
 
   const supCallId = `sup-${Date.now()}-${crypto.randomBytes(3).toString('hex')}@${LOCAL_IP}`;
   const fromTag = crypto.randomBytes(4).toString('hex');
-  const supRtpPort = allocateRtpPort(trunk);
-  const supRtpSocket = dgram.createSocket('udp4');
-  await new Promise((resolve) => supRtpSocket.bind(supRtpPort, resolve));
+  const { rtpSocket: supRtpSocket, rtpPort: supRtpPort } = await bindAvailableRtpSocket(trunk);
 
   parentCallState.supervisorRtpSocket = supRtpSocket;
   parentCallState.supervisorRtpPort = null;
@@ -2035,6 +2107,8 @@ function attachRtpVadHandler(rtpSocket, callState) {
 
     const payload = rtpPacket.slice(12);
     const pcm = payloadType === 8 ? alaw.decode(payload) : mulaw.decode(payload);
+
+    emitBrowserAudioFrame(callState, pcm, 'caller');
 
     // Record audio chunks when Auto-Record on Intercept is enabled & supervisor intercepted
     if (
@@ -2153,8 +2227,7 @@ async function initiateOutboundCall({ dialNumber, toNumber, organizationId, scri
   const resolvedEngine = await resolveVoiceEngine({ prisma, trunk, decrypt: safeDecrypt });
   const callId = `out-${Date.now()}-${crypto.randomBytes(3).toString('hex')}@${LOCAL_IP}`;
   const fromTag = crypto.randomBytes(4).toString('hex');
-  const rtpPort = allocateRtpPort(trunk);
-  const rtpSocket = dgram.createSocket('udp4');
+  const { rtpSocket, rtpPort } = await bindAvailableRtpSocket(trunk);
 
   const [kbs, primaryAgent, extensions] = await Promise.all([
     prisma.knowledgeBase.findMany({
@@ -2194,8 +2267,6 @@ async function initiateOutboundCall({ dialNumber, toNumber, organizationId, scri
       providerCallId: callId,
     },
   });
-
-  await new Promise((resolve) => rtpSocket.bind(rtpPort, resolve));
 
   const callState = {
     callId,
@@ -2733,8 +2804,9 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
         }
         if (inviteState.cancelled) return;
 
-        const rtpPort = allocateRtpPort(orgCtx.trunk);
-        rtpSocket = createRtpSocketFn();
+        const bound = await bindAvailableRtpSocket(orgCtx.trunk, createRtpSocketFn);
+        const rtpPort = bound.rtpPort;
+        rtpSocket = bound.rtpSocket;
         rtpSocket.on('error', (err) => {
           console.error(`[RTP ${callId}] Socket error on port ${rtpPort}:`, err.message);
           pushGatewayLog('error', 'RTP_SOCKET_ERROR', `Port ${rtpPort}: ${err.message}`, { callId });
@@ -2894,7 +2966,6 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
 
         attachRtpVadHandler(rtpSocket, callState);
 
-        await bindUdpSocket(rtpSocket, rtpPort);
         if (inviteState.cancelled) {
           try {
             rtpSocket.close();
@@ -3066,6 +3137,14 @@ async function handleSipMessage(msg, rinfo, deps = {}) {
           `Call ended (RTP In: ${callState.rtpPacketsIn || 0} pkts, RTP Out: ${callState.rtpPacketsOut || 0} pkts)`
         );
         stopVoiceEngine(callState);
+        closeBrowserAudioListeners(callState);
+        if (callState.supervisorRtpSocket) {
+          try {
+            callState.supervisorRtpSocket.close();
+          } catch {
+            // ignore
+          }
+        }
         try {
           callState.rtpSocket.close();
         } catch {
@@ -3137,6 +3216,33 @@ const controlServer = http.createServer((req, res) => {
       : gatewayLogBuffer;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, logs }));
+    return;
+  }
+  if (req.method === 'GET' && reqUrl.pathname === '/calls/audio-stream') {
+    const callId = String(reqUrl.searchParams.get('callId') || '');
+    const orgId = String(reqUrl.searchParams.get('organizationId') || '');
+    const target = activeCalls.get(callId);
+    if (!target || target.closed) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Active call not found or already ended' }));
+      return;
+    }
+    if (orgId && target.organizationId && target.organizationId !== orgId) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Cross-organization stream denied' }));
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+    });
+    res.write(`event: connected\ndata: ${JSON.stringify({ callId: target.callId, sampleRate: 8000 })}\n\n`);
+    if (!target.browserAudioListeners) target.browserAudioListeners = new Set();
+    target.browserAudioListeners.add(res);
+    req.on('close', () => {
+      target.browserAudioListeners?.delete(res);
+    });
     return;
   }
   if (req.method === 'GET' && reqUrl.pathname === '/calls') {
@@ -3343,6 +3449,7 @@ module.exports = {
   matchesTrunkDid,
   resolveTrunkForCall,
   bindUdpSocket,
+  bindAvailableRtpSocket,
   parseSdp,
   buildSdp,
   handleSipMessage,

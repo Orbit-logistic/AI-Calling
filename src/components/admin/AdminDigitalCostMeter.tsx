@@ -71,6 +71,7 @@ interface UsageMeterPayload {
   };
   today: {
     calls: number;
+    failedCalls?: number;
     chats: number;
     seconds: number;
     exactMinutes: number;
@@ -86,6 +87,7 @@ interface UsageMeterPayload {
   };
   month: {
     calls: number;
+    failedCalls?: number;
     chats: number;
     seconds: number;
     exactMinutes: number;
@@ -321,7 +323,12 @@ export function AdminDigitalCostMeter() {
               <PhoneCall className="w-4 h-4 text-sky-300" />
             </div>
             <div className="mt-2 font-mono tabular-nums text-2xl font-black text-sky-300">
-              {summary?.calls ?? 0} <span className="text-xs font-semibold text-purple-200/70">calls</span>
+              {summary?.calls ?? 0} <span className="text-xs font-semibold text-purple-200/70">answered</span>
+              {(summary?.failedCalls ?? 0) > 0 && (
+                <span className="ml-2 text-xs font-semibold text-rose-300/90">
+                  • {summary?.failedCalls} failed (0s)
+                </span>
+              )}
               {(summary?.chats ?? 0) > 0 && (
                 <span className="ml-2 text-xs font-semibold text-purple-200/70">
                   + {summary?.chats} web chats

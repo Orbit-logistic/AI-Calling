@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -14,6 +14,8 @@ import {
   Save,
   Settings,
   Users,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
@@ -69,6 +71,108 @@ export default function ThreeWayCallingConfig() {
   const [showCallLogsModal, setShowCallLogsModal] = useState(false);
   const [logDirectionFilter, setLogDirectionFilter] = useState('ALL');
   const [logStatusFilter, setLogStatusFilter] = useState('ALL');
+
+  // Browser live speaker audio streaming state
+  const [listeningCallId, setListeningCallId] = useState<string | null>(null);
+  const [browserAudioMuted, setBrowserAudioMuted] = useState(false);
+  const [browserAudioStatus, setBrowserAudioStatus] = useState<string>('');
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const nextPlayTimeRef = useRef<number>(0);
+  const mutedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    mutedRef.current = browserAudioMuted;
+  }, [browserAudioMuted]);
+
+  const stopBrowserAudio = useCallback(() => {
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close();
+      eventSourceRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    nextPlayTimeRef.current = 0;
+    setListeningCallId(null);
+    setBrowserAudioStatus('');
+  }, []);
+
+  useEffect(() => {
+    return () => stopBrowserAudio();
+  }, [stopBrowserAudio]);
+
+  const toggleBrowserAudio = useCallback(
+    (callId: string) => {
+      if (listeningCallId === callId) {
+        stopBrowserAudio();
+        return;
+      }
+      stopBrowserAudio();
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) {
+        setFeedback({ type: 'err', text: 'Browser does not support Web Audio playback.' });
+        return;
+      }
+      const ctx = new AudioCtx({ sampleRate: 8000 });
+      void ctx.resume().catch(() => {});
+      audioCtxRef.current = ctx;
+      nextPlayTimeRef.current = ctx.currentTime + 0.06;
+
+      const es = new EventSource(
+        `/api/org/three-way-calling/stream?callId=${encodeURIComponent(callId)}`
+      );
+      eventSourceRef.current = es;
+      setListeningCallId(callId);
+      setBrowserAudioStatus('Connecting live Caller + AI browser audio...');
+
+      es.addEventListener('connected', () => {
+        setBrowserAudioStatus('Listening live in Chrome speakers (Caller + AI)');
+      });
+
+      es.onmessage = (ev) => {
+        if (mutedRef.current || !audioCtxRef.current) return;
+        try {
+          const pkt = JSON.parse(ev.data) as { sampleRate?: number; pcmBase64?: string };
+          if (!pkt.pcmBase64) return;
+          const bin = atob(pkt.pcmBase64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const int16 = new Int16Array(bytes.buffer);
+          if (int16.length === 0) return;
+
+          const audioCtx = audioCtxRef.current;
+          const buf = audioCtx.createBuffer(1, int16.length, pkt.sampleRate || 8000);
+          const ch = buf.getChannelData(0);
+          for (let i = 0; i < int16.length; i++) ch[i] = int16[i] / 32768;
+
+          const src = audioCtx.createBufferSource();
+          src.buffer = buf;
+          src.connect(audioCtx.destination);
+          const now = audioCtx.currentTime;
+          if (nextPlayTimeRef.current < now) nextPlayTimeRef.current = now + 0.02;
+          if (nextPlayTimeRef.current - now > 0.6) nextPlayTimeRef.current = now + 0.04;
+          src.start(nextPlayTimeRef.current);
+          nextPlayTimeRef.current += buf.duration;
+        } catch {
+          // ignore malformed audio frame
+        }
+      };
+
+      es.addEventListener('ended', () => {
+        stopBrowserAudio();
+      });
+
+      es.onerror = () => {
+        setBrowserAudioStatus('Live browser audio disconnected.');
+        stopBrowserAudio();
+      };
+    },
+    [listeningCallId, stopBrowserAudio]
+  );
 
   const fetchControlRoom = useCallback(async (isInitial = false) => {
     try {
@@ -359,25 +463,38 @@ export default function ThreeWayCallingConfig() {
             </button>
           </div>
 
-          <div className="crystal-glass-box rounded-2xl p-4 space-y-1.5">
-            <label className="block text-sm font-black text-[#1e1b4b]">
+          <div className="crystal-glass-box rounded-2xl p-4 space-y-2">
+            <label htmlFor="supervisor-ext-select" className="block text-sm font-black text-[#1e1b4b]">
               Supervisor SIP Desk / Extension
             </label>
-            <select
-              value={supervisorExtension}
-              onChange={(e) => setSupervisorExtension(e.target.value)}
-              className="w-full rounded-xl bg-white/90 border border-purple-200 px-3 py-2 text-xs font-black text-[#1e1b4b] outline-none"
-            >
-              <option value="">-- Select Supervisor Extension --</option>
-              {extensions.map((ext) => (
-                <option key={ext.id} value={ext.extensionNumber}>
-                  Ext {ext.extensionNumber} — {ext.label}
-                  {ext.assignedName ? ` (${ext.assignedName})` : ''}
-                </option>
-              ))}
-            </select>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <select
+                id="supervisor-ext-select"
+                aria-label="Pick Supervisor Office Extension"
+                value={extensions.some((e) => e.extensionNumber === supervisorExtension) ? supervisorExtension : ''}
+                onChange={(e) => setSupervisorExtension(e.target.value)}
+                className="flex-1 rounded-xl bg-white/90 border border-purple-200 px-3 py-2 text-xs font-black text-[#1e1b4b] outline-none"
+              >
+                <option value="">-- Pick Extension --</option>
+                {extensions.map((ext) => (
+                  <option key={ext.id} value={ext.extensionNumber}>
+                    Ext {ext.extensionNumber} — {ext.label}
+                    {ext.assignedName ? ` (${ext.assignedName})` : ''}
+                  </option>
+                ))}
+              </select>
+              <input
+                id="supervisor-ext-custom"
+                type="text"
+                aria-label="Or type any PABX extension number"
+                value={supervisorExtension}
+                onChange={(e) => setSupervisorExtension(e.target.value)}
+                placeholder="Or type ext (e.g. 101)"
+                className="w-full sm:w-36 rounded-xl bg-white/90 border border-purple-200 px-3 py-2 text-xs font-black text-[#1e1b4b] outline-none"
+              />
+            </div>
             <p className="text-[11px] font-medium text-purple-950/65">
-              SIP Gateway rings this supervisor extension &amp; bridges RTP audio on Listen/Barge.
+              Choose an office extension (or type any PABX number) to ring on Ext Listen/Whisper/Barge — or use <strong>Browser Listen</strong> below without a phone.
             </p>
           </div>
         </div>
@@ -410,6 +527,37 @@ export default function ThreeWayCallingConfig() {
               <p className="text-purple-950/75 font-medium leading-relaxed">
                 Join the live conversation as a third participant so the customer, agent, and supervisor can speak together in a 3-way conference bridge, or click the red Hangup button to send a real SIP BYE and end the call immediately.
               </p>
+            </div>
+          </div>
+        )}
+
+        {browserAudioStatus && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="p-3 rounded-xl text-xs font-extrabold flex items-center justify-between gap-2 border bg-sky-50 border-sky-200 text-sky-900"
+          >
+            <div className="flex items-center gap-2">
+              <Volume2 className="w-4 h-4 animate-pulse shrink-0" />
+              <span>{browserAudioStatus}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-pressed={browserAudioMuted}
+                onClick={() => setBrowserAudioMuted((m) => !m)}
+                className="px-2.5 py-1 rounded-lg bg-white border border-sky-300 text-[11px] font-bold hover:bg-sky-100 inline-flex items-center gap-1"
+              >
+                {browserAudioMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                <span>{browserAudioMuted ? 'Unmute' : 'Mute'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={stopBrowserAudio}
+                className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold hover:bg-rose-700"
+              >
+                Stop Listening
+              </button>
             </div>
           </div>
         )}
@@ -520,12 +668,31 @@ export default function ThreeWayCallingConfig() {
                       <div className="flex justify-end items-center gap-1.5">
                         <button
                           type="button"
+                          aria-pressed={listeningCallId === call.callId}
+                          aria-label={
+                            listeningCallId === call.callId
+                              ? `Stop listening in browser to call ${call.callerId}`
+                              : `Listen in browser speaker to call ${call.callerId}`
+                          }
+                          onClick={() => toggleBrowserAudio(call.callId)}
+                          className={`px-2.5 py-2 min-h-[36px] text-[11px] font-bold rounded-lg border inline-flex items-center gap-1 transition ${
+                            listeningCallId === call.callId
+                              ? 'bg-sky-600 text-white border-sky-700'
+                              : 'bg-sky-50 text-sky-900 border-sky-200 hover:bg-sky-100'
+                          }`}
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>{listeningCallId === call.callId ? 'Stop Browser' : 'Browser Listen'}</span>
+                        </button>
+                        <button
+                          type="button"
                           disabled={busyCallId === call.callId}
+                          aria-label={`Ring Ext ${supervisorExtension || 'Supervisor'} to Listen to ${call.callerId}`}
                           onClick={() => void handleControlAction(call.callId, 'LISTEN')}
-                          className="px-2.5 py-1.5 text-[11px] font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg inline-flex items-center gap-1"
+                          className="px-2.5 py-2 min-h-[36px] text-[11px] font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg inline-flex items-center gap-1"
                         >
                           <Headphones className="w-3.5 h-3.5" />
-                          <span>Listen</span>
+                          <span>Ext Listen</span>
                         </button>
                         <button
                           type="button"
