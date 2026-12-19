@@ -218,9 +218,17 @@ export default function NexusOfficialOmnichannelPanel() {
             </p>
           </div>
         </div>
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700 shrink-0">
-          <CheckCircle2 className="w-3.5 h-3.5" /> Auto-AI Active
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <a
+            href="/admin/ai-agent"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+          >
+            Edit Nexus Knowledge Base
+          </a>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-700">
+            <CheckCircle2 className="w-3.5 h-3.5" /> Auto-AI Active
+          </span>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

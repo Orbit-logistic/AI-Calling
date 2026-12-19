@@ -1,88 +1,19 @@
 export const dynamic = 'force-dynamic';
 import { requireSuperAdmin } from '@/lib/authorization';
-import { prisma } from '@/lib/db';
-import { getOrganizationEntitlements } from '@/lib/billing/entitlements';
-import OmnichannelAdminClient from './OmnichannelAdminClient';
+import NexusOfficialOmnichannelPanel from './NexusOfficialOmnichannelPanel';
 
 export default async function AdminOmnichannelPage() {
   await requireSuperAdmin();
 
-  const [organizationsRaw, integrations, pendingPlanEvents] = await Promise.all([
-    prisma.organization.findMany({
-      where: { id: { not: 'nexus-ai-official' } },
-      select: { id: true, name: true, isOmnichannelActive: true },
-      orderBy: { name: 'asc' },
-    }),
-    prisma.omnichannelIntegration.findMany({
-      select: {
-        id: true,
-        organizationId: true,
-        provider: true,
-        status: true,
-        isActive: true,
-        requestedBy: true,
-        createdAt: true,
-        organization: { select: { name: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-    }),
-    prisma.webhookEvent.findMany({
-      where: {
-        eventType: 'BILLING_PLAN_REQUEST',
-        status: 'PENDING',
-      },
-      select: {
-        id: true,
-        organizationId: true,
-        payload: true,
-        createdAt: true,
-        organization: { select: { name: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-    }),
-  ]);
-
-  const organizations = await Promise.all(
-    organizationsRaw.map(async (org) => {
-      const ent = await getOrganizationEntitlements(org.id);
-      const omnichannelUnlocked =
-        Boolean(org.isOmnichannelActive) ||
-        !ent.strictLock ||
-        ent.unlockedModules.includes('omnichannel');
-
-      return {
-        id: org.id,
-        name: org.name,
-        omnichannelUnlocked,
-      };
-    })
-  );
-
-  const pendingBillingRequests = pendingPlanEvents
-    .map((ev) => {
-      const payload = (ev.payload as Record<string, unknown>) || {};
-      const selectedModules = Array.isArray(payload.selectedModules)
-        ? payload.selectedModules.map(String)
-        : [];
-      return {
-        id: ev.id,
-        organizationId: ev.organizationId,
-        organizationName: ev.organization?.name || 'Unknown',
-        planName: String(payload.planName || 'Omnichannel Access'),
-        requestedBy: String(payload.requestedByEmail || 'Organization User'),
-        selectedModules,
-        createdAt: ev.createdAt.toISOString(),
-      };
-    })
-    .filter((req) => req.selectedModules.includes('omnichannel'));
-
   return (
-    <div className="p-8 h-full overflow-y-auto">
-      <OmnichannelAdminClient
-        organizations={organizations}
-        initialIntegrations={JSON.parse(JSON.stringify(integrations))}
-        pendingBillingRequests={pendingBillingRequests}
-      />
+    <div className="p-6 md:p-8 h-full overflow-y-auto">
+      <div className="mb-6">
+        <h1 className="text-2xl font-bold text-slate-900">Nexus AI Omnichannel</h1>
+        <p className="text-sm text-slate-500 mt-1">
+          Connect Nexus AI&apos;s official social channels so clients can message Nexus AI directly and receive automatic replies from Nexus AI Knowledge Base &amp; Website Info.
+        </p>
+      </div>
+      <NexusOfficialOmnichannelPanel />
     </div>
   );
 }
