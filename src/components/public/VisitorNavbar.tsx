@@ -114,9 +114,11 @@ export function VisitorNavbar({
             onClick={() => setOpenMenu(null)}
             className="flex items-center gap-2.5 shrink-0"
           >
-            <div className="bg-gradient-to-br from-purple-700 to-violet-700 p-1.5 rounded-xl shadow-[0_6px_16px_-4px_rgba(109,40,217,0.5)]">
-              <Bot className="h-6 w-6 text-white" />
-            </div>
+            <img
+              src="/images/nexus-logo.jpg"
+              alt="Nexus AI Call"
+              className="h-10 w-10 rounded-full object-cover shadow-[0_6px_16px_-4px_rgba(109,40,217,0.5)] ring-1 ring-purple-300/60"
+            />
             <span className="font-black text-xl tracking-tight text-[#1e1b4b]">Nexus</span>
           </Link>
 
