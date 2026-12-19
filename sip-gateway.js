@@ -131,6 +131,19 @@ async function bindAvailableRtpSocket(
   throw lastErr || new Error('No free RTP UDP port available');
 }
 
+function recordCallPcmChunk(callState, pcmBuffer) {
+  if (
+    !callState ||
+    callState.routing?.autoRecord === false ||
+    !Array.isArray(callState.recordedChunks) ||
+    callState.recordedChunks.length >= 45000 ||
+    !pcmBuffer?.length
+  ) {
+    return;
+  }
+  callState.recordedChunks.push(pcmBuffer);
+}
+
 function emitBrowserAudioFrame(callState, pcmBuffer, source) {
   if (!callState || callState.closed || !callState.browserAudioListeners?.size || !pcmBuffer?.length) {
     return;
@@ -764,8 +777,9 @@ function sendUlawOverRtp(callState, ulawBuffer) {
       const packet = Buffer.concat([rtpHeader, payload]);
       callState.rtpPacketsOut = (callState.rtpPacketsOut || 0) + 1;
       callState.rtpSocket.send(packet, callState.remoteRtpPort, callState.remoteRtpIp, () => {});
+      const aiPcm = callState.codecPayloadType === 8 ? alaw.decode(payload) : mulaw.decode(payload);
+      recordCallPcmChunk(callState, aiPcm);
       if (callState.browserAudioListeners?.size) {
-        const aiPcm = callState.codecPayloadType === 8 ? alaw.decode(payload) : mulaw.decode(payload);
         emitBrowserAudioFrame(callState, aiPcm, 'ai');
       }
     }, 20);
@@ -787,8 +801,9 @@ function sendRtpPayload(callState, payload) {
   const packet = Buffer.concat([rtpHeader, payload]);
   callState.rtpSocket.send(packet, callState.remoteRtpPort, callState.remoteRtpIp, () => {});
 
+  const aiPcm = callState.codecPayloadType === 8 ? alaw.decode(payload) : mulaw.decode(payload);
+  recordCallPcmChunk(callState, aiPcm);
   if (callState.browserAudioListeners?.size) {
-    const aiPcm = callState.codecPayloadType === 8 ? alaw.decode(payload) : mulaw.decode(payload);
     emitBrowserAudioFrame(callState, aiPcm, 'ai');
   }
 
@@ -1624,7 +1639,7 @@ async function finalizeCallRecord(callState, prismaClient = prisma) {
       const wavBuf = buildWavFromPcm16(mergedPcm, 8000);
       const fileName = `rec-${callState.dbCallId || Date.now()}.wav`;
       fs.writeFileSync(path.join(recDir, fileName), wavBuf);
-      recordingUrl = `/recordings/${fileName}`;
+      recordingUrl = `/api/org/recordings/${fileName}`;
     }
 
     const hadAiConversation =
@@ -2109,17 +2124,9 @@ function attachRtpVadHandler(rtpSocket, callState) {
     const pcm = payloadType === 8 ? alaw.decode(payload) : mulaw.decode(payload);
 
     emitBrowserAudioFrame(callState, pcm, 'caller');
+    recordCallPcmChunk(callState, pcm);
 
-    // Record audio chunks when Auto-Record on Intercept is enabled & supervisor intercepted
-    if (
-      callState.routing?.autoRecord &&
-      callState.interceptMode &&
-      callState.interceptMode !== 'NONE' &&
-      callState.recordedChunks &&
-      callState.recordedChunks.length < 30000
-    ) {
-      callState.recordedChunks.push(pcm);
-    }
+    // Voice recording handled via recordCallPcmChunk above (auto-records both Caller & AI audio)
 
     // RapidX engine streams all caller audio; turn detection and barge-in happen in the engine.
     if (callState.rapidx) {
@@ -2261,6 +2268,9 @@ async function initiateOutboundCall({ dialNumber, toNumber, organizationId, scri
     data: {
       organizationId: trunk.organizationId,
       direction: 'OUTBOUND',
+    routing: { autoRecord: true },
+    recordedChunks: [],
+    interceptMode: 'NONE',
       fromNumber: trunk.username || 'NexusAI',
       toNumber: toNumber || dialNumber,
       status: 'INITIATED',
@@ -2301,6 +2311,9 @@ async function initiateOutboundCall({ dialNumber, toNumber, organizationId, scri
     closed: false,
     savedFinal: false,
     direction: 'OUTBOUND',
+    routing: { autoRecord: true },
+    recordedChunks: [],
+    interceptMode: 'NONE',
     voiceEngine: resolvedEngine.engine,
     realtimeConfig: resolvedEngine.config,
     apiUsage: {

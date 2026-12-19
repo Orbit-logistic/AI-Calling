@@ -73,7 +73,9 @@ async function getVoicemailsHandler() {
       duration: formatDuration(call.durationSeconds),
       durationSeconds: call.durationSeconds || 0,
       time: call.startedAt ? new Date(call.startedAt).toLocaleString() : 'Recent',
-      recordingUrl: call.recordingUrl || null,
+      recordingUrl: call.recordingUrl
+        ? call.recordingUrl.replace(/^\/recordings\//, '/api/org/recordings/')
+        : null,
       transcript:
         call.transcriptText ||
         call.summaryText ||
