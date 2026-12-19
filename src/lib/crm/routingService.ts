@@ -1,6 +1,6 @@
-import nodemailer from 'nodemailer';
 import { prisma } from '@/lib/db';
 import { getOrganizationIndustry } from '@/lib/calendar/googleCalendarService';
+import { dispatchEventNotification } from '@/lib/notifications/notificationService';
 import { INDUSTRY_CONFIG, resolveIndustryTypeFromRaw, type IndustryType } from './industryConfig';
 
 export type PriorityLevel = 'low' | 'medium' | 'high' | 'urgent';
@@ -121,27 +121,32 @@ export async function routeCallToDepartment(params: {
     },
   });
 
-  // Email alert (nodemailer) if SMTP_HOST & department notifyEmail are configured
-  if (matchedRule?.notifyEmail && process.env.SMTP_HOST) {
-    try {
-      const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
-        port: Number(process.env.SMTP_PORT || 587),
-        auth:
-          process.env.SMTP_USER || process.env.SMTP_PASS
-            ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-            : undefined,
-      });
-      await transporter.sendMail({
-        from: process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@nexusaicall.com',
-        to: matchedRule.notifyEmail,
-        subject: `[${priority.toUpperCase()}] New CRM Task -> ${targetDept}`,
-        text: `Organization: ${org.name}\nSector: ${sectorCfg.label}\nRecord: ${record.id}\nDepartment: ${targetDept}\nPriority: ${priority.toUpperCase()}\nSLA Due: ${slaDueAt.toISOString()}\nPhone: ${params.phone ?? '-'}\nSummary: ${params.transcript}`,
-      });
-    } catch (mailErr) {
-      console.warn('[routeCallToDepartment] Non-fatal SMTP alert error:', mailErr);
-    }
-  }
+  // Unified Email & WhatsApp alert dispatch (Staff + Department Rule + NotificationLog)
+  const inferredEventType =
+    priority === 'urgent' || /complaint|गुनासो|समस्या/i.test(text)
+      ? 'complaint_created'
+      : /order|अर्डर|booking|अपोइन्टमेन्ट/i.test(text)
+        ? 'order_created'
+        : 'complaint_created';
+
+  await dispatchEventNotification({
+    organizationId: org.id,
+    eventType: inferredEventType,
+    referenceId: record.id,
+    department: targetDept,
+    title: params.title?.trim() || 'New CRM Task',
+    summary: `Org: ${org.name} | Sector: ${sectorCfg.label} | SLA Due: ${slaDueAt.toISOString()}\n${params.transcript}`,
+    priority,
+    callerPhone: params.phone ?? null,
+    departmentRuleOverride: matchedRule
+      ? {
+          notifyEmail: matchedRule.notifyEmail,
+          notifyWhatsapp: matchedRule.notifyWhatsapp,
+        }
+      : null,
+  }).catch((err) => {
+    console.warn('[routeCallToDepartment] Notification dispatch skipped:', err);
+  });
 
   return record;
 }

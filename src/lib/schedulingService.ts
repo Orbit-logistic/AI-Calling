@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/db';
-import { createSmtpTransporter, resolveDbSmtpOverride } from '@/lib/email';
 import { INDUSTRY_CONFIG, IndustryType } from '@/lib/crm/industryConfig';
+import { dispatchEventNotification } from '@/lib/notifications/notificationService';
 import {
   BusyInterval,
   createCalendarEvent,
@@ -426,29 +426,30 @@ export async function bookAppointmentConflictFree(params: {
     });
   }
 
-  // Department Email / WhatsApp alert hook (non-blocking)
+  // Unified Email & WhatsApp alert dispatch (Staff + Department + NotificationLog)
   let emailAlertSent = false;
   let whatsappHookQueued = false;
   try {
-    const rule = await prisma.departmentRoutingRule.findFirst({
-      where: { organizationId: params.organizationId, departmentName: staff.department },
-      select: { notifyEmail: true, notifyWhatsapp: true },
+    const notifyRes = await dispatchEventNotification({
+      organizationId: params.organizationId,
+      eventType: /meeting|program|briefing|review/i.test(params.purpose)
+        ? 'meeting_scheduled'
+        : 'appointment_booked',
+      referenceId: updatedAppointment.id,
+      department: staff.department,
+      title: `New Appointment: ${params.purpose} — ${staff.name}`,
+      summary: `Staff: ${staff.name} (${staff.designation})\nCalendar Sync: ${updatedAppointment.calendarSyncStatus}`,
+      priority: 'medium',
+      callerName: params.callerName,
+      callerPhone: params.callerPhone || null,
+      scheduledAt: `${startAt.toISOString()} - ${endAt.toISOString()}`,
+      staffId: staff.id,
     });
-    if (rule?.notifyEmail) {
-      const { transporter, from } = createSmtpTransporter(await resolveDbSmtpOverride());
-      await transporter.sendMail({
-        from: `"Nexus AI Scheduling" <${from}>`,
-        to: rule.notifyEmail,
-        subject: `New Appointment: ${params.purpose} — ${staff.name}`,
-        text: `Staff: ${staff.name} (${staff.designation})\nDepartment: ${staff.department}\nCaller: ${params.callerName} (${params.callerPhone || 'N/A'})\nTime: ${startAt.toISOString()} - ${endAt.toISOString()}\nCalendar Sync: ${updatedAppointment.calendarSyncStatus}`,
-      });
-      emailAlertSent = true;
-    }
-    if (rule?.notifyWhatsapp) {
-      whatsappHookQueued = true;
-    }
+    emailAlertSent = notifyRes.emailSentCount > 0;
+    whatsappHookQueued =
+      notifyRes.whatsappSentCount > 0 || notifyRes.whatsappFailedCount > 0;
   } catch (err) {
-    console.warn('Appointment alert email skipped:', err instanceof Error ? err.message : err);
+    console.warn('Appointment alert skipped:', err instanceof Error ? err.message : err);
   }
 
   return {

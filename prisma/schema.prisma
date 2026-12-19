@@ -120,6 +120,7 @@ model Organization {
   externalSources          ExternalSource[]
   outreachContacts         OutreachContact[]
   coldCampaigns            ColdCampaign[]
+  notificationLogs         NotificationLog[]
 }
 
 model User {
@@ -1020,6 +1021,10 @@ model StaffMember {
   name           String
   designation    String // e.g. "Chief Admin Officer", "Senior Doctor"
   department     String
+  email          String?
+  whatsappPhone  String?
+  notifyEmail    Boolean         @default(true)
+  notifyWhatsapp Boolean         @default(true)
   pbxExtension   String?
   schedules      StaffSchedule[]
   appointments   Appointment[]
@@ -1027,6 +1032,27 @@ model StaffMember {
   updatedAt      DateTime        @updatedAt
 
   @@index([organizationId])
+}
+
+model NotificationLog {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  eventType      String // "order_created" | "complaint_created" | "appointment_booked" | "meeting_scheduled" | "ticket_forwarded"
+  referenceId    String // CrmRecord.id or Appointment.id
+  department     String?
+  recipientName  String?
+  channel        String // "email" | "whatsapp"
+  destination    String // email address or phone number
+  subject        String?
+  messageBody    String?
+  status         String       @default("queued") // "queued" | "sent" | "failed"
+  error          String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, status])
 }
 
 model StaffSchedule {

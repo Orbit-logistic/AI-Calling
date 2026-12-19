@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server';
 import { Prisma, TicketPriority } from '@prisma/client';
 import { AuthorizationError, getCurrentUser } from '@/lib/authorization';
 import { prisma } from '@/lib/db';
-import { createSmtpTransporter, resolveDbSmtpOverride } from '@/lib/email';
 import { getOrganizationIndustry } from '@/lib/calendar/googleCalendarService';
+import { dispatchEventNotification } from '@/lib/notifications/notificationService';
 import { INDUSTRY_CONFIG, resolveIndustryTypeFromRaw, type IndustryType } from '@/lib/crm/industryConfig';
 import {
   hasGranularPermission,
@@ -210,25 +210,20 @@ export async function PATCH(req: Request) {
       let emailNotified = false;
       let whatsappQueued = false;
       try {
-        const rule = await prisma.departmentRoutingRule?.findFirst?.({
-          where: { organizationId: user.organizationId, departmentName: toDept },
-          select: { notifyEmail: true, notifyWhatsapp: true },
+        const notifyRes = await dispatchEventNotification({
+          organizationId: user.organizationId,
+          eventType: 'ticket_forwarded',
+          referenceId: existing.id,
+          department: toDept,
+          title: `Forwarded -> ${existing.title}`,
+          summary: `From: ${existing.assignedDept} -> To: ${toDept}\nNote: ${body.note?.trim() || 'Forwarded via Dashboard'}`,
+          priority: existing.priority as 'low' | 'medium' | 'high' | 'urgent',
+          callerPhone: existing.phone || null,
         });
-        if (rule?.notifyEmail) {
-          const { transporter, from } = createSmtpTransporter(await resolveDbSmtpOverride());
-          await transporter.sendMail({
-            from: `"Nexus AI CRM" <${from}>`,
-            to: rule.notifyEmail,
-            subject: `[Forwarded -> ${toDept}] ${existing.title}`,
-            text: `Record: ${existing.id}\nFrom Dept: ${existing.assignedDept}\nTo Dept: ${toDept}\nNote: ${body.note?.trim() || 'Forwarded via Dashboard'}\nPhone: ${existing.phone || 'N/A'}`,
-          });
-          emailNotified = true;
-        }
-        if (rule?.notifyWhatsapp) {
-          whatsappQueued = true;
-        }
+        emailNotified = notifyRes.emailSentCount > 0;
+        whatsappQueued = notifyRes.whatsappSentCount > 0 || notifyRes.whatsappFailedCount > 0;
       } catch (alertErr) {
-        console.warn('[priority-tasks] Forward alert email skipped:', alertErr instanceof Error ? alertErr.message : alertErr);
+        console.warn('[priority-tasks] Forward alert skipped:', alertErr instanceof Error ? alertErr.message : alertErr);
       }
 
       return NextResponse.json({

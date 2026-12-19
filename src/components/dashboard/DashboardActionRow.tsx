@@ -174,14 +174,31 @@ export function DashboardActionRow({
 
   // + New Schedule Drawer
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<'recurring' | 'book'>('recurring');
+  const [drawerTab, setDrawerTab] = useState<'recurring' | 'book' | 'logs'>('recurring');
   const [drawerError, setDrawerError] = useState('');
   const [drawerBusy, setDrawerBusy] = useState(false);
+  const [alertLogs, setAlertLogs] = useState<
+    Array<{
+      id: string;
+      eventType: string;
+      department: string | null;
+      recipientName: string | null;
+      channel: string;
+      destination: string;
+      status: string;
+      error: string | null;
+      createdAt: string;
+    }>
+  >([]);
 
   // Recurring staff schedule form
   const [staffName, setStaffName] = useState('');
   const [designation, setDesignation] = useState('');
   const [department, setDepartment] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffWhatsapp, setStaffWhatsapp] = useState('');
+  const [staffNotifyEmail, setStaffNotifyEmail] = useState(true);
+  const [staffNotifyWhatsapp, setStaffNotifyWhatsapp] = useState(true);
   const [pbxExtension, setPbxExtension] = useState('');
   const [daysOfWeek, setDaysOfWeek] = useState<number[]>([0, 1, 2, 3, 4, 5]);
   const [startTime, setStartTime] = useState('10:00');
@@ -346,6 +363,10 @@ export function DashboardActionRow({
           name: staffName,
           designation,
           department: department || departments[0] || 'General Desk',
+          email: staffEmail || null,
+          whatsappPhone: staffWhatsapp || null,
+          notifyEmail: staffNotifyEmail,
+          notifyWhatsapp: staffNotifyWhatsapp,
           pbxExtension: pbxExtension || null,
           daysOfWeek,
           startTime,
@@ -360,6 +381,8 @@ export function DashboardActionRow({
       }
       setStaffName('');
       setDesignation('');
+      setStaffEmail('');
+      setStaffWhatsapp('');
       setPbxExtension('');
       setKbBadgeText('AI KB Synced');
       setDrawerOpen(false);
@@ -766,6 +789,28 @@ export function DashboardActionRow({
               >
                 Book Appointment
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={drawerTab === 'logs'}
+                onClick={() => {
+                  setDrawerTab('logs');
+                  setDrawerError('');
+                  void fetch('/api/notifications/logs', { cache: 'no-store' })
+                    .then((r) => r.json())
+                    .then((d) => {
+                      if (d?.ok && Array.isArray(d.logs)) setAlertLogs(d.logs);
+                    })
+                    .catch(() => {});
+                }}
+                className={`px-3.5 py-2 rounded-xl text-xs font-extrabold ${
+                  drawerTab === 'logs'
+                    ? 'bg-purple-700 text-white'
+                    : 'bg-purple-50 text-purple-900 hover:bg-purple-100'
+                }`}
+              >
+                Alert Logs
+              </button>
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
@@ -885,6 +930,54 @@ export function DashboardActionRow({
                     </div>
                   </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="staff-email" className="block text-xs font-bold text-[#1e1b4b] mb-1">
+                        Alert Email
+                      </label>
+                      <input
+                        id="staff-email"
+                        type="email"
+                        value={staffEmail}
+                        onChange={(e) => setStaffEmail(e.target.value)}
+                        placeholder="doctor@hospital.org"
+                        className="w-full rounded-xl border border-purple-200 px-3 py-2 text-sm text-[#1e1b4b]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="staff-wa" className="block text-xs font-bold text-[#1e1b4b] mb-1">
+                        WhatsApp Phone
+                      </label>
+                      <input
+                        id="staff-wa"
+                        type="text"
+                        value={staffWhatsapp}
+                        onChange={(e) => setStaffWhatsapp(e.target.value)}
+                        placeholder="+97798XXXXXXXX"
+                        className="w-full rounded-xl border border-purple-200 px-3 py-2 text-sm text-[#1e1b4b]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-4 text-xs font-bold text-[#1e1b4b]">
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={staffNotifyEmail}
+                        onChange={(e) => setStaffNotifyEmail(e.target.checked)}
+                      />
+                      <span>Notify via Email</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={staffNotifyWhatsapp}
+                        onChange={(e) => setStaffNotifyWhatsapp(e.target.checked)}
+                      />
+                      <span>Notify via WhatsApp</span>
+                    </label>
+                  </div>
+
                   <div>
                     <span className="block text-xs font-bold text-[#1e1b4b] mb-1.5">Active Days *</span>
                     <div className="flex flex-wrap gap-1.5">
@@ -958,7 +1051,7 @@ export function DashboardActionRow({
                     {drawerBusy ? 'Saving & Syncing...' : 'Save Staff Schedule'}
                   </Button>
                 </form>
-              ) : (
+              ) : drawerTab === 'book' ? (
                 <form onSubmit={handleBookAppointment} className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
@@ -1073,6 +1166,84 @@ export function DashboardActionRow({
                     {drawerBusy ? 'Booking & Syncing...' : 'Confirm Appointment'}
                   </Button>
                 </form>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-bold text-[#1e1b4b]">
+                      Recent Email &amp; WhatsApp Alert Logs ({alertLogs.length})
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void fetch('/api/notifications/logs', { cache: 'no-store' })
+                          .then((r) => r.json())
+                          .then((d) => {
+                            if (d?.ok && Array.isArray(d.logs)) setAlertLogs(d.logs);
+                          })
+                          .catch(() => {});
+                      }}
+                      className="text-[11px] font-bold text-purple-700 hover:underline"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                  {alertLogs.length === 0 ? (
+                    <p className="text-xs text-slate-500 rounded-xl border border-slate-200 p-4 text-center">
+                      No Email or WhatsApp alerts dispatched yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                      {alertLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="rounded-xl border border-purple-100 bg-purple-50/40 p-3 text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-[#1e1b4b]">
+                              [{log.channel.toUpperCase()}] {log.recipientName || log.department || log.eventType}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                log.status === 'sent'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              {log.status}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            {log.destination} • {log.eventType}
+                          </div>
+                          {log.error && (
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <span className="text-[11px] text-rose-700 truncate">{log.error}</span>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await fetch('/api/notifications/logs', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ action: 'retry', logId: log.id }),
+                                  });
+                                  const d = await res.json().catch(() => ({}));
+                                  if (d?.ok && d.log) {
+                                    setAlertLogs((prev) =>
+                                      prev.map((x) => (x.id === log.id ? { ...x, ...d.log } : x))
+                                    );
+                                  }
+                                }}
+                                className="px-2 py-0.5 rounded-md bg-purple-700 text-white text-[10px] font-bold shrink-0"
+                              >
+                                Retry
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>
