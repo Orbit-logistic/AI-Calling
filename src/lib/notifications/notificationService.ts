@@ -53,8 +53,8 @@ interface WhatsAppCredentialsResolved {
 async function resolveWhatsAppCredentials(
   organizationId: string
 ): Promise<WhatsAppCredentialsResolved | null> {
-  const integration = await prisma.omnichannelIntegration
-    ?.findUnique?.({
+  const integration = await Promise.resolve(
+    prisma.omnichannelIntegration?.findUnique?.({
       where: {
         organizationId_provider: {
           organizationId,
@@ -63,7 +63,7 @@ async function resolveWhatsAppCredentials(
       },
       select: { isActive: true, status: true, credentials: true },
     })
-    .catch(() => null);
+  ).catch(() => null);
 
   const credWrapper = integration?.credentials as { encrypted?: string } | null;
   if (integration?.isActive && integration.status === 'ACTIVE' && credWrapper?.encrypted) {
@@ -137,17 +137,17 @@ async function writeNotificationLog(data: {
   status: 'sent' | 'failed';
   error?: string;
 }) {
-  await prisma.notificationLog
-    ?.create?.({
+  await Promise.resolve(
+    prisma.notificationLog?.create?.({
       data,
     })
-    .catch(() => null);
+  ).catch(() => null);
 }
 
 export async function dispatchEventNotification(payload: NotifyPayload) {
   const [staffRecipients, deptRule, waCreds] = await Promise.all([
-    prisma.staffMember
-      ?.findMany?.({
+    Promise.resolve(
+      prisma.staffMember?.findMany?.({
         where: {
           organizationId: payload.organizationId,
           OR: [
@@ -163,26 +163,26 @@ export async function dispatchEventNotification(payload: NotifyPayload) {
           notifyEmail: true,
           notifyWhatsapp: true,
         },
-      })
-      .catch(() => []) ?? Promise.resolve([]),
+      }) ?? []
+    ).catch(() => []),
     payload.departmentRuleOverride !== undefined
       ? Promise.resolve(payload.departmentRuleOverride)
-      : prisma.departmentRoutingRule
-          ?.findFirst?.({
+      : Promise.resolve(
+          prisma.departmentRoutingRule?.findFirst?.({
             where: {
               organizationId: payload.organizationId,
               departmentName: payload.department,
             },
             select: { notifyEmail: true, notifyWhatsapp: true },
-          })
-          .catch(() => null) ?? Promise.resolve(null),
+          }) ?? null
+        ).catch(() => null),
     resolveWhatsAppCredentials(payload.organizationId),
   ]);
 
   const emailTargets = new Map<string, string>();
   const whatsappTargets = new Map<string, string>();
 
-  for (const person of staffRecipients) {
+  for (const person of Array.isArray(staffRecipients) ? staffRecipients : []) {
     if (person.notifyEmail && person.email?.trim()) {
       emailTargets.set(person.email.trim().toLowerCase(), person.name || payload.department);
     }

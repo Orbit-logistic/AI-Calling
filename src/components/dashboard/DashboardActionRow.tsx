@@ -37,6 +37,10 @@ interface StaffMemberItem {
   name: string;
   designation: string;
   department: string;
+  email?: string | null;
+  whatsappPhone?: string | null;
+  notifyEmail?: boolean;
+  notifyWhatsapp?: boolean;
   pbxExtension?: string | null;
   schedules: Array<{
     id: string;
@@ -192,6 +196,7 @@ export function DashboardActionRow({
   >([]);
 
   // Recurring staff schedule form
+  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
   const [staffName, setStaffName] = useState('');
   const [designation, setDesignation] = useState('');
   const [department, setDepartment] = useState('');
@@ -360,6 +365,7 @@ export function DashboardActionRow({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: 'RECURRING_STAFF',
+          ...(editingStaffId ? { staffId: editingStaffId } : {}),
           name: staffName,
           designation,
           department: department || departments[0] || 'General Desk',
@@ -379,6 +385,7 @@ export function DashboardActionRow({
         setDrawerError(json.error || 'Failed to save staff schedule.');
         return;
       }
+      setEditingStaffId(null);
       setStaffName('');
       setDesignation('');
       setStaffEmail('');
@@ -840,26 +847,142 @@ export function DashboardActionRow({
 
               {drawerTab === 'recurring' ? (
                 <form onSubmit={handleSaveRecurringSchedule} className="space-y-4">
+                  {/* 1-Click Saved Executives & Role Presets */}
+                  {staffMembers.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-purple-950/70">
+                          Saved Executives / Staff (Click to Edit)
+                        </span>
+                        {editingStaffId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingStaffId(null);
+                              setStaffName('');
+                              setDesignation('');
+                              setDepartment('');
+                              setPbxExtension('');
+                              setStaffEmail('');
+                              setStaffWhatsapp('');
+                            }}
+                            className="text-[11px] font-bold text-purple-700 hover:underline"
+                          >
+                            + Add New
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {staffMembers.map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => {
+                              setEditingStaffId(st.id);
+                              setStaffName(st.name);
+                              setDesignation(st.designation);
+                              setDepartment(st.department);
+                              setPbxExtension(st.pbxExtension || '');
+                              setStaffEmail(st.email || '');
+                              setStaffWhatsapp(st.whatsappPhone || '');
+                              setStaffNotifyEmail(st.notifyEmail ?? true);
+                              setStaffNotifyWhatsapp(st.notifyWhatsapp ?? true);
+                              if (st.schedules?.length) {
+                                setDaysOfWeek(st.schedules.map((s) => s.dayOfWeek));
+                                setStartTime(st.schedules[0].startTime);
+                                setEndTime(st.schedules[0].endTime);
+                                setSlotMinutes(String(st.schedules[0].slotMinutes || 30));
+                              }
+                            }}
+                            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition ${
+                              editingStaffId === st.id
+                                ? 'bg-purple-700 text-white border-purple-700'
+                                : 'bg-purple-50 text-purple-950 border-purple-200 hover:bg-purple-100'
+                            }`}
+                          >
+                            {st.name} {st.pbxExtension ? `(Ext ${st.pbxExtension})` : ''}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5 rounded-2xl bg-purple-50/75 border border-purple-200/70 p-3">
+                    <span className="block text-[11px] font-extrabold text-purple-950">
+                      1-Click Executive Role Preset (एकै क्लिकमा मेयर / उपमेयर सचिवालय सेट गर्नुहोस्)
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingStaffId(null);
+                          setDesignation('नगरप्रमुख (मेयर / Mayor)');
+                          setDepartment('नगरप्रमुख सचिवालय');
+                          const match = extensions.find((x) => {
+                            const txt = `${x.label} ${x.department || ''} ${x.assignedName || ''}`.toLowerCase();
+                            return /नगरप्रमुख|मेयर|mayor|प्रमुख\s*सचिवालय|sachivalaya/.test(txt) && !/उपप्रमुख|उपमेयर|deputy/.test(txt);
+                          });
+                          if (match) setPbxExtension(match.extensionNumber);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-white border border-purple-300 text-[11px] font-bold text-purple-950 hover:bg-purple-700 hover:text-white transition"
+                      >
+                        नगरप्रमुख (मेयर)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingStaffId(null);
+                          setDesignation('उपप्रमुख (उपमेयर / Deputy Mayor)');
+                          setDepartment('उपप्रमुख सचिवालय');
+                          const match = extensions.find((x) => {
+                            const txt = `${x.label} ${x.department || ''} ${x.assignedName || ''}`.toLowerCase();
+                            return /उपप्रमुख|उपमेयर|deputy|upa/.test(txt);
+                          });
+                          if (match) setPbxExtension(match.extensionNumber);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-white border border-purple-300 text-[11px] font-bold text-purple-950 hover:bg-purple-700 hover:text-white transition"
+                      >
+                        उपप्रमुख (उपमेयर)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingStaffId(null);
+                          setDesignation('प्रमुख प्रशासकीय अधिकृत (CAO)');
+                          setDepartment('प्रशासन शाखा');
+                          const match = extensions.find((x) => {
+                            const txt = `${x.label} ${x.department || ''} ${x.assignedName || ''}`.toLowerCase();
+                            return /प्रशासकीय|cao|प्रशासन|admin/.test(txt);
+                          });
+                          if (match) setPbxExtension(match.extensionNumber);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-white border border-purple-300 text-[11px] font-bold text-purple-950 hover:bg-purple-700 hover:text-white transition"
+                      >
+                        प्रमुख प्रशासकीय अधिकृत (CAO)
+                      </button>
+                    </div>
+                  </div>
+
                   {extensions.length > 0 && (
                     <div>
                       <label htmlFor="prefill-ext" className="block text-xs font-bold text-purple-950/75 mb-1">
-                        Quick Fill from Office Extension
+                        Assign Secretariat / Office Extension (PBX)
                       </label>
                       <select
                         id="prefill-ext"
-                        defaultValue=""
+                        value={pbxExtension}
                         onChange={(e) => {
                           const ext = extensions.find((x) => x.extensionNumber === e.target.value);
+                          setPbxExtension(e.target.value);
                           if (ext) {
-                            setStaffName(ext.assignedName || ext.label);
-                            setDesignation(ext.label);
-                            setDepartment(ext.department || ext.label);
-                            setPbxExtension(ext.extensionNumber);
+                            if (!staffName.trim() && ext.assignedName) setStaffName(ext.assignedName);
+                            if (!designation.trim()) setDesignation(ext.label);
+                            if (!department.trim()) setDepartment(ext.department || ext.label);
                           }
                         }}
                         className="w-full rounded-xl border border-purple-200 px-3 py-2 text-xs text-[#1e1b4b]"
                       >
-                        <option value="">-- Optional: Pick existing extension --</option>
+                        <option value="">-- Pick Secretariat / Office Extension --</option>
                         {extensions.map((ext) => (
                           <option key={ext.extensionNumber} value={ext.extensionNumber}>
                             Ext {ext.extensionNumber} — {ext.assignedName || ext.label} ({ext.department || 'General'})

@@ -8,6 +8,7 @@ import { syncOrgCalendarToKnowledgeBase } from '@/lib/googleCalendar';
 const BookAppointmentSchema = z.object({
   organizationId: z.string().trim().min(1).optional(),
   staffId: z.string().trim().optional().nullable(),
+  staffQuery: z.string().trim().max(120).optional().nullable(),
   callerName: z.string().trim().min(1, 'callerName is required').max(140),
   callerPhone: z.string().trim().max(40).optional().nullable(),
   callerEmail: z.string().trim().email().optional().nullable(),
@@ -50,6 +51,7 @@ export async function POST(req: Request) {
     const result = await bookAppointmentConflictFree({
       organizationId,
       staffId: data.staffId || null,
+      staffQuery: data.staffQuery || null,
       callerName: data.callerName,
       callerPhone: data.callerPhone || null,
       callerEmail: data.callerEmail || null,

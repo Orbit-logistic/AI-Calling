@@ -4,6 +4,7 @@ const {
   requireOrganizationMemberMock,
   isTrustedGatewayRequestMock,
   staffFindFirstMock,
+  staffFindManyMock,
   orgFindUniqueMock,
   appointmentFindManyMock,
   appointmentFindFirstMock,
@@ -23,6 +24,7 @@ const {
   requireOrganizationMemberMock: vi.fn(),
   isTrustedGatewayRequestMock: vi.fn(),
   staffFindFirstMock: vi.fn(),
+  staffFindManyMock: vi.fn(),
   orgFindUniqueMock: vi.fn(),
   appointmentFindManyMock: vi.fn(),
   appointmentFindFirstMock: vi.fn(),
@@ -69,7 +71,7 @@ vi.mock('../src/lib/email', () => ({
 
 vi.mock('../src/lib/db', () => ({
   prisma: {
-    staffMember: { findFirst: staffFindFirstMock },
+    staffMember: { findFirst: staffFindFirstMock, findMany: staffFindManyMock },
     organization: { findUnique: orgFindUniqueMock },
     appointment: {
       findMany: appointmentFindManyMock,
@@ -87,7 +89,7 @@ vi.mock('../src/lib/db', () => ({
   },
 }));
 
-import { computeCandidateSlotsForDate } from '../src/lib/schedulingService';
+import { computeCandidateSlotsForDate, getStaffAvailability } from '../src/lib/schedulingService';
 import { POST as bookPOST } from '../src/app/api/appointments/book/route';
 
 describe('Conflict-free appointment scheduling & booking API', () => {
@@ -379,5 +381,50 @@ describe('Conflict-free appointment scheduling & booking API', () => {
     const data = await res.json();
     expect(data.staff.id).toBe('staff-1');
     expect(data.appointment.calendarSyncStatus).toBe('synced');
+  });
+
+  it('resolves Nepali executive role aliases (मेयर/नगरप्रमुख vs उपमेयर/उपप्रमुख)', async () => {
+    staffFindFirstMock.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    staffFindManyMock.mockResolvedValue([
+      {
+        id: 'st-mayor',
+        name: 'Jiwan Khatri',
+        designation: 'नगरप्रमुख (मेयर / Mayor)',
+        department: 'नगरप्रमुख सचिवालय',
+        pbxExtension: '101',
+        schedules: [{ dayOfWeek: 0, startTime: '10:00', endTime: '12:00', slotMinutes: 30, isActive: true }],
+      },
+      {
+        id: 'st-deputy',
+        name: 'Ramesh Budhathoki',
+        designation: 'उपप्रमुख (उपमेयर / Deputy Mayor)',
+        department: 'उपप्रमुख सचिवालय',
+        pbxExtension: '102',
+        schedules: [{ dayOfWeek: 0, startTime: '10:00', endTime: '12:00', slotMinutes: 30, isActive: true }],
+      },
+    ]);
+    appointmentFindManyMock.mockResolvedValue([]);
+    getFreeBusyAndUpcomingMock.mockResolvedValue({
+      connected: true,
+      googleEmail: 'office@gov.np',
+      calendarId: 'primary',
+      busyIntervals: [],
+      upcomingEvents: [],
+      syncToken: null,
+    });
+
+    const mayorAvail = await getStaffAvailability({
+      organizationId: 'org-gov',
+      staffQuery: 'मेयर साहेबसँग भेट्नु छ',
+      dateYmd: '2026-12-20',
+    });
+    expect(mayorAvail.staff?.id).toBe('st-mayor');
+
+    const deputyAvail = await getStaffAvailability({
+      organizationId: 'org-gov',
+      staffQuery: 'उपमेयरको समय चाहियो',
+      dateYmd: '2026-12-20',
+    });
+    expect(deputyAvail.staff?.id).toBe('st-deputy');
   });
 });

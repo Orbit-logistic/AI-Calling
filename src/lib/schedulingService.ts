@@ -113,9 +113,61 @@ export function computeCandidateSlotsForDate(params: {
   return freeSlots.sort((a, b) => a.startIso.localeCompare(b.startIso));
 }
 
+async function resolveStaffMemberWithAliases(params: {
+  organizationId: string;
+  staffId?: string | null;
+  staffQuery?: string | null;
+}) {
+  if (params.staffId) {
+    const exact = await prisma.staffMember.findFirst({
+      where: { id: params.staffId, organizationId: params.organizationId },
+      include: { schedules: { where: { isActive: true } } },
+    });
+    if (exact) return exact;
+  }
+
+  const query = String(params.staffQuery || params.staffId || '').trim().toLowerCase();
+  if (query && prisma.staffMember?.findMany) {
+    const allStaff = await prisma.staffMember
+      .findMany({
+        where: { organizationId: params.organizationId },
+        include: { schedules: { where: { isActive: true } } },
+        orderBy: { createdAt: 'asc' },
+      })
+      .catch(() => []);
+
+    if (allStaff.length > 0) {
+      const isDeputyQuery = /उपप्रमुख|उपमेयर|deputy|upa[\s-]*pramukh/.test(query);
+      const isMayorQuery =
+        !isDeputyQuery && /नगरप्रमुख|मेयर|mayor|nagar[\s-]*pramukh/.test(query);
+      const isCaoQuery = /प्रमुख प्रशासकीय|cao|chief admin|हाकिम/.test(query);
+
+      const matched = allStaff.find((s) => {
+        const hay = `${s.name} ${s.designation} ${s.department} ${s.pbxExtension || ''}`.toLowerCase();
+        if (isDeputyQuery) return /उपप्रमुख|उपमेयर|deputy|upa[\s-]*pramukh/.test(hay);
+        if (isMayorQuery) {
+          return /नगरप्रमुख|मेयर|mayor|nagar[\s-]*pramukh/.test(hay) && !/उपप्रमुख|उपमेयर|deputy/.test(hay);
+        }
+        if (isCaoQuery) return /प्रमुख प्रशासकीय|cao|chief admin|हाकिम/.test(hay);
+        return hay.includes(query);
+      });
+      if (matched) return matched;
+    }
+  }
+
+  if (params.staffId) return null;
+
+  return prisma.staffMember.findFirst({
+    where: { organizationId: params.organizationId },
+    include: { schedules: { where: { isActive: true } } },
+    orderBy: { createdAt: 'asc' },
+  });
+}
+
 export async function getStaffAvailability(params: {
   organizationId: string;
   staffId?: string | null;
+  staffQuery?: string | null;
   dateYmd: string;
   skipPast?: boolean;
 }): Promise<{
@@ -127,20 +179,15 @@ export async function getStaffAvailability(params: {
   upcomingEvents: UpcomingGoogleEvent[];
   calendarError?: string;
 }> {
-  const { organizationId, staffId, dateYmd } = params;
+  const { organizationId, staffId, staffQuery, dateYmd } = params;
   const dayStart = new Date(`${dateYmd}T00:00:00+05:45`);
   const dayEnd = new Date(`${dateYmd}T23:59:59+05:45`);
 
-  const staff = staffId
-    ? await prisma.staffMember.findFirst({
-        where: { id: staffId, organizationId },
-        include: { schedules: { where: { isActive: true } } },
-      })
-    : await prisma.staffMember.findFirst({
-        where: { organizationId },
-        include: { schedules: { where: { isActive: true } } },
-        orderBy: { createdAt: 'asc' },
-      });
+  const staff = await resolveStaffMemberWithAliases({
+    organizationId,
+    staffId,
+    staffQuery,
+  });
 
   const [existingAppointments, cal] = await Promise.all([
     prisma.appointment.findMany({
@@ -206,6 +253,7 @@ export async function getStaffAvailability(params: {
 export async function bookAppointmentConflictFree(params: {
   organizationId: string;
   staffId?: string | null;
+  staffQuery?: string | null;
   callerName: string;
   callerPhone?: string | null;
   callerEmail?: string | null;
@@ -220,18 +268,13 @@ export async function bookAppointmentConflictFree(params: {
     throw new Error('Invalid startIso date/time.');
   }
 
-  let staff = params.staffId
-    ? await prisma.staffMember.findFirst({
-        where: { id: params.staffId, organizationId: params.organizationId },
-        include: { schedules: { where: { isActive: true } } },
-      })
-    : await prisma.staffMember.findFirst({
-        where: { organizationId: params.organizationId },
-        include: { schedules: { where: { isActive: true } } },
-        orderBy: { createdAt: 'asc' },
-      });
+  let staff = await resolveStaffMemberWithAliases({
+    organizationId: params.organizationId,
+    staffId: params.staffId,
+    staffQuery: params.staffQuery,
+  });
 
-  if (!staff && !params.staffId) {
+  if (!staff && !params.staffId && !params.staffQuery) {
     staff = await prisma.staffMember.create({
       data: {
         organizationId: params.organizationId,

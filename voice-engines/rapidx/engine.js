@@ -86,12 +86,13 @@ const TOOL_DECLARATIONS = [
   {
     name: 'get_availability',
     description:
-      'Check real-time conflict-free appointment slots from PostgreSQL schedules and Google Calendar FreeBusy for a date (YYYY-MM-DD) and optional staffId.',
+      'Check real-time conflict-free appointment slots from PostgreSQL schedules and Google Calendar FreeBusy for a date (YYYY-MM-DD) and optional staffId or executive role (e.g. "नगरप्रमुख", "उपप्रमुख", "Mayor", "Deputy Mayor").',
     parameters: {
       type: 'OBJECT',
       properties: {
         date: { type: 'STRING', description: 'Target date in YYYY-MM-DD format.' },
         staffId: { type: 'STRING', description: 'Optional StaffMember ID from the Knowledge Base.' },
+        staffQuery: { type: 'STRING', description: 'Optional executive role, title, or department e.g. नगरप्रमुख, मेयर, उपप्रमुख, उपमेयर, CAO.' },
       },
       required: ['date'],
     },
@@ -105,6 +106,7 @@ const TOOL_DECLARATIONS = [
       properties: {
         date: { type: 'STRING', description: 'Target date in YYYY-MM-DD format.' },
         staffId: { type: 'STRING', description: 'Optional StaffMember ID from the Knowledge Base.' },
+        staffQuery: { type: 'STRING', description: 'Optional executive role/department e.g. नगरप्रमुख, उपप्रमुख.' },
       },
       required: ['date'],
     },
@@ -117,6 +119,7 @@ const TOOL_DECLARATIONS = [
       type: 'OBJECT',
       properties: {
         staffId: { type: 'STRING', description: 'Optional StaffMember ID returned by get_availability.' },
+        staffQuery: { type: 'STRING', description: 'Optional executive role/title e.g. नगरप्रमुख, मेयर, उपप्रमुख.' },
         startIso: { type: 'STRING', description: 'Exact ISO 8601 slot startIso chosen from get_availability.' },
         endIso: { type: 'STRING', description: 'Optional ISO 8601 endIso.' },
         personName: { type: 'STRING', description: 'Full name of the guest, patient, student, or client.' },

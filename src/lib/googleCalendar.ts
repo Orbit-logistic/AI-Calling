@@ -381,8 +381,20 @@ export async function syncOrgCalendarToKnowledgeBase(organizationId: string): Pr
       const schedText = (s.schedules || [])
         .map((w) => `${dayNames[w.dayOfWeek] || w.dayOfWeek} ${w.startTime}-${w.endTime} (${w.slotMinutes}m)`)
         .join(', ');
+      const roleStr = `${s.name} ${s.designation} ${s.department}`.toLowerCase();
+      let aliasHint = '';
+      if ((/नगरप्रमुख|मेयर|mayor/.test(roleStr)) && !/उपप्रमुख|उपमेयर|deputy/.test(roleStr)) {
+        aliasHint =
+          ' [AI Booking Aliases: मेयर, नगरप्रमुख, Mayor, Nagar Pramukh, नगरप्रमुख सचिवालय — Caller asking for Mayor/Nagar Pramukh appointment books this StaffID]';
+      } else if (/उपप्रमुख|उपमेयर|deputy|upa.?pramukh/.test(roleStr)) {
+        aliasHint =
+          ' [AI Booking Aliases: उपमेयर, उपप्रमुख, Deputy Mayor, Upa-Pramukh, उपप्रमुख सचिवालय — Caller asking for Deputy Mayor/Upa-Pramukh appointment books this StaffID]';
+      } else if (/प्रमुख प्रशासकीय|cao|chief admin/.test(roleStr)) {
+        aliasHint =
+          ' [AI Booking Aliases: प्रमुख प्रशासकीय अधिकृत, हाकिम, CAO, Chief Admin Officer]';
+      }
       lines.push(
-        `- [StaffID: ${s.id}] ${s.name} (${s.designation}, Dept: ${s.department}${s.pbxExtension ? `, Ext: ${s.pbxExtension}` : ''}): ${schedText || 'By appointment'}`
+        `- [StaffID: ${s.id}] ${s.name} (${s.designation}, Dept: ${s.department}${s.pbxExtension ? `, Ext: ${s.pbxExtension}` : ''}): ${schedText || 'By appointment'}${aliasHint}`
       );
     }
   } else {

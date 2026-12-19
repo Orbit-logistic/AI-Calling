@@ -787,6 +787,7 @@ function startRapidXEngine(callState, greeting) {
           organizationId: String(callState.organizationId || ''),
           date: targetDate,
           ...(args?.staffId ? { staffId: String(args.staffId) } : {}),
+          ...(args?.staffQuery ? { staffQuery: String(args.staffQuery) } : {}),
         });
         const res = await fetchAppProxy(`/api/calendar/availability?${qs.toString()}`, {
           method: 'GET',
@@ -807,12 +808,14 @@ function startRapidXEngine(callState, greeting) {
       }
       if (name === 'book_appointment') {
         const resolvedStaffId = String(args?.staffId || callState.lastResolvedStaffId || '').trim() || undefined;
+        const staffQuery = String(args?.staffQuery || args?.purpose || '').trim() || undefined;
         const res = await fetchAppProxy('/api/appointments/book-from-call', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             organizationId: callState.organizationId,
             ...(resolvedStaffId ? { staffId: resolvedStaffId } : {}),
+            ...(staffQuery ? { staffQuery } : {}),
             startIso: String(args?.startIso || ''),
             ...(args?.endIso ? { endIso: String(args.endIso) } : {}),
             callerName: String(args?.callerName || args?.personName || 'Caller'),
