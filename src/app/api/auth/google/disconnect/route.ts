@@ -45,6 +45,10 @@ export async function POST() {
       });
     }
 
+    await prisma.googleIntegration?.deleteMany?.({
+      where: { organizationId },
+    }).catch(() => {});
+
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof AuthorizationError) {

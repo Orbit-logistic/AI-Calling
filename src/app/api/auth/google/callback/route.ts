@@ -49,6 +49,7 @@ export async function GET(req: NextRequest) {
     const tokenData = (await tokenRes.json()) as {
       access_token?: string;
       refresh_token?: string;
+      expires_in?: number;
       error?: string;
     };
 
@@ -66,6 +67,37 @@ export async function GET(req: NextRequest) {
       const profile = (await profileRes.json()) as { email?: string; name?: string };
       googleEmail = String(profile.email || '').trim();
       googleName = String(profile.name || '').trim();
+    }
+
+    const expiresAt = new Date(Date.now() + Math.max(300, Number(tokenData.expires_in) || 3500) * 1000);
+    const existingGoogle = await prisma.googleIntegration?.findUnique?.({
+      where: { organizationId: state.organizationId },
+      select: { refreshTokenEnc: true },
+    }).catch(() => null);
+    const refreshEnc = tokenData.refresh_token
+      ? encryptSecret(tokenData.refresh_token)
+      : existingGoogle?.refreshTokenEnc || '';
+
+    if (refreshEnc && prisma.googleIntegration?.upsert) {
+      await prisma.googleIntegration.upsert({
+        where: { organizationId: state.organizationId },
+        create: {
+          organizationId: state.organizationId,
+          userId: state.userId,
+          googleEmail: googleEmail || 'primary',
+          calendarId: 'primary',
+          accessTokenEnc: encryptSecret(tokenData.access_token),
+          refreshTokenEnc: refreshEnc,
+          tokenExpiresAt: expiresAt,
+        },
+        update: {
+          userId: state.userId,
+          ...(googleEmail ? { googleEmail } : {}),
+          accessTokenEnc: encryptSecret(tokenData.access_token),
+          ...(tokenData.refresh_token ? { refreshTokenEnc: encryptSecret(tokenData.refresh_token) } : {}),
+          tokenExpiresAt: expiresAt,
+        },
+      });
     }
 
     if (tokenData.refresh_token) {

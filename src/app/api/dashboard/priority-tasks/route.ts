@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { Prisma, TicketPriority } from '@prisma/client';
 import { AuthorizationError, getCurrentUser } from '@/lib/authorization';
 import { prisma } from '@/lib/db';
+import { createSmtpTransporter, resolveDbSmtpOverride } from '@/lib/email';
 import { getOrganizationIndustry } from '@/lib/calendar/googleCalendarService';
 import { INDUSTRY_CONFIG, resolveIndustryTypeFromRaw, type IndustryType } from '@/lib/crm/industryConfig';
 import {
@@ -206,7 +207,35 @@ export async function PATCH(req: Request) {
           events: { orderBy: { createdAt: 'desc' }, take: 5 },
         },
       });
-      return NextResponse.json({ ok: true, record: updated });
+      let emailNotified = false;
+      let whatsappQueued = false;
+      try {
+        const rule = await prisma.departmentRoutingRule?.findFirst?.({
+          where: { organizationId: user.organizationId, departmentName: toDept },
+          select: { notifyEmail: true, notifyWhatsapp: true },
+        });
+        if (rule?.notifyEmail) {
+          const { transporter, from } = createSmtpTransporter(await resolveDbSmtpOverride());
+          await transporter.sendMail({
+            from: `"Nexus AI CRM" <${from}>`,
+            to: rule.notifyEmail,
+            subject: `[Forwarded -> ${toDept}] ${existing.title}`,
+            text: `Record: ${existing.id}\nFrom Dept: ${existing.assignedDept}\nTo Dept: ${toDept}\nNote: ${body.note?.trim() || 'Forwarded via Dashboard'}\nPhone: ${existing.phone || 'N/A'}`,
+          });
+          emailNotified = true;
+        }
+        if (rule?.notifyWhatsapp) {
+          whatsappQueued = true;
+        }
+      } catch (alertErr) {
+        console.warn('[priority-tasks] Forward alert email skipped:', alertErr instanceof Error ? alertErr.message : alertErr);
+      }
+
+      return NextResponse.json({
+        ok: true,
+        record: updated,
+        notifications: { emailNotified, whatsappQueued },
+      });
     }
 
     if (!hasGranularPermission(user, 'action.resolve_close')) {

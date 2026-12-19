@@ -113,6 +113,9 @@ model Organization {
   voiceProfile             VoiceProfile?
   routingRules             DepartmentRoutingRule[]
   crmRecords               CrmRecord[]
+  staffMembers             StaffMember[]
+  appointments             Appointment[]
+  googleIntegration        GoogleIntegration?
 }
 
 model User {
@@ -1004,4 +1007,70 @@ model CrmRecordEvent {
   createdAt   DateTime  @default(now())
 
   @@index([crmRecordId])
+}
+
+model StaffMember {
+  id             String          @id @default(cuid())
+  organizationId String
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  designation    String // e.g. "Chief Admin Officer", "Senior Doctor"
+  department     String
+  pbxExtension   String?
+  schedules      StaffSchedule[]
+  appointments   Appointment[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([organizationId])
+}
+
+model StaffSchedule {
+  id          String      @id @default(cuid())
+  staffId     String
+  staff       StaffMember @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  dayOfWeek   Int // 0-6 (Sun-Sat)
+  startTime   String // "10:00"
+  endTime     String // "16:00"
+  slotMinutes Int         @default(30)
+  isActive    Boolean     @default(true)
+
+  @@index([staffId, dayOfWeek])
+}
+
+model Appointment {
+  id                 String      @id @default(cuid())
+  organizationId     String
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  staffId            String
+  staff              StaffMember @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  crmRecordId        String?
+  callerName         String
+  callerPhone        String?
+  purpose            String // Meeting / Program / OPD / Inspection
+  startAt            DateTime
+  endAt              DateTime
+  status             String      @default("confirmed") // confirmed | rescheduled | cancelled
+  source             String      @default("ai_voice") // ai_voice | manual | web
+  googleEventId      String?
+  calendarSyncStatus String      @default("pending") // pending | synced | failed
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  @@index([organizationId, startAt])
+  @@index([staffId, startAt, endAt])
+}
+
+model GoogleIntegration {
+  id              String       @id @default(cuid())
+  organizationId  String       @unique
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId          String
+  googleEmail     String
+  calendarId      String       @default("primary")
+  accessTokenEnc  String
+  refreshTokenEnc String
+  tokenExpiresAt  DateTime
+  syncToken       String?
+  updatedAt       DateTime     @updatedAt
 }

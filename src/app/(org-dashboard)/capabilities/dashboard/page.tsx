@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   PhoneCall,
@@ -21,6 +21,8 @@ import {
   Lock,
 } from 'lucide-react';
 import { ImportantTasksWidget } from '@/components/dashboard/ImportantTasksWidget';
+import { DashboardActionRow } from '@/components/dashboard/DashboardActionRow';
+import { GovernmentOpsSection } from '@/components/dashboard/GovernmentOpsSection';
 
 interface DashboardPayload {
   org?: { name: string };
@@ -90,6 +92,26 @@ function buildSparklinePoints(values: number[], width: number, height: number): 
 export default function WorkspaceDashboard() {
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [detectedIndustry, setDetectedIndustry] = useState<string>('others');
+  const [govTasks, setGovTasks] = useState<Array<{
+    id: string;
+    title: string;
+    stage: string;
+    priority: 'low' | 'medium' | 'high' | 'urgent';
+    assignedDept: string;
+    slaDueAt?: string | null;
+    isSlaBreached?: boolean;
+    isSlaDueSoon?: boolean;
+    metadataJson?: Record<string, unknown> | null;
+  }>>([]);
+
+  const handleIndustryDetected = useCallback(
+    (info: { industryType: string; tasks: typeof govTasks }) => {
+      setDetectedIndustry(info.industryType);
+      setGovTasks(info.tasks);
+    },
+    []
+  );
 
   useEffect(() => {
     fetch('/api/org/dashboard')
@@ -489,6 +511,14 @@ export default function WorkspaceDashboard() {
           </div>
         </div>
       </div>
+
+      {/* 2-Column Action Row: Dynamic Industry Category Queue + Google Calendar Schedules */}
+      <DashboardActionRow onIndustryDetected={handleIndustryDetected} />
+
+      {/* Government Mode Municipality Widgets */}
+      {detectedIndustry === 'government_services' && (
+        <GovernmentOpsSection tasks={govTasks} />
+      )}
 
       {/* Middle Analytics Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
