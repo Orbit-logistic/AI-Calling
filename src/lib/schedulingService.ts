@@ -205,7 +205,7 @@ export async function getStaffAvailability(params: {
 
 export async function bookAppointmentConflictFree(params: {
   organizationId: string;
-  staffId: string;
+  staffId?: string | null;
   callerName: string;
   callerPhone?: string | null;
   callerEmail?: string | null;
@@ -220,10 +220,38 @@ export async function bookAppointmentConflictFree(params: {
     throw new Error('Invalid startIso date/time.');
   }
 
-  const staff = await prisma.staffMember.findFirst({
-    where: { id: params.staffId, organizationId: params.organizationId },
-    include: { schedules: { where: { isActive: true } } },
-  });
+  let staff = params.staffId
+    ? await prisma.staffMember.findFirst({
+        where: { id: params.staffId, organizationId: params.organizationId },
+        include: { schedules: { where: { isActive: true } } },
+      })
+    : await prisma.staffMember.findFirst({
+        where: { organizationId: params.organizationId },
+        include: { schedules: { where: { isActive: true } } },
+        orderBy: { createdAt: 'asc' },
+      });
+
+  if (!staff && !params.staffId) {
+    staff = await prisma.staffMember.create({
+      data: {
+        organizationId: params.organizationId,
+        name: 'General Reception Desk',
+        designation: 'Duty Coordinator',
+        department: 'General Desk',
+        schedules: {
+          create: [0, 1, 2, 3, 4, 5].map((dayOfWeek) => ({
+            dayOfWeek,
+            startTime: '10:00',
+            endTime: '16:00',
+            slotMinutes: 30,
+            isActive: true,
+          })),
+        },
+      },
+      include: { schedules: { where: { isActive: true } } },
+    });
+  }
+
   if (!staff) {
     throw new Error('Staff member not found for this organization.');
   }

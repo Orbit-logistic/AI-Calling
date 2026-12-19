@@ -781,47 +781,57 @@ function startRapidXEngine(callState, greeting) {
         );
         return data;
       }
-      if (name === 'check_calendar_slots') {
-        const res = await fetchAppProxy('/api/org/calendar/slots', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            organizationId: callState.organizationId,
-            date: String(args?.date || new Date().toISOString().slice(0, 10)),
-          }),
+      if (name === 'get_availability' || name === 'check_calendar_slots') {
+        const targetDate = String(args?.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+        const qs = new URLSearchParams({
+          organizationId: String(callState.organizationId || ''),
+          date: targetDate,
+          ...(args?.staffId ? { staffId: String(args.staffId) } : {}),
+        });
+        const res = await fetchAppProxy(`/api/calendar/availability?${qs.toString()}`, {
+          method: 'GET',
         });
         const data = await res.json().catch(() => ({}));
+        if (data?.staff?.id) {
+          callState.lastResolvedStaffId = data.staff.id;
+        }
         appendCallEvent(
           callState,
           'CALENDAR_SLOTS_CHECKED',
           res.ok ? 'info' : 'warn',
           res.ok
-            ? `Checked Google Calendar slots (${(data.availableSlots || []).length} open)`
+            ? `Checked live DB+Google availability (${(data.availableSlots || []).length} open slots)`
             : `Calendar unavailable: ${data.error || res.status}`
         );
         return data;
       }
       if (name === 'book_appointment') {
-        const res = await fetchAppProxy('/api/org/calendar/book', {
+        const resolvedStaffId = String(args?.staffId || callState.lastResolvedStaffId || '').trim() || undefined;
+        const res = await fetchAppProxy('/api/appointments/book-from-call', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             organizationId: callState.organizationId,
+            ...(resolvedStaffId ? { staffId: resolvedStaffId } : {}),
             startIso: String(args?.startIso || ''),
-            personName: String(args?.personName || 'Caller'),
-            personPhone: String(args?.personPhone || callState.callerNumber || ''),
-            personEmail: String(args?.personEmail || '').trim() || undefined,
+            ...(args?.endIso ? { endIso: String(args.endIso) } : {}),
+            callerName: String(args?.callerName || args?.personName || 'Caller'),
+            callerPhone: String(args?.callerPhone || args?.personPhone || callState.callerNumber || ''),
+            ...(String(args?.callerEmail || args?.personEmail || '').trim()
+              ? { callerEmail: String(args?.callerEmail || args?.personEmail || '').trim() }
+              : {}),
             purpose: String(args?.purpose || 'Scheduled Appointment'),
+            source: 'ai_voice',
           }),
         });
         const data = await res.json().catch(() => ({}));
         appendCallEvent(
           callState,
-          'CALENDAR_BOOKED',
+          res.status === 409 ? 'CALENDAR_BOOKING_CONFLICT' : 'CALENDAR_BOOKED',
           res.ok && data.ok ? 'info' : 'warn',
           res.ok && data.ok
-            ? `Booked Google Calendar appointment for ${args?.personName || callState.callerNumber}`
-            : `Calendar booking failed: ${data.error || res.status}`
+            ? `Booked appointment (${data.appointment?.calendarSyncStatus || 'confirmed'}) for ${args?.callerName || args?.personName || callState.callerNumber}`
+            : `Calendar booking ${res.status === 409 ? 'conflict' : 'failed'}: ${data.error || res.status}`
         );
         return data;
       }
@@ -939,11 +949,12 @@ async function sendCallWebhook(payload, opts = {}) {
     return fetchAppProxy(pathname, init);
   }
 
+  const endpointPath = String(opts.endpoint || '/api/calls/route-ticket');
   let lastError = null;
   let lastRes = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const res = await fetchFn('/api/crm/route-call', {
+      const res = await fetchFn(endpointPath, {
         method: 'POST',
         headers,
         body: rawBody,
@@ -3239,6 +3250,24 @@ function startGateway() {
   controlServer.listen(SIP_CONTROL_PORT, '127.0.0.1', () => {
     console.log(`[SIP CONTROL] Outbound trigger listening on http://127.0.0.1:${SIP_CONTROL_PORT}/outbound`);
   });
+
+  // PM2 Permission-Gated Auto-Dialer Queue Poller (uses PostgreSQL FOR UPDATE SKIP LOCKED + Calendar/Quiet-Hours gates)
+  const autoDialPollMs = Number(process.env.AUTO_DIALER_POLL_MS || 60_000);
+  if (process.env.AUTO_DIALER_ENABLED !== '0' && autoDialPollMs >= 10_000) {
+    const workerId = `pm2-${process.env.pm_id || process.pid}`;
+    const tick = async () => {
+      try {
+        await fetchAppProxy('/api/outreach/auto-dial/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ workerId }),
+        });
+      } catch (err) {
+        console.warn('[AUTO-DIALER] Poll tick skipped:', err?.message || err);
+      }
+    };
+    setInterval(() => void tick(), autoDialPollMs);
+  }
 }
 
 if (require.main === module) {

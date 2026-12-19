@@ -27,6 +27,7 @@ export const GATEWAY_PROXY_PATHS = [
   '/api/appointments/book-from-call',
   '/api/crm/route-call',
   '/api/calls/route-ticket',
+  '/api/outreach/auto-dial/run',
 ] as const;
 
 export function isGatewayProxyPath(pathname: string): boolean {

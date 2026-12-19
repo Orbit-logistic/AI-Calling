@@ -116,6 +116,10 @@ model Organization {
   staffMembers             StaffMember[]
   appointments             Appointment[]
   googleIntegration        GoogleIntegration?
+  autoColdCallEnabled      Boolean                 @default(false)
+  externalSources          ExternalSource[]
+  outreachContacts         OutreachContact[]
+  coldCampaigns            ColdCampaign[]
 }
 
 model User {
@@ -1073,4 +1077,81 @@ model GoogleIntegration {
   tokenExpiresAt  DateTime
   syncToken       String?
   updatedAt       DateTime     @updatedAt
+}
+
+model ExternalSource {
+  id             String            @id @default(cuid())
+  organizationId String
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  mode           String // "webhook_push" | "pull_api" | "local_agent"
+  endpointUrl    String?
+  secretHash     String
+  industryHint   String?
+  lastSyncedAt   DateTime?
+  isActive       Boolean           @default(true)
+  contacts       OutreachContact[]
+  campaigns      ColdCampaign[]
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@index([organizationId, isActive])
+}
+
+model OutreachContact {
+  id               String          @id @default(cuid())
+  organizationId   String
+  organization     Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sourceId         String?
+  source           ExternalSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  externalRef      String?
+  fullName         String
+  phone            String
+  category         String // "no_appointment" | "payment_pending" | "emergency_followup"
+  status           String          @default("pending") // pending | missed | overdue | completed | in_progress | dialed | failed | dnc
+  dueDate          DateTime?
+  dateBucket       String // "overdue" | "due_today" | "upcoming"
+  consentStatus    String          @default("pending") // "granted" | "dnc" | "revoked" | "pending"
+  consentSource    String?
+  allowedChannels  Json?
+  consentExpiresAt DateTime?
+  targetStaffId    String?
+  targetDepartment String?
+  attempts         Int             @default(0)
+  nextRetryAt      DateTime?
+  claimedBy        String?
+  claimedAt        DateTime?
+  lastCallId       String?
+  metadataJson     Json
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([organizationId, dateBucket, consentStatus])
+  @@index([organizationId, status, nextRetryAt])
+  @@index([organizationId, phone])
+}
+
+model ColdCampaign {
+  id               String          @id @default(cuid())
+  organizationId   String
+  organization     Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sourceId         String?
+  source           ExternalSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  name             String
+  targetBuckets    Json // ["overdue", "due_today"]
+  autoDialEnabled  Boolean         @default(false)
+  requireApproval  Boolean         @default(true)
+  quietHoursJson   Json // { start: "19:00", end: "09:30", tz: "Asia/Kathmandu" }
+  maxAttempts      Int             @default(3)
+  concurrencyCap   Int             @default(2)
+  cooldownMinutes  Int             @default(120)
+  targetStaffId    String?
+  targetDepartment String?
+  language         String          @default("ne-NP")
+  pitchScript      String?
+  status           String          @default("draft") // "draft" | "active" | "paused"
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@index([organizationId, status])
 }

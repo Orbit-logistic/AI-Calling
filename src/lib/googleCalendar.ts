@@ -370,8 +370,9 @@ export async function syncOrgCalendarToKnowledgeBase(organizationId: string): Pr
   const lines: string[] = [
     `LIVE GOOGLE CALENDAR & STAFF SCHEDULE SYNC (${new Date().toISOString().slice(0, 10)})`,
     `Google Calendar Status: ${cal.connected ? `Connected (${cal.googleEmail || cal.calendarId})` : 'Not Connected (Using Local Schedules)'}`,
+    'IMPORTANT RULE FOR AI BOOKING: Never confirm any appointment slot from memory or this static text alone. Always call get_availability / check_calendar_slots for live DB + Google Calendar slots, then call book_appointment.',
     '',
-    'STAFF AVAILABILITY WINDOWS:',
+    'STAFF AVAILABILITY WINDOWS (RECURRING):',
   ];
 
   if (Array.isArray(staffList) && staffList.length > 0) {
@@ -381,14 +382,25 @@ export async function syncOrgCalendarToKnowledgeBase(organizationId: string): Pr
         .map((w) => `${dayNames[w.dayOfWeek] || w.dayOfWeek} ${w.startTime}-${w.endTime} (${w.slotMinutes}m)`)
         .join(', ');
       lines.push(
-        `- ${s.name} (${s.designation}, Dept: ${s.department}${s.pbxExtension ? `, Ext: ${s.pbxExtension}` : ''}): ${schedText || 'By appointment'}`
+        `- [StaffID: ${s.id}] ${s.name} (${s.designation}, Dept: ${s.department}${s.pbxExtension ? `, Ext: ${s.pbxExtension}` : ''}): ${schedText || 'By appointment'}`
       );
     }
   } else {
     lines.push('- No custom staff schedules configured yet.');
   }
 
-  lines.push('', 'UPCOMING GOOGLE CALENDAR EVENTS:');
+  const in7DaysMs = now.getTime() + 7 * 24 * 3600 * 1000;
+  const next7DaysEvents = cal.upcomingEvents.filter((ev) => new Date(ev.startIso).getTime() <= in7DaysMs);
+  lines.push('', `UPCOMING 7-DAY BUSY SUMMARY (${next7DaysEvents.length} calendar events):`);
+  if (next7DaysEvents.length > 0) {
+    for (const ev of next7DaysEvents.slice(0, 20)) {
+      lines.push(`- BUSY: ${ev.title} (${ev.startIso} to ${ev.endIso})`);
+    }
+  } else {
+    lines.push('- No busy Google Calendar blocks in the next 7 days.');
+  }
+
+  lines.push('', 'UPCOMING GOOGLE CALENDAR EVENTS (14 DAYS):');
   if (cal.upcomingEvents.length > 0) {
     for (const ev of cal.upcomingEvents) {
       lines.push(`- ${ev.title}: ${ev.startIso} to ${ev.endIso}${ev.location ? ` @ ${ev.location}` : ''}`);

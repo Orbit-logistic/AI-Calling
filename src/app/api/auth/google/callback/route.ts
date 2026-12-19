@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { encryptSecret } from '@/lib/encryption';
 import { saveGoogleCalendarConfig } from '@/lib/calendar/googleCalendarService';
+import { syncOrgCalendarToKnowledgeBase } from '@/lib/googleCalendar';
 import {
   resolveGoogleOAuthCredentials,
   verifyGoogleOAuthState,
@@ -147,6 +148,8 @@ export async function GET(req: NextRequest) {
         },
       });
     }
+
+    await syncOrgCalendarToKnowledgeBase(state.organizationId).catch(() => {});
 
     fallbackTarget.searchParams.set('googleConnected', '1');
     if (googleEmail) fallbackTarget.searchParams.set('googleEmail', googleEmail);

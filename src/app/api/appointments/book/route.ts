@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { AuthorizationError, requireOrganizationMember } from '@/lib/authorization';
 import { GATEWAY_TOKEN_HEADER, isTrustedGatewayRequest } from '@/lib/internal-gateway-auth';
 import { BookingConflictError, bookAppointmentConflictFree } from '@/lib/schedulingService';
+import { syncOrgCalendarToKnowledgeBase } from '@/lib/googleCalendar';
 
 const BookAppointmentSchema = z.object({
   organizationId: z.string().trim().min(1).optional(),
-  staffId: z.string().trim().min(1, 'staffId is required'),
+  staffId: z.string().trim().optional().nullable(),
   callerName: z.string().trim().min(1, 'callerName is required').max(140),
   callerPhone: z.string().trim().max(40).optional().nullable(),
   callerEmail: z.string().trim().email().optional().nullable(),
@@ -48,7 +49,7 @@ export async function POST(req: Request) {
 
     const result = await bookAppointmentConflictFree({
       organizationId,
-      staffId: data.staffId,
+      staffId: data.staffId || null,
       callerName: data.callerName,
       callerPhone: data.callerPhone || null,
       callerEmail: data.callerEmail || null,
@@ -58,6 +59,8 @@ export async function POST(req: Request) {
       crmRecordId: data.crmRecordId || null,
       source: trustedGateway ? 'ai_voice' : data.source || 'manual',
     });
+
+    await syncOrgCalendarToKnowledgeBase(organizationId).catch(() => {});
 
     return NextResponse.json({ ok: true, ...result }, { status: 201 });
   } catch (error) {

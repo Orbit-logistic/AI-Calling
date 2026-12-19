@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/Button';
 import { ClientModuleGate } from '@/components/layout/ClientModuleGate';
+import { OutreachConnectorsPanel } from '@/components/outreach/OutreachConnectorsPanel';
 
 interface CampaignItem {
   id: string;
@@ -583,6 +584,8 @@ export default function AiColdCallingPage() {
           )}
         </div>
       </div>
+
+      <OutreachConnectorsPanel />
 
       {!activeCampaign ? (
         <div className="crystal-glass-box rounded-3xl p-12 text-center space-y-4">

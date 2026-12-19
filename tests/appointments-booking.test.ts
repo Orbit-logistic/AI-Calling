@@ -59,6 +59,7 @@ vi.mock('../src/lib/internal-gateway-auth', () => ({
 vi.mock('../src/lib/googleCalendar', () => ({
   getFreeBusyAndUpcoming: getFreeBusyAndUpcomingMock,
   createCalendarEvent: createCalendarEventMock,
+  syncOrgCalendarToKnowledgeBase: vi.fn().mockResolvedValue({ synced: true, eventCount: 1 }),
 }));
 
 vi.mock('../src/lib/email', () => ({
@@ -326,5 +327,57 @@ describe('Conflict-free appointment scheduling & booking API', () => {
         subject: expect.stringContaining('Revenue Tax Consultation'),
       })
     );
+  });
+
+  it('auto-resolves default staff member on live voice booking without explicit staffId', async () => {
+    isTrustedGatewayRequestMock.mockResolvedValue(true);
+    getFreeBusyAndUpcomingMock.mockResolvedValue({
+      connected: true,
+      googleEmail: 'office@nexusaicall.com',
+      calendarId: 'primary',
+      busyIntervals: [],
+      upcomingEvents: [],
+      syncToken: null,
+    });
+    appointmentFindFirstMock.mockResolvedValue(null);
+    crmRecordCreateMock.mockResolvedValue({ id: 'crm-rec-voice' });
+    appointmentCreateMock.mockResolvedValue({
+      id: 'appt-voice-1',
+      organizationId: 'org-1',
+      staffId: 'staff-1',
+      crmRecordId: 'crm-rec-voice',
+      callerName: 'Sita Rana',
+      purpose: 'Voice OPD Inquiry',
+      calendarSyncStatus: 'pending',
+    });
+    createCalendarEventMock.mockResolvedValue({ ok: true, googleEventId: 'gcal-v1' });
+    appointmentUpdateMock.mockResolvedValue({
+      id: 'appt-voice-1',
+      googleEventId: 'gcal-v1',
+      calendarSyncStatus: 'synced',
+    });
+    routingRuleFindFirstMock.mockResolvedValue(null);
+
+    const res = await bookPOST(
+      new Request('http://localhost/api/appointments/book-from-call', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-nexus-gateway-token': 'valid-gateway-hmac',
+        },
+        body: JSON.stringify({
+          organizationId: 'org-1',
+          callerName: 'Sita Rana',
+          callerPhone: '+9779801112233',
+          purpose: 'Voice OPD Inquiry',
+          startIso: '2026-12-20T11:30:00+05:45',
+        }),
+      })
+    );
+
+    expect(res.status).toBe(201);
+    const data = await res.json();
+    expect(data.staff.id).toBe('staff-1');
+    expect(data.appointment.calendarSyncStatus).toBe('synced');
   });
 });

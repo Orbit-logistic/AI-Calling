@@ -84,6 +84,19 @@ const TOOL_DECLARATIONS = [
     },
   },
   {
+    name: 'get_availability',
+    description:
+      'Check real-time conflict-free appointment slots from PostgreSQL schedules and Google Calendar FreeBusy for a date (YYYY-MM-DD) and optional staffId.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        date: { type: 'STRING', description: 'Target date in YYYY-MM-DD format.' },
+        staffId: { type: 'STRING', description: 'Optional StaffMember ID from the Knowledge Base.' },
+      },
+      required: ['date'],
+    },
+  },
+  {
     name: 'check_calendar_slots',
     description:
       'Check real-time available appointment/visit/booking slots on the organization Google Calendar for a given date (YYYY-MM-DD).',
@@ -91,6 +104,7 @@ const TOOL_DECLARATIONS = [
       type: 'OBJECT',
       properties: {
         date: { type: 'STRING', description: 'Target date in YYYY-MM-DD format.' },
+        staffId: { type: 'STRING', description: 'Optional StaffMember ID from the Knowledge Base.' },
       },
       required: ['date'],
     },
@@ -98,11 +112,13 @@ const TOOL_DECLARATIONS = [
   {
     name: 'book_appointment',
     description:
-      'Book a confirmed appointment, visit, table, test drive, or service slot on the organization Google Calendar and sync to CRM.',
+      'Book a confirmed conflict-free appointment using PostgreSQL transaction locking, Google Calendar event creation, CRM record logging, and department email/WhatsApp confirmation.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        startIso: { type: 'STRING', description: 'Exact ISO 8601 slot timestamp chosen from check_calendar_slots.' },
+        staffId: { type: 'STRING', description: 'Optional StaffMember ID returned by get_availability.' },
+        startIso: { type: 'STRING', description: 'Exact ISO 8601 slot startIso chosen from get_availability.' },
+        endIso: { type: 'STRING', description: 'Optional ISO 8601 endIso.' },
         personName: { type: 'STRING', description: 'Full name of the guest, patient, student, or client.' },
         personPhone: { type: 'STRING', description: 'Mobile number of the person booking.' },
         personEmail: { type: 'STRING', description: 'Optional email address for calendar invite.' },
@@ -164,7 +180,7 @@ function buildSystemInstruction({ organizationName, knowledgeContext, direction 
     "Whenever the caller asks about today's notices, announcements, schedules, rules or updates, check the URGENT ACTIVE NOTICE BOARD first and answer from it exactly.",
     'CALL CONTROL: Where any instruction below says to append [TRANSFER:<ext>], do NOT say the tag. Instead say one short handoff sentence and call the transfer_call tool with that extension. When the conversation is finished and you have said goodbye, call the end_call tool.',
     'DOCUMENT VERIFICATION & DELIVERY: If a caller asks for personal reports, certificates, statements, receipts, or files, NEVER disclose confidential details before verification. First ask/confirm their mobile number or email, call send_otp, ask them to speak the 6-digit OTP they received, and then call verify_otp_and_send_docs. Only after verify_otp_and_send_docs returns verified=true may you read the verifiedReports returned for that caller and confirm WhatsApp/Email delivery.',
-    'CALENDAR BOOKING: When a caller asks to book an appointment, visit, demo, table, or service slot, first ask for their preferred date, call check_calendar_slots, offer open times, collect their name and mobile number, and call book_appointment. If Google Calendar is not connected yet, politely inform them and offer a human callback.',
+    'CALENDAR BOOKING: When a caller asks to book an appointment, visit, demo, table, or service slot, first ask for their preferred date, call get_availability (or check_calendar_slots), speak only open times returned by the tool, collect their name and mobile number, and call book_appointment. If a slot conflict (409) is returned, offer the alternativeSlots returned by the tool.',
     knowledgeContext || '',
   ]
     .filter(Boolean)
@@ -512,6 +528,7 @@ class RapidXSession extends EventEmitter {
       } else if (
         (call.name === 'send_otp' ||
           call.name === 'verify_otp_and_send_docs' ||
+          call.name === 'get_availability' ||
           call.name === 'check_calendar_slots' ||
           call.name === 'book_appointment') &&
         typeof this.onToolCall === 'function'
