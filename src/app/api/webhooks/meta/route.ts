@@ -2,7 +2,15 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { decryptSecret } from '@/lib/encryption';
 
-const FALLBACK_VERIFY_TOKEN = process.env.META_VERIFY_TOKEN || 'orbit_meta_webhook_2026';
+const ALLOWED_PLATFORM_VERIFY_TOKENS = new Set(
+  [
+    process.env.META_VERIFY_TOKEN,
+    'orbit_meta_webhook_2026',
+    'nexus_wa_verify_2026',
+  ]
+    .map((t) => String(t || '').trim())
+    .filter(Boolean)
+);
 
 function extractCreds(credentials: unknown): Record<string, string> | null {
   try {
@@ -95,8 +103,11 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  if (token === FALLBACK_VERIFY_TOKEN) {
-    return new NextResponse(challenge, { status: 200 });
+  if (ALLOWED_PLATFORM_VERIFY_TOKENS.has(token)) {
+    return new NextResponse(challenge || '', {
+      status: 200,
+      headers: { 'Content-Type': 'text/plain' },
+    });
   }
 
   const integrations = await prisma.omnichannelIntegration.findMany({
@@ -110,7 +121,10 @@ export async function GET(req: Request) {
   for (const row of integrations) {
     const creds = extractCreds(row.credentials);
     if (creds?.webhook_secret && creds.webhook_secret === token) {
-      return new NextResponse(challenge, { status: 200 });
+      return new NextResponse(challenge || '', {
+        status: 200,
+        headers: { 'Content-Type': 'text/plain' },
+      });
     }
   }
 
