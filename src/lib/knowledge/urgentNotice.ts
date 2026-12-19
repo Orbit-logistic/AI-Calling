@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db';
 import { scrapeWebsiteToKnowledge } from '@/lib/knowledge/webScraper';
 
 export const URGENT_NOTICE_PREFIX = '[URGENT_NOTICE]';
+export const URGENT_NOTICE_TTL_MS = 24 * 60 * 60 * 1000;
 export const FILE_DOC_PREFIX = '[FILE]';
 export const WEB_DOC_PREFIX = '[WEB]';
 export const QA_DOC_PREFIX = '[QA]';
@@ -16,7 +17,34 @@ export interface ParsedUrgentNotice {
   attachmentName: string | null;
   attachmentExcerpt: string | null;
   updatedAt: string;
+  expiresAt: string;
   rawContent: string;
+}
+
+export function isUrgentNoticeExpired(
+  updatedAt: Date | string,
+  now: Date = new Date()
+): boolean {
+  const ts = new Date(updatedAt).getTime();
+  if (Number.isNaN(ts)) return false;
+  return now.getTime() - ts >= URGENT_NOTICE_TTL_MS;
+}
+
+export async function purgeExpiredUrgentNotices(
+  organizationId: string,
+  now: Date = new Date()
+): Promise<number> {
+  const cutoff = new Date(now.getTime() - URGENT_NOTICE_TTL_MS);
+  const res = await prisma.knowledgeBase
+    ?.deleteMany?.({
+      where: {
+        organizationId,
+        name: { startsWith: URGENT_NOTICE_PREFIX },
+        updatedAt: { lt: cutoff },
+      },
+    })
+    .catch(() => ({ count: 0 }));
+  return res?.count || 0;
 }
 
 export interface KnowledgeDocSummary {
@@ -252,6 +280,7 @@ export function parseUrgentNoticeRecord(record: {
     attachmentName: attachNameMatch ? attachNameMatch[1].trim() : null,
     attachmentExcerpt: attachDetailMatch ? attachDetailMatch[1].trim() : null,
     updatedAt: record.updatedAt.toISOString(),
+    expiresAt: new Date(record.updatedAt.getTime() + URGENT_NOTICE_TTL_MS).toISOString(),
     rawContent: raw,
   };
 }
@@ -302,6 +331,8 @@ export async function buildOrganizationKnowledgeContext(organizationId: string):
   urgentNotices: ParsedUrgentNotice[];
   allDocsCount: number;
 }> {
+  await purgeExpiredUrgentNotices(organizationId);
+
   const rows = await prisma.knowledgeBase.findMany({
     where: { organizationId },
     orderBy: { updatedAt: 'desc' },
@@ -354,7 +385,9 @@ export async function buildOrganizationKnowledgeContext(organizationId: string):
     }
   }
 
-  const urgentRows = rows.filter((r) => r.name.startsWith(URGENT_NOTICE_PREFIX));
+  const urgentRows = rows.filter(
+    (r) => r.name.startsWith(URGENT_NOTICE_PREFIX) && !isUrgentNoticeExpired(r.updatedAt)
+  );
   const regularRows = rows.filter((r) => !r.name.startsWith(URGENT_NOTICE_PREFIX));
 
   const parts: string[] = [];

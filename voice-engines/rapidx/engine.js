@@ -523,6 +523,18 @@ class RapidXSession extends EventEmitter {
     for (const call of calls) {
       const args = call.args || {};
       if (call.name === 'transfer_call' && args.extension) {
+        if (this.callState?.routing?.isOfficeOpen === false) {
+          responses.push({
+            id: call.id,
+            name: call.name,
+            response: {
+              ok: false,
+              error:
+                'Transfer denied: The office is CLOSED or on a HOLIDAY today. Tell the caller politely that live transfers to staff or extensions are unavailable today, and offer to answer from the Knowledge Base or book an appointment for when the office reopens.',
+            },
+          });
+          continue;
+        }
         this.pendingAction = { type: 'transfer', target: String(args.extension) };
         responses.push({ id: call.id, name: call.name, response: { result: 'transfer started' } });
       } else if (call.name === 'end_call') {

@@ -388,8 +388,13 @@ export default function KnowledgeBasePage() {
             </div>
 
             {noticeUpdatedAt && (
-              <div className="text-[11px] font-bold text-purple-800 bg-white/80 border border-purple-200 rounded-xl px-3 py-1.5 shrink-0">
-                Last Synced: {new Date(noticeUpdatedAt).toLocaleString()}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <span className="text-[11px] font-bold text-amber-900 bg-amber-100/90 border border-amber-300 rounded-xl px-2.5 py-1">
+                  Auto-deletes after 24h
+                </span>
+                <div className="text-[11px] font-bold text-purple-800 bg-white/80 border border-purple-200 rounded-xl px-3 py-1.5">
+                  Last Synced: {new Date(noticeUpdatedAt).toLocaleString()}
+                </div>
               </div>
             )}
           </div>

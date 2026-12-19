@@ -8,7 +8,9 @@ import {
   classifyKnowledgeDoc,
   extractReadableFileText,
   FILE_DOC_PREFIX,
+  isUrgentNoticeExpired,
   parseUrgentNoticeRecord,
+  purgeExpiredUrgentNotices,
   QA_DOC_PREFIX,
   URGENT_NOTICE_PREFIX,
   WEB_DOC_PREFIX,
@@ -31,6 +33,8 @@ async function getKnowledgeBaseHandler() {
     return NextResponse.json({ error: 'Organization access required' }, { status: 403 });
   }
 
+  await purgeExpiredUrgentNotices(organizationId);
+
   const [items, voiceSettings] = await Promise.all([
     prisma.knowledgeBase.findMany({
       where: { organizationId },
@@ -50,7 +54,9 @@ async function getKnowledgeBaseHandler() {
     }),
   ]);
 
-  const urgentRow = items.find((item) => item.name.startsWith(URGENT_NOTICE_PREFIX));
+  const urgentRow = items.find(
+    (item) => item.name.startsWith(URGENT_NOTICE_PREFIX) && !isUrgentNoticeExpired(item.updatedAt)
+  );
   const urgentNotice = urgentRow ? parseUrgentNoticeRecord(urgentRow) : null;
   const officeHoursRow = items.find((item) => item.name.startsWith(OFFICE_HOURS_PREFIX));
   const calendarRow = items.find((item) => item.name.startsWith(CALENDAR_EVENTS_PREFIX));

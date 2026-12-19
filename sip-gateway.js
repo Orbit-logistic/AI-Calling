@@ -716,7 +716,33 @@ function sendRtpPayload(callState, payload) {
   callState.rtpSeq += 1;
   callState.rtpTimestamp += payload.length;
   callState.rtpPacketsOut = (callState.rtpPacketsOut || 0) + 1;
-  callState.rtpSocket.send(Buffer.concat([rtpHeader, payload]), callState.remoteRtpPort, callState.remoteRtpIp, () => {});
+  const packet = Buffer.concat([rtpHeader, payload]);
+  callState.rtpSocket.send(packet, callState.remoteRtpPort, callState.remoteRtpIp, () => {});
+
+  // 3-Way Calling Dual-Audio Mirror: forward AI outbound audio to Supervisor SIP leg too
+  if (
+    callState.supervisorRtpSocket &&
+    callState.supervisorRtpIp &&
+    callState.supervisorRtpPort &&
+    (callState.interceptMode === 'LISTEN' ||
+      callState.interceptMode === 'WHISPER' ||
+      callState.interceptMode === 'BARGE')
+  ) {
+    const supHdr = Buffer.alloc(12);
+    supHdr[0] = 0x80;
+    supHdr[1] = callState.codecPayloadType === 8 ? 8 : 0;
+    callState.supSeq = ((callState.supSeq || 0) + 1) & 0xffff;
+    callState.supTimestamp = ((callState.supTimestamp || 0) + payload.length) >>> 0;
+    supHdr.writeUInt16BE(callState.supSeq, 2);
+    supHdr.writeUInt32BE(callState.supTimestamp, 4);
+    supHdr.writeUInt32BE((callState.ssrc ^ 0x11111111) >>> 0, 8);
+    callState.supervisorRtpSocket.send(
+      Buffer.concat([supHdr, payload]),
+      callState.supervisorRtpPort,
+      callState.supervisorRtpIp,
+      () => {}
+    );
+  }
 }
 
 // ---------------------------------------------------------
@@ -728,6 +754,10 @@ function startRapidXEngine(callState, greeting) {
     config: callState.realtimeConfig || undefined,
     sendFrame: (payload) => sendRtpPayload(callState, payload),
     onTransfer: (target) => {
+      if (callState.routing?.isOfficeOpen === false) {
+        appendCallEvent(callState, 'TRANSFER_BLOCKED_CLOSED', 'warn', `Blocked transfer to Ext ${target} because office is closed/holiday.`);
+        return;
+      }
       const ext = resolveTargetExtensionNumber(target, callState.routing?.extensions || []) || target;
       console.log(`[SIP] AI initiated call transfer to extension: ${ext}`);
       appendCallEvent(callState, 'SIP_REFER', 'info', `AI initiated transfer to Ext ${ext}`);
@@ -1158,9 +1188,13 @@ async function handleCallerUtterance(callState, pcmChunks) {
     }
 
     if (transferMatch) {
-      const targetExt = transferMatch[1].trim();
-      console.log(`[SIP] AI initiated call transfer to extension: ${targetExt}`);
-      sendSipRefer(callState, targetExt);
+      if (callState.routing?.isOfficeOpen === false) {
+        appendCallEvent(callState, 'TRANSFER_BLOCKED_CLOSED', 'warn', `Blocked Cascade transfer (${transferMatch[1].trim()}) while office is closed.`);
+      } else {
+        const targetExt = transferMatch[1].trim();
+        console.log(`[SIP] AI initiated call transfer to extension: ${targetExt}`);
+        sendSipRefer(callState, targetExt);
+      }
     }
   } catch (err) {
     console.error(`[CALL ${callState.callId}] Turn error:`, err.message);
@@ -1298,7 +1332,7 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
       prismaClient.knowledgeBase.findMany({
         where: { organizationId: matched.organizationId },
         orderBy: { updatedAt: 'desc' },
-        select: { name: true, content: true },
+        select: { id: true, name: true, content: true, updatedAt: true },
       }),
       prismaClient.aIAgent.findFirst({
         where: { organizationId: matched.organizationId },
@@ -1348,7 +1382,23 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
       recpCfg.defaultTransferExt
         ? `Ext ${recpCfg.defaultTransferExt}`
         : primaryAgent?.fallbackTarget || 'Voicemail';
-    const urgentKbs = kbs.filter((k) => String(k.name || '').startsWith('[URGENT_NOTICE]'));
+    const URGENT_NOTICE_TTL_MS = 24 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const expiredUrgentIds = [];
+    const urgentKbs = kbs.filter((k) => {
+      if (!String(k.name || '').startsWith('[URGENT_NOTICE]')) return false;
+      const updatedMs = k.updatedAt ? new Date(k.updatedAt).getTime() : nowMs;
+      if (!Number.isNaN(updatedMs) && nowMs - updatedMs >= URGENT_NOTICE_TTL_MS) {
+        if (k.id) expiredUrgentIds.push(k.id);
+        return false;
+      }
+      return true;
+    });
+    if (expiredUrgentIds.length > 0 && prismaClient.knowledgeBase?.deleteMany) {
+      void prismaClient.knowledgeBase
+        .deleteMany({ where: { id: { in: expiredUrgentIds } } })
+        .catch(() => {});
+    }
     const officeHourKbs = kbs.filter((k) => String(k.name || '').startsWith('[OFFICE_HOURS]'));
     const calendarKbs = kbs.filter((k) => String(k.name || '').startsWith('[OFFICE_CALENDAR]'));
     const regularKbs = kbs.filter((k) => {
@@ -1421,12 +1471,17 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
       return 'Client';
     })();
     const fallbackExt = resolveTargetExtensionNumber(effectiveFallback, extensions);
-    const routingRulePart = `CALL ROUTING & ESCALATION POLICY:
+    const routingRulePart = bhStatus.isOpen
+      ? `CALL ROUTING & ESCALATION POLICY:
 - Sector Persona: Address and refer to callers as "${sectorRecipient}" (Sector: ${rawSector || sectorRecipient}).
 - Opening Greeting Rule: When the office is OPEN, speak the exact configured greeting verbatim ("${cleanGreetingForPrompt || 'configured greeting'}") and never invent a different welcome. When the office is CLOSED or on a HOLIDAY, state the closure/holiday reason directly and ask what information the caller needs from the Knowledge Base.
-- AI Confidence Threshold: ${Math.round(((primaryAgent?.confidenceThreshold ?? 0.8)) * 100)}%. Primary Language: ${recpCfg.language || 'ne-NP'}. If unsure or caller needs human help, transfer to fallback: ${effectiveFallback}${fallbackExt ? ` (append [TRANSFER:${fallbackExt}])` : ''}.`;
+- AI Confidence Threshold: ${Math.round(((primaryAgent?.confidenceThreshold ?? 0.8)) * 100)}%. Primary Language: ${recpCfg.language || 'ne-NP'}. If unsure or caller needs human help, transfer to fallback: ${effectiveFallback}${fallbackExt ? ` (append [TRANSFER:${fallbackExt}])` : ''}.`
+      : `CLOSED / HOLIDAY NO-TRANSFER POLICY:
+- Status Today: OFFICE IS CLOSED (${bhStatus.reason}${bhStatus.holidayName ? `: ${bhStatus.holidayName}` : ''}).
+- CRITICAL RULE: Because the office is CLOSED or on a HOLIDAY today, NO staff or officers are available in office right now and calls CANNOT be transferred to any extension or department. NEVER call transfer_call or output [TRANSFER:<ext>].
+- Clearly tell the caller that live transfers are not available today because the office is closed, answer their inquiry from the Knowledge Base, or offer to book an appointment for the next working day.`;
     const extPart =
-      extensions.length > 0
+      bhStatus.isOpen && extensions.length > 0
         ? 'OFFICE EXTENSIONS FOR HUMAN TRANSFER (append [TRANSFER:<ext>] when caller asks for a department or staff):\n' +
           extensions
             .map((e) => `- Ext ${e.extensionNumber}: ${e.label}${e.assignedName ? ` (${e.assignedName})` : ''} [${e.status}]`)
@@ -1440,6 +1495,7 @@ async function resolveTrunkForCall(extension, toUser, remoteIp, prismaClient = p
       trunk: matched,
       agentGreeting: cleanGreetingForPrompt,
       routing: {
+        isOfficeOpen: bhStatus.isOpen,
         businessHours: matched.organization?.businessHours || null,
         calendarKbContent,
         officeSchedule,
