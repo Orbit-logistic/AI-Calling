@@ -4,35 +4,34 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Clock, Mail, MapPin, MessageCircle, Phone, Send, X } from 'lucide-react';
 
-const WHATSAPP_NUMBER = '9779840077623';
-
 export function NexusCopyrightFooter({
   variant = 'public',
 }: {
   variant?: 'public' | 'dashboard';
 }) {
   const [showContactModal, setShowContactModal] = useState(false);
-  const [showWhatsappModal, setShowWhatsappModal] = useState(false);
+  const [showInquiryModal, setShowInquiryModal] = useState(false);
 
   const [waName, setWaName] = useState('');
   const [waPhone, setWaPhone] = useState('');
   const [waCompany, setWaCompany] = useState('');
   const [waMessage, setWaMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [inquirySent, setInquirySent] = useState(false);
 
   useEffect(() => {
-    if (!showContactModal && !showWhatsappModal) return;
+    if (!showContactModal && !showInquiryModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShowContactModal(false);
-        setShowWhatsappModal(false);
+        setShowInquiryModal(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showContactModal, showWhatsappModal]);
+  }, [showContactModal, showInquiryModal]);
 
-  const handleWhatsappSubmit = async (e: React.FormEvent) => {
+  const handleInquirySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!waName.trim() || !waPhone.trim()) return;
     setSubmitting(true);
@@ -43,26 +42,14 @@ export function NexusCopyrightFooter({
         body: JSON.stringify({
           visitorName: waName.trim(),
           visitorContact: waPhone.trim(),
-          message: `[WhatsApp Form] Company: ${waCompany.trim() || 'N/A'} | Inquiry: ${waMessage.trim() || 'General inquiry'}`,
+          message: `[Direct Contact Form] Company: ${waCompany.trim() || 'N/A'} | Inquiry: ${waMessage.trim() || 'General inquiry'}`,
         }),
       }).catch(() => {});
+      setInquirySent(true);
     } finally {
       setSubmitting(false);
     }
 
-    const formattedText = [
-      `Namaste Nexus AI Team,`,
-      `Name: ${waName.trim()}`,
-      `Phone: ${waPhone.trim()}`,
-      waCompany.trim() ? `Organization: ${waCompany.trim()}` : '',
-      waMessage.trim() ? `Message: ${waMessage.trim()}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(formattedText)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
-    setShowWhatsappModal(false);
     setWaName('');
     setWaPhone('');
     setWaCompany('');
@@ -125,17 +112,6 @@ export function NexusCopyrightFooter({
             >
               Contact
             </button>
-            <span className="text-purple-400" aria-hidden="true">
-              /
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowWhatsappModal(true)}
-              className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 font-bold underline-offset-4 hover:underline transition-colors cursor-pointer"
-            >
-              <MessageCircle className="w-3.5 h-3.5" />
-              <span>WhatsApp</span>
-            </button>
           </div>
 
           <div className="text-purple-950/75 dark:text-purple-200/80">
@@ -179,10 +155,8 @@ export function NexusCopyrightFooter({
               <div className="flex items-center gap-3 p-3 rounded-2xl bg-purple-50/75 border border-purple-100">
                 <Phone className="w-4 h-4 text-purple-700 shrink-0" />
                 <div>
-                  <div className="text-[11px] uppercase font-bold text-purple-700">Phone / WhatsApp</div>
-                  <a href="tel:+9779840077623" className="text-sm font-black text-[#1e1b4b] hover:underline">
-                    +977 9840077623
-                  </a>
+                  <div className="text-[11px] uppercase font-bold text-purple-700">Official Support Desk</div>
+                  <div className="text-sm font-black text-[#1e1b4b]">Nexus AI Call</div>
                 </div>
               </div>
               <div className="flex items-center gap-3 p-3 rounded-2xl bg-purple-50/75 border border-purple-100">
@@ -215,12 +189,13 @@ export function NexusCopyrightFooter({
                 type="button"
                 onClick={() => {
                   setShowContactModal(false);
-                  setShowWhatsappModal(true);
+                  setInquirySent(false);
+                  setShowInquiryModal(true);
                 }}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition"
+                className="flex-1 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition"
               >
                 <MessageCircle className="w-4 h-4" />
-                <span>Message on WhatsApp</span>
+                <span>Message Nexus AI Call</span>
               </button>
               <button
                 type="button"
@@ -234,45 +209,60 @@ export function NexusCopyrightFooter({
         </div>
       )}
 
-      {/* WhatsApp Details Form Modal */}
-      {showWhatsappModal && (
+      {/* Direct Nexus AI Inquiry Modal */}
+      {showInquiryModal && (
         <div
           className="fixed inset-0 z-[160] flex items-center justify-center p-4 bg-purple-950/50 backdrop-blur-sm"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !submitting) setShowWhatsappModal(false);
+            if (e.target === e.currentTarget && !submitting) setShowInquiryModal(false);
           }}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="footer-whatsapp-title"
-            className="w-full max-w-md rounded-3xl bg-white border border-emerald-200 shadow-2xl p-6 space-y-4 text-[#1e1b4b] max-h-[90dvh] overflow-y-auto"
+            className="w-full max-w-md rounded-3xl bg-white border border-indigo-200 shadow-2xl p-6 space-y-4 text-[#1e1b4b] max-h-[90dvh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                <span className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
                   <MessageCircle className="w-4 h-4" />
                 </span>
                 <div>
                   <h3 id="footer-whatsapp-title" className="text-base font-black">
-                    WhatsApp Quick Inquiry
+                    Nexus AI Call — Direct Inquiry
                   </h3>
                   <p className="text-[11px] font-medium text-slate-600">
-                    Fill your details to chat directly on WhatsApp (+977 9840077623).
+                    Send your details directly to Nexus AI Call. Our team will respond promptly.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                aria-label="Close WhatsApp form"
-                onClick={() => setShowWhatsappModal(false)}
+                aria-label="Close inquiry form"
+                onClick={() => setShowInquiryModal(false)}
                 className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-700"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleWhatsappSubmit} className="space-y-3">
+            {inquirySent ? (
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-center space-y-2">
+                <div className="text-sm font-black text-emerald-800">Message Sent to Nexus AI Call!</div>
+                <p className="text-xs text-emerald-700">
+                  Your inquiry has been received in our Nexus AI Call inbox. Thank you!
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowInquiryModal(false)}
+                  className="mt-2 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+            <form onSubmit={handleInquirySubmit} className="space-y-3">
               <div>
                 <label htmlFor="wa-form-name" className="block text-xs font-bold text-slate-700 mb-1">
                   Full Name *
@@ -330,12 +320,13 @@ export function NexusCopyrightFooter({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition"
+                className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition"
               >
                 <Send className="w-4 h-4" />
-                <span>{submitting ? 'Opening WhatsApp...' : 'Continue to WhatsApp'}</span>
+                <span>{submitting ? 'Sending...' : 'Send to Nexus AI Call'}</span>
               </button>
             </form>
+            )}
           </div>
         </div>
       )}

@@ -14,10 +14,13 @@ import {
   Copy,
   Check,
   Sparkles,
+  Globe,
 } from 'lucide-react';
 import { OMNICHANNEL_CREDENTIAL_FIELDS } from '@/lib/omnichannel-credentials';
 import type { OmnichannelProvider } from '@/lib/omnichannel-credentials';
 import { Icons } from './OmnichannelAdminClient';
+
+type ChannelKey = OmnichannelProvider | 'WEB_CHAT';
 
 interface IntegrationRecord {
   provider: OmnichannelProvider;
@@ -44,7 +47,7 @@ interface PlatformConversation {
 }
 
 const PROVIDERS: Array<{
-  id: OmnichannelProvider;
+  id: ChannelKey;
   name: string;
   icon: (props: React.SVGProps<SVGSVGElement>) => React.ReactNode;
   color: string;
@@ -56,10 +59,11 @@ const PROVIDERS: Array<{
   { id: 'TIKTOK', name: 'TikTok Shop & DMs', icon: Icons.TikTok, color: 'text-slate-900', webhookPath: '/api/webhooks/tiktok?orgId=nexus-ai-official' },
   { id: 'TELEGRAM', name: 'Telegram Bot', icon: Icons.Telegram, color: 'text-sky-600', webhookPath: '/api/webhooks/telegram?orgId=nexus-ai-official' },
   { id: 'CUSTOM_WEBHOOK', name: 'Custom Webhook', icon: Webhook, color: 'text-indigo-600', webhookPath: '/api/webhooks/custom?orgId=nexus-ai-official' },
+  { id: 'WEB_CHAT', name: 'Website Chat (Widget)', icon: Globe, color: 'text-violet-600', webhookPath: '/api/public/concierge' },
 ];
 
 export default function NexusOfficialOmnichannelPanel() {
-  const [selectedProvider, setSelectedProvider] = useState<OmnichannelProvider>('WHATSAPP');
+  const [selectedProvider, setSelectedProvider] = useState<ChannelKey>('WHATSAPP');
   const [integrations, setIntegrations] = useState<IntegrationRecord[]>([]);
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [editingCredentials, setEditingCredentials] = useState(false);
@@ -103,12 +107,19 @@ export default function NexusOfficialOmnichannelPanel() {
   useEffect(() => {
     fetchStatus();
     fetchInbox();
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        fetchInbox();
+      }
+    }, 5000);
+    return () => clearInterval(timer);
   }, [fetchStatus, fetchInbox]);
 
   const activeProviderMeta = PROVIDERS.find((p) => p.id === selectedProvider)!;
   const activeRecord = integrations.find((i) => i.provider === selectedProvider);
-  const isConfigured = Boolean(activeRecord?.isConfigured && activeRecord?.isActive);
-  const fields = OMNICHANNEL_CREDENTIAL_FIELDS[selectedProvider];
+  const isWebChat = selectedProvider === 'WEB_CHAT';
+  const isConfigured = isWebChat || Boolean(activeRecord?.isConfigured && activeRecord?.isActive);
+  const fields = isWebChat ? [] : OMNICHANNEL_CREDENTIAL_FIELDS[selectedProvider as OmnichannelProvider];
 
   const origin =
     typeof window !== 'undefined' && window.location.hostname !== 'localhost'
@@ -116,7 +127,7 @@ export default function NexusOfficialOmnichannelPanel() {
       : 'https://nexusaicall.com';
   const callbackUrl = `${origin}${activeProviderMeta.webhookPath}`;
 
-  const handleProviderSelect = (id: OmnichannelProvider) => {
+  const handleProviderSelect = (id: ChannelKey) => {
     setSelectedProvider(id);
     setCredentials({});
     setEditingCredentials(false);
@@ -244,7 +255,7 @@ export default function NexusOfficialOmnichannelPanel() {
             {PROVIDERS.map((p) => {
               const Icon = p.icon;
               const rec = integrations.find((i) => i.provider === p.id);
-              const connected = Boolean(rec?.isConfigured && rec?.isActive);
+              const connected = p.id === 'WEB_CHAT' || Boolean(rec?.isConfigured && rec?.isActive);
               const isSelected = selectedProvider === p.id;
               return (
                 <button
@@ -286,7 +297,7 @@ export default function NexusOfficialOmnichannelPanel() {
                   Enter your API credentials and webhook details below to connect Nexus AI directly to this platform.
                 </p>
               </div>
-              {isConfigured && !editingCredentials && (
+              {isConfigured && !editingCredentials && !isWebChat && (
                 <button
                   type="button"
                   onClick={() => setEditingCredentials(true)}
@@ -398,7 +409,7 @@ export default function NexusOfficialOmnichannelPanel() {
                   Live {activeProviderMeta.name} Inbox ({filteredChats.length})
                 </h4>
                 <p className="text-xs text-slate-500">
-                  View real-time client chats & AI auto-replies, or switch to Human Takeover anytime.
+                  Live Auto-Refresh (5s) • View real-time client chats & AI auto-replies, or switch to Human Takeover anytime.
                 </p>
               </div>
               <button
@@ -489,6 +500,7 @@ export default function NexusOfficialOmnichannelPanel() {
                                   ? 'bg-indigo-600 text-white'
                                   : 'bg-emerald-600 text-white'
                               }`}
+                              style={isCustomer ? undefined : { color: '#ffffff' }}
                             >
                               <div className="text-[10px] opacity-75 mb-0.5 font-semibold">
                                 {isCustomer ? 'Client' : msg.senderType === 'AI' ? 'Nexus AI' : 'Super Admin'}

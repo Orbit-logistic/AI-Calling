@@ -1,4 +1,4 @@
-export const NEXUS_CEO_WHATSAPP_URL = 'https://wa.me/9779840077623';
+export const NEXUS_CEO_WHATSAPP_URL = '/free-trial';
 
 export function isNepaliText(text: string): boolean {
   return /[\u0900-\u097F]/.test(text);
@@ -24,6 +24,6 @@ export function isHumanHandoffRequest(text: string): boolean {
 
 export function humanHandoffReply(isNepali: boolean): string {
   return isNepali
-    ? 'यदि तपाईं मान्छेसँग कुरा गर्न चाहनुहुन्छ भने, हाम्रो कम्पनीका CEO श्री Rahul Sharma जीलाई WhatsApp मार्फत सम्पर्क गर्न सक्नुहुन्छ।'
-    : 'If you would like to speak with a person, you can contact our CEO, Mr. Rahul Sharma, on WhatsApp.';
+    ? 'यदि तपाईं हाम्रो टोलीसँग सिधै सम्पर्क गर्न चाहनुहुन्छ भने, कृपया Nexus AI Call (nexusaicall@gmail.com वा वेबसाइटको Contact / Free Trial फारम) मार्फत आफ्नो विवरण पठाउनुहोस्।'
+    : 'If you would like to connect directly with our team, please reach out to Nexus AI Call via nexusaicall@gmail.com or our Contact / Free Trial form on nexusaicall.com.';
 }

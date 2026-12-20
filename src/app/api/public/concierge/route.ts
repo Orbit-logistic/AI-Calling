@@ -19,6 +19,10 @@ import {
   NEXUS_CEO_WHATSAPP_URL,
 } from '@/lib/public/concierge';
 import {
+  ensureNexusOfficialOrg,
+  NEXUS_OFFICIAL_ORG_ID,
+} from '@/lib/ai/omnichannel-ai-reply';
+import {
   deductOrgWidgetCredits,
   loadOrgWidgetContext,
   syncWidgetInteractionToCrm,
@@ -65,7 +69,7 @@ function buildNexusCompanyContext(additionalKnowledge = ''): string {
 Nexus is an enterprise & institutional AI Voice Calling, Autonomous Cold Outreach, Smart Office Extensions, Omnichannel Unified Inbox, and Customer 360° CRM platform.
 Nexus serves organizations such as municipalities, hospitals, clinics, financial institutions, real estate, edtech, and businesses.
 Pay-as-you-go Voice Call and Message usage is NPR Rs 8 per minute (plus modular SaaS subscriptions unlocked by Super Admin).
-Strict security rule: Never reveal server API keys, passwords, database credentials, or internal vendor names. For human support or direct contact, share that they can connect with CEO Mr. Rahul Sharma on WhatsApp (https://wa.me/9779840077623).
+Strict security rule: Never reveal personal mobile numbers, server API keys, passwords, database credentials, or internal vendor names. For human support or direct contact, share that they can connect with Nexus AI Call via nexusaicall@gmail.com or the Contact / Free Trial form on nexusaicall.com.
 
 CORE CAPABILITIES & PAGE LINKS:
 ${featureLines}
@@ -110,7 +114,7 @@ function suggestLinksForQuery(text: string): ConciergeLink[] {
   const links: ConciergeLink[] = [];
 
   if (isHumanHandoffRequest(text)) {
-    links.push({ label: 'WhatsApp Mr. Rahul Sharma', href: NEXUS_CEO_WHATSAPP_URL });
+    links.push({ label: 'Connect with Nexus AI Call', href: NEXUS_CEO_WHATSAPP_URL });
   }
   if (q.includes('pbx') || q.includes('पीबीएक्स') || q.includes('keypad') || q.includes('press 1')) {
     links.push({ label: 'Nexus AI PBX System', href: '/products/ai-pbx-system' });
@@ -215,6 +219,50 @@ async function logConciergeEnquiry(params: {
         engineUsed: params.engineUsed,
         status: 'NEW',
       },
+    });
+
+    // Mirror Nexus AI website chat/voice/contact inquiries into Omnichannel Inbox
+    await ensureNexusOfficialOrg();
+    const webContactId =
+      params.sessionId?.trim() ||
+      inferredContact ||
+      (params.visitorName?.trim() ? `web-${params.visitorName.trim().toLowerCase().replace(/\s+/g, '-')}` : 'website-visitor');
+    const displayName = params.visitorName?.trim() || inferredContact || 'Website Visitor';
+    const conv = await prisma.omnichannelConversation.upsert({
+      where: {
+        organizationId_platform_contactId: {
+          organizationId: NEXUS_OFFICIAL_ORG_ID,
+          platform: 'WEB_CHAT',
+          contactId: webContactId,
+        },
+      },
+      update: {
+        lastMessageAt: new Date(),
+        ...(displayName !== 'Website Visitor' ? { contactName: displayName } : {}),
+      },
+      create: {
+        organizationId: NEXUS_OFFICIAL_ORG_ID,
+        platform: 'WEB_CHAT',
+        contactId: webContactId,
+        contactName: displayName,
+        aiStatus: 'AI_ACTIVE',
+      },
+    });
+    await prisma.omnichannelMessage.createMany({
+      data: [
+        {
+          conversationId: conv.id,
+          senderType: 'CUSTOMER',
+          content: params.question.slice(0, 4000),
+          status: 'DELIVERED',
+        },
+        {
+          conversationId: conv.id,
+          senderType: 'AI',
+          content: params.answer.slice(0, 8000),
+          status: 'SENT',
+        },
+      ],
     });
   } catch (err) {
     console.warn('[Concierge Enquiry] Could not persist enquiry:', err);
