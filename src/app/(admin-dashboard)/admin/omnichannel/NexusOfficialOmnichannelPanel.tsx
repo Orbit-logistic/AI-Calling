@@ -220,7 +220,7 @@ export default function NexusOfficialOmnichannelPanel() {
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <a
-            href="/admin/ai-agent"
+            href="/admin/knowledge-base"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50"
           >
             Edit Nexus Knowledge Base
