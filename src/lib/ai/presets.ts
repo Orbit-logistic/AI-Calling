@@ -14,6 +14,14 @@ export interface AiEnginePreset {
 
 export const AI_ENGINE_PRESETS: AiEnginePreset[] = [
   {
+    key: 'nexus_engine',
+    label: 'Nexus engine (realtime, best quality)',
+    name: 'Nexus engine',
+    category: 'REALTIME',
+    endpoint: 'nexus://realtime',
+    modelId: 'default',
+  },
+  {
     key: 'task_freeai',
     label: 'FreeAI (OpenAI-compatible, Free)',
     name: 'FreeAI Task AI',
@@ -84,14 +92,6 @@ export const AI_ENGINE_PRESETS: AiEnginePreset[] = [
     modelId: 'deepseek-chat',
     protocol: 'OPENAI_COMPATIBLE',
     authType: 'BEARER_TOKEN',
-  },
-  {
-    key: 'nexus_engine',
-    label: 'Nexus engine (realtime, best quality)',
-    name: 'Nexus engine',
-    category: 'REALTIME',
-    endpoint: 'nexus://realtime',
-    modelId: 'default',
   },
   {
     key: 'gemini_llm',

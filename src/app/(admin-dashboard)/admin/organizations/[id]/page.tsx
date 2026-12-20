@@ -5,8 +5,10 @@ import { getOrganizationEntitlements, NEXUS_MODULES } from "@/lib/billing/entitl
 import { prisma } from "@/lib/db";
 import AdjustBalanceClient from "./AdjustBalanceClient";
 import OrgEntitlementsClient from "./OrgEntitlementsClient";
+import OrgTaskAiClient from "./OrgTaskAiClient";
 import OrgUsersAccessClient from "./OrgUsersAccessClient";
 import OrgWidgetEmbedClient from "./OrgWidgetEmbedClient";
+import { REALTIME_CATEGORY, TASK_AI_CATEGORY } from "@/lib/ai/voice-engine";
 import { Database, Phone, Link2, UserCircle } from "lucide-react";
 
 export default async function OrgDetailPage(props: { params: Promise<{ id: string }> }) {
@@ -35,6 +37,8 @@ export default async function OrgDetailPage(props: { params: Promise<{ id: strin
     usageSummary,
     addedSummary,
     billingConfig,
+    orgAiNodes,
+    globalTaskAiNodes,
     reqHeaders,
   ] = await Promise.all([
     prisma.phoneNumberMapping.findMany({
@@ -83,6 +87,30 @@ export default async function OrgDetailPage(props: { params: Promise<{ id: strin
       _sum: { minutes: true },
     }),
     prisma.billingConfig.findFirst(),
+    prisma.organizationAiNode.findMany({
+      where: { organizationId: org.id },
+      select: {
+        id: true,
+        nodeType: true,
+        nodeName: true,
+        baseUrl: true,
+        modelId: true,
+        headersJson: true,
+        encryptedAuthToken: true,
+      },
+    }),
+    prisma.aIEngineConfig.findMany({
+      where: { category: TASK_AI_CATEGORY, status: { not: "INACTIVE" } },
+      orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }],
+      select: {
+        id: true,
+        providerName: true,
+        baseUrl: true,
+        modelId: true,
+        isDefault: true,
+        customHeadersJson: true,
+      },
+    }),
     headers(),
   ]);
 
@@ -100,6 +128,29 @@ export default async function OrgDetailPage(props: { params: Promise<{ id: strin
     createdAt: u.createdAt.toISOString(),
   }));
   const modulesCatalogForUsers = NEXUS_MODULES.map((m) => ({ slug: m.slug, name: m.label }));
+
+  const taskNodeRaw = orgAiNodes.find((n) => n.nodeType === TASK_AI_CATEGORY) || null;
+  const initialTaskNode = taskNodeRaw
+    ? {
+        id: taskNodeRaw.id,
+        nodeType: taskNodeRaw.nodeType,
+        nodeName: taskNodeRaw.nodeName,
+        baseUrl: taskNodeRaw.baseUrl,
+        modelId: taskNodeRaw.modelId,
+        headersJson:
+          taskNodeRaw.headersJson &&
+          typeof taskNodeRaw.headersJson === "object" &&
+          !Array.isArray(taskNodeRaw.headersJson)
+            ? (taskNodeRaw.headersJson as Record<string, string>)
+            : null,
+        hasApiKey: Boolean(taskNodeRaw.encryptedAuthToken),
+      }
+    : null;
+
+  const voiceRealtimeNode = orgAiNodes.find((n) => n.nodeType === REALTIME_CATEGORY) || null;
+  const voiceCascadeCount = orgAiNodes.filter((n) =>
+    ["LLM", "STT", "TTS"].includes(n.nodeType)
+  ).length;
 
   const proto = reqHeaders.get("x-forwarded-proto") || "https";
   const host = reqHeaders.get("x-forwarded-host") || reqHeaders.get("host");
@@ -149,6 +200,17 @@ export default async function OrgDetailPage(props: { params: Promise<{ id: strin
           </div>
         </div>
       )}
+
+      <OrgTaskAiClient
+        organizationId={org.id}
+        organizationName={org.name}
+        initialTaskNode={initialTaskNode}
+        globalTaskAiNodes={globalTaskAiNodes}
+        voiceSummary={{
+          realtimeNodeName: voiceRealtimeNode?.nodeName || null,
+          cascadeNodesCount: voiceCascadeCount,
+        }}
+      />
 
       <OrgUsersAccessClient
         initialUsers={serializedUsers}

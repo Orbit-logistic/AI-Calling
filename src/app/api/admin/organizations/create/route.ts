@@ -2,19 +2,52 @@ import { NextResponse } from 'next/server';
 import { Role } from '@prisma/client';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
+import { AuthorizationError, requireSuperAdmin } from '@/lib/authorization';
 import { applyEntitlementUnlock } from '@/lib/billing/entitlements';
 import { prisma } from '@/lib/db';
+import {
+  saveOrganizationTaskAiNode,
+  TaskAiAssignmentError,
+  validateTaskAiAssignmentInput,
+  type TaskAiAssignmentInput,
+} from '@/lib/ai/task-ai-assignment';
+import { isTaskAiCategory } from '@/lib/ai/voice-engine';
 
 export async function POST(req: Request) {
   try {
+    await requireSuperAdmin();
     const data = await req.json();
-    const { 
-      name, adminEmail, adminName, adminPassword, adminPhone, 
-      isOmnichannelActive, isCommerceActive, initialMinutes 
-    } = data;
+    const {
+      name, adminEmail, adminName, adminPassword, adminPhone,
+      isOmnichannelActive, isCommerceActive, initialMinutes,
+      taskAi,
+    } = data as {
+      name?: string;
+      adminEmail?: string;
+      adminName?: string;
+      adminPassword?: string;
+      adminPhone?: string;
+      isOmnichannelActive?: boolean;
+      isCommerceActive?: boolean;
+      initialMinutes?: number;
+      taskAi?: TaskAiAssignmentInput;
+    };
 
     if (!name || !adminEmail || !adminPassword) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    }
+
+    if (taskAi && taskAi.mode && taskAi.mode !== 'global_default') {
+      validateTaskAiAssignmentInput(taskAi);
+      if (taskAi.mode === 'global_node' && taskAi.globalNodeId) {
+        const globalNode = await prisma.aIEngineConfig.findUnique({
+          where: { id: String(taskAi.globalNodeId).trim() },
+          select: { id: true, category: true },
+        });
+        if (!globalNode || !isTaskAiCategory(globalNode.category)) {
+          throw new TaskAiAssignmentError('Selected Global Task AI node was not found.', 404);
+        }
+      }
     }
 
     // 1. Create the Organization in Prisma
@@ -36,11 +69,12 @@ export async function POST(req: Request) {
     });
 
     // 2. Setup Balance
-    if (initialMinutes > 0) {
+    const startingMinutes = Number(initialMinutes) || 0;
+    if (startingMinutes > 0) {
       await prisma.organizationBalance.create({
         data: {
           organizationId: org.id,
-          remainingMinutes: initialMinutes // Free tier / trial
+          remainingMinutes: startingMinutes // Free tier / trial
         }
       });
       
@@ -51,15 +85,20 @@ export async function POST(req: Request) {
           data: {
             organizationId: org.id,
             packageId: starterPkg.id,
-            purchasedMinutes: initialMinutes,
+            purchasedMinutes: startingMinutes,
             usedMinutes: 0,
-            remainingMinutes: initialMinutes,
+            remainingMinutes: startingMinutes,
             packagePrice: starterPkg.calculatedPrice || 0,
             ratePerMinuteAtPurchase: starterPkg.ratePerMinute || 0,
             status: 'ACTIVE'
           }
         });
       }
+    }
+
+    // 2.5 Optional Organization-Specific Task AI (Non-Voice)
+    if (taskAi && taskAi.mode && taskAi.mode !== 'global_default') {
+      await saveOrganizationTaskAiNode(org.id, taskAi);
     }
 
     // 3. Setup Supabase Auth for Admin User
@@ -71,7 +110,7 @@ export async function POST(req: Request) {
     );
 
     // Create user in Supabase
-    const { data: authData, error: authError } = await supabase.auth.signUp({
+    const { error: authError } = await supabase.auth.signUp({
       email: adminEmail,
       password: adminPassword,
       options: {
@@ -99,7 +138,7 @@ export async function POST(req: Request) {
     `, adminEmail);
 
     // Get the user ID
-    const users: any[] = await prisma.$queryRawUnsafe(`
+    const users = await prisma.$queryRawUnsafe<Array<{ id: string }>>(`
       SELECT id FROM auth.users WHERE email = $1 LIMIT 1;
     `, adminEmail);
 
@@ -127,8 +166,15 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ success: true, organizationId: org.id });
 
-  } catch (error: any) {
+  } catch (error: unknown) {
+    if (error instanceof AuthorizationError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
+    }
+    if (error instanceof TaskAiAssignmentError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     console.error('Create Org Error:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Internal server error';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

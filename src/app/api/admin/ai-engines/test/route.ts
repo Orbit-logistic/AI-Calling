@@ -20,7 +20,40 @@ async function testEngine(req: Request) {
   const data = await req.json();
   let { baseUrl, authType, authHeaderName, apiKey, modelId, category, customHeadersJson, protocol } = data;
 
-  if (data.nodeId) {
+  if (data.orgNodeId) {
+    const savedOrgNode = await prisma.organizationAiNode.findUnique({
+      where: { id: String(data.orgNodeId) },
+    });
+    if (!savedOrgNode || !isTaskAiCategory(savedOrgNode.nodeType)) {
+      return NextResponse.json({ success: false, message: 'Organization Task AI node not found.' }, { status: 404 });
+    }
+    baseUrl = baseUrl || savedOrgNode.baseUrl;
+    modelId = modelId || savedOrgNode.modelId || 'default';
+    category = category || savedOrgNode.nodeType;
+    if (!protocol && savedOrgNode.headersJson && typeof savedOrgNode.headersJson === 'object' && !Array.isArray(savedOrgNode.headersJson)) {
+      const headersRecord = savedOrgNode.headersJson as Record<string, unknown>;
+      if (typeof headersRecord['x-nexus-protocol'] === 'string') {
+        protocol = headersRecord['x-nexus-protocol'];
+      }
+    }
+    if (!apiKey && savedOrgNode.encryptedAuthToken) {
+      apiKey = safeDecrypt(savedOrgNode.encryptedAuthToken);
+    }
+    if (!authType || !authHeaderName || customHeadersJson === undefined) {
+      const matchedGlobal = await prisma.aIEngineConfig.findFirst?.({
+        where: {
+          category: savedOrgNode.nodeType,
+          OR: [{ providerName: savedOrgNode.nodeName }, { baseUrl: savedOrgNode.baseUrl }],
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (matchedGlobal) {
+        authType = authType || matchedGlobal.authType;
+        authHeaderName = authHeaderName || matchedGlobal.authHeaderName;
+        customHeadersJson = customHeadersJson ?? matchedGlobal.customHeadersJson;
+      }
+    }
+  } else if (data.nodeId) {
     const saved = await prisma.aIEngineConfig.findUnique({ where: { id: String(data.nodeId) } });
     if (!saved) {
       return NextResponse.json({ success: false, message: 'AI engine node not found.' }, { status: 404 });
@@ -94,8 +127,9 @@ async function testEngine(req: Request) {
       // But let's return success for the demo if latency is reasonable, simulating a ping.
       return NextResponse.json({ success: true, latency, message: `Pinged server. Status: ${response?.status || 'Unknown'}. Latency: ${latency}ms` });
     }
-  } catch (error: any) {
-    return NextResponse.json({ success: false, message: error.message }, { status: 400 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Test failed';
+    return NextResponse.json({ success: false, message }, { status: 400 });
   }
 }
 

@@ -3,7 +3,11 @@ import Link from 'next/link';
 import { requireSuperAdmin } from '@/lib/authorization';
 import { prisma } from '@/lib/db';
 import { Building2, Activity, Wallet, PhoneCall, Cpu, Network, ShieldCheck } from 'lucide-react';
-import { AdminDigitalCostMeter } from '@/components/admin/AdminDigitalCostMeter';
+import {
+  AdminDigitalCostMeter,
+  AdminOrgConsumptionAccordion,
+  UsageMeterProvider,
+} from '@/components/admin/AdminDigitalCostMeter';
 import { AdminDashboardHub, type AdminDashboardHubData } from '@/components/admin/AdminDashboardHub';
 import { isRealtimeCategory, isTaskAiCategory } from '@/lib/ai/voice-engine';
 
@@ -337,7 +341,8 @@ export default async function SuperAdminOverview() {
   };
 
   return (
-    <div className="h-full flex flex-col gap-6 pb-10">
+    <UsageMeterProvider>
+      <div className="h-full flex flex-col gap-6 pb-10">
       {/* Header */}
       <div className="glass-frosted-card rounded-3xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -428,8 +433,8 @@ export default async function SuperAdminOverview() {
         </Link>
       </div>
 
-      {/* Live API Cost & Minute Digital Meter */}
-      <AdminDigitalCostMeter />
+      {/* Live API Cost & Minute Digital Meter (Organization-Wise table moved to bottom collapsible panel) */}
+      <AdminDigitalCostMeter showOrgTable={false} />
 
       {/* Unified Admin Modules & Live Operations */}
       <AdminDashboardHub data={hubData} />
@@ -509,6 +514,10 @@ export default async function SuperAdminOverview() {
           </div>
         </div>
       </div>
-    </div>
+
+      {/* Collapsible & Scrollable Organization-Wise Consumption Table at the very bottom */}
+      <AdminOrgConsumptionAccordion />
+      </div>
+    </UsageMeterProvider>
   );
 }

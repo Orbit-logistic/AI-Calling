@@ -4,7 +4,8 @@ import { prisma } from '@/lib/db';
 import { encryptSecret } from '@/lib/encryption';
 import { getPresetByKey } from '@/lib/ai/presets';
 import { invalidateEngineConfigCache } from '@/lib/ai/resolveEngine';
-import { isRealtimeCategory } from '@/lib/ai/voice-engine';
+import { inferTaskAiProtocol } from '@/lib/ai/task-ai';
+import { isRealtimeCategory, isTaskAiCategory } from '@/lib/ai/voice-engine';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   await requireSuperAdmin();
@@ -84,7 +85,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             category: preset.category,
             providerType: 'CUSTOM_OPENSOURCE',
             baseUrl: preset.endpoint,
-            authType: 'BEARER_TOKEN',
+            authType: preset.authType || 'BEARER_TOKEN',
+            authHeaderName: preset.authHeaderName || null,
+            customHeadersJson:
+              isTaskAiCategory(preset.category) && preset.protocol
+                ? JSON.stringify({ 'x-nexus-protocol': preset.protocol })
+                : null,
             apiKey: '',
             modelId: preset.modelId,
             status: 'ACTIVE',
@@ -92,13 +98,25 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         });
       }
 
+      const customApiKey = typeof item.apiKey === 'string' ? item.apiKey.trim() : '';
+      let encryptedAuthToken: string | null = null;
+      if (customApiKey) {
+        encryptedAuthToken = encryptSecret(customApiKey);
+      } else if (item.keepExistingKey && existingKeyByType.get(globalNode.category)) {
+        encryptedAuthToken = existingKeyByType.get(globalNode.category) || null;
+      } else {
+        encryptedAuthToken = globalNode.apiKey || null;
+      }
       resolvedNodes.push({
         nodeType: globalNode.category,
         nodeName: globalNode.providerName,
         baseUrl: globalNode.baseUrl,
-        modelId: globalNode.modelId,
-        encryptedAuthToken: globalNode.apiKey || null,
-        headersJson: undefined,
+        modelId: (item.modelId || '').trim() || globalNode.modelId,
+        encryptedAuthToken,
+        headersJson:
+          isTaskAiCategory(preset.category) && preset.protocol
+            ? { 'x-nexus-protocol': preset.protocol }
+            : undefined,
       });
     } else if (item.globalNodeId) {
       const globalNode = await prisma.aIEngineConfig.findUnique({
@@ -112,13 +130,39 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         );
       }
 
+      const customApiKey = typeof item.apiKey === 'string' ? item.apiKey.trim() : '';
+      let encryptedAuthToken: string | null = null;
+      if (customApiKey) {
+        encryptedAuthToken = encryptSecret(customApiKey);
+      } else if (item.keepExistingKey && existingKeyByType.get(globalNode.category)) {
+        encryptedAuthToken = existingKeyByType.get(globalNode.category) || null;
+      } else {
+        encryptedAuthToken = globalNode.apiKey || null;
+      }
+
+      let taskHeaders: Record<string, string> | undefined;
+      if (isTaskAiCategory(globalNode.category)) {
+        let headerProto: string | undefined;
+        if (globalNode.customHeadersJson) {
+          try {
+            const parsed = JSON.parse(globalNode.customHeadersJson) as Record<string, unknown>;
+            if (typeof parsed['x-nexus-protocol'] === 'string') {
+              headerProto = parsed['x-nexus-protocol'];
+            }
+          } catch {
+            // ignore invalid JSON
+          }
+        }
+        taskHeaders = { 'x-nexus-protocol': inferTaskAiProtocol(globalNode.baseUrl, headerProto) };
+      }
+
       resolvedNodes.push({
         nodeType: globalNode.category,
         nodeName: globalNode.providerName,
         baseUrl: globalNode.baseUrl,
         modelId: globalNode.modelId,
-        encryptedAuthToken: globalNode.apiKey || null,
-        headersJson: undefined,
+        encryptedAuthToken,
+        headersJson: taskHeaders,
       });
     } else if (item.nodeName && item.baseUrl) {
       const customApiKey = typeof item.apiKey === 'string' ? item.apiKey.trim() : '';

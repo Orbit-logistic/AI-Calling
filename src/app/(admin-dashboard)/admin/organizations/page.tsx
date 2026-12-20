@@ -1,31 +1,44 @@
 export const dynamic = 'force-dynamic';
 import { requireSuperAdmin } from '@/lib/authorization';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '@/lib/db';
+import { TASK_AI_CATEGORY } from '@/lib/ai/voice-engine';
 import Link from 'next/link';
 import DeleteOrgModal from './DeleteOrgModal';
 import CreateOrgModal from './CreateOrgModal';
 import { Building2, Edit2, ShieldAlert } from 'lucide-react';
 
-const prisma = new PrismaClient();
-
 export default async function AdminOrgsPage() {
   await requireSuperAdmin();
-  const orgs = await prisma.organization.findMany({
-    include: {
-      organizationBalance: true,
-      packageAssignments: { where: { status: 'ACTIVE' }, take: 1 },
-      _count: {
-        select: {
-          SipTrunks: true,
-          AiNodes: true,
-          officeExtensions: true,
-          campaigns: true,
-          CrmContact: true,
+  const [orgs, taskAiGlobalNodes] = await Promise.all([
+    prisma.organization.findMany({
+      include: {
+        organizationBalance: true,
+        packageAssignments: { where: { status: 'ACTIVE' }, take: 1 },
+        AiNodes: { select: { nodeType: true, nodeName: true, modelId: true } },
+        _count: {
+          select: {
+            SipTrunks: true,
+            AiNodes: true,
+            officeExtensions: true,
+            campaigns: true,
+            CrmContact: true,
+          },
         },
       },
-    },
-    orderBy: { createdAt: 'desc' },
-  });
+      orderBy: { createdAt: 'desc' },
+    }),
+    prisma.aIEngineConfig.findMany({
+      where: { category: TASK_AI_CATEGORY, status: { not: 'INACTIVE' } },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+      select: {
+        id: true,
+        providerName: true,
+        baseUrl: true,
+        modelId: true,
+        isDefault: true,
+      },
+    }),
+  ]);
 
   return (
     <div className="h-full flex flex-col gap-6 overflow-y-auto pb-10 text-slate-700 dark:text-slate-300">
@@ -54,7 +67,7 @@ export default async function AdminOrgsPage() {
           >
             AI Engines
           </Link>
-          <CreateOrgModal />
+          <CreateOrgModal taskAiGlobalNodes={taskAiGlobalNodes} />
         </div>
       </div>
 
@@ -95,6 +108,18 @@ export default async function AdminOrgsPage() {
                       <span className="px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-700 dark:text-indigo-300">
                         {org._count.AiNodes} AI Nodes
                       </span>
+                      {(() => {
+                        const taskAiNode = org.AiNodes.find((n) => n.nodeType === TASK_AI_CATEGORY);
+                        return taskAiNode ? (
+                          <span className="px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-700 dark:text-violet-300">
+                            Task AI: {taskAiNode.nodeName}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-slate-500/10 text-slate-600 dark:text-slate-400">
+                            Task AI: Default
+                          </span>
+                        );
+                      })()}
                       <span className="px-2 py-0.5 rounded-full bg-sky-500/10 text-sky-700 dark:text-sky-300">
                         {org._count.officeExtensions} Ext
                       </span>

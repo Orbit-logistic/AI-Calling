@@ -68,6 +68,7 @@ export function AIEnginesClient({
 }) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<'global-catalog' | 'org-mapping'>('global-catalog');
+  const [catalogFilter, setCatalogFilter] = useState<'ALL' | 'TASK_AI' | 'REALTIME' | 'CASCADE'>('ALL');
 
   const [showNodeModal, setShowNodeModal] = useState(false);
   const [showTestModal, setShowTestModal] = useState(false);
@@ -123,26 +124,43 @@ export function AIEnginesClient({
   /** A client with nothing assigned starts on the Nexus engine when one exists: no LLM / STT / TTS to pick. */
   const defaultPipelineForNewClient = () => ({ ...EMPTY_PIPELINE, realtime: realtimeNodes[0]?.id ?? '' });
 
-  const pipelineFromAssigned = (assigned: typeof boundNodes) => ({
-    realtime: resolveSelectValueForAssignedNode(
-      assigned.find((a) => a.nodeType === REALTIME_CATEGORY),
-      initialGlobalNodes
-    ),
-    llm: resolveSelectValueForAssignedNode(assigned.find((a) => a.nodeType === 'LLM'), initialGlobalNodes),
-    stt: resolveSelectValueForAssignedNode(assigned.find((a) => a.nodeType === 'STT'), initialGlobalNodes),
-    tts: resolveSelectValueForAssignedNode(assigned.find((a) => a.nodeType === 'TTS'), initialGlobalNodes),
-    taskAi: resolveSelectValueForAssignedNode(
-      assigned.find((a) => a.nodeType === TASK_AI_CATEGORY),
-      initialGlobalNodes
-    ),
-  });
+  const isTaskAiCustomNode = (taskNode: (typeof boundNodes)[number] | undefined) => {
+    if (!taskNode) return false;
+    const matched = resolveSelectValueForAssignedNode(taskNode, initialGlobalNodes);
+    if (!matched) return true;
+    if (matched.startsWith('preset:')) {
+      const preset = getPresetByKey(matched.replace('preset:', ''));
+      return Boolean(
+        preset &&
+          (taskNode.nodeName !== preset.name ||
+            (taskNode.modelId || preset.modelId) !== preset.modelId)
+      );
+    }
+    const globalNode = initialGlobalNodes.find((n) => n.id === matched);
+    return Boolean(globalNode && taskNode.nodeName !== globalNode.providerName);
+  };
+
+  const pipelineFromAssigned = (assigned: typeof boundNodes) => {
+    const taskNode = assigned.find((a) => a.nodeType === TASK_AI_CATEGORY);
+    return {
+      realtime: resolveSelectValueForAssignedNode(
+        assigned.find((a) => a.nodeType === REALTIME_CATEGORY),
+        initialGlobalNodes
+      ),
+      llm: resolveSelectValueForAssignedNode(assigned.find((a) => a.nodeType === 'LLM'), initialGlobalNodes),
+      stt: resolveSelectValueForAssignedNode(assigned.find((a) => a.nodeType === 'STT'), initialGlobalNodes),
+      tts: resolveSelectValueForAssignedNode(assigned.find((a) => a.nodeType === 'TTS'), initialGlobalNodes),
+      taskAi: isTaskAiCustomNode(taskNode)
+        ? ''
+        : resolveSelectValueForAssignedNode(taskNode, initialGlobalNodes),
+    };
+  };
 
   const taskAiCustomFromAssigned = (assigned: typeof boundNodes) => {
     const taskNode = assigned.find((a) => a.nodeType === TASK_AI_CATEGORY);
     if (!taskNode) return EMPTY_TASK_AI_CUSTOM;
-    const matchedGlobal = resolveSelectValueForAssignedNode(taskNode, initialGlobalNodes);
     const protocolHint = taskNode.headersJson?.['x-nexus-protocol'] as TaskAiProtocol | undefined;
-    if (!matchedGlobal) {
+    if (isTaskAiCustomNode(taskNode)) {
       return {
         enabled: true,
         name: taskNode.nodeName,
@@ -182,6 +200,8 @@ export function AIEnginesClient({
           nodeName: string;
           baseUrl: string;
           modelId?: string | null;
+          hasApiKey?: boolean;
+          headersJson?: Record<string, string> | null;
         }>;
         setBoundNodes(assigned);
         setIsEditingPipeline(assigned.length === 0);
@@ -225,7 +245,7 @@ export function AIEnginesClient({
       if (isRealtime) payload.voiceId = nodeForm.voiceId || DEFAULT_REALTIME_VOICE;
       if (isTaskAi) {
         payload.authType = nodeForm.authType || (nodeForm.authKey.trim() ? 'BEARER_TOKEN' : 'NONE');
-        if (nodeForm.authHeaderName.trim()) payload.authHeaderName = nodeForm.authHeaderName.trim();
+        payload.authHeaderName = nodeForm.authHeaderName.trim();
         let headersObj: Record<string, string> = {};
         if (nodeForm.customHeadersJson.trim()) {
           try {
@@ -394,19 +414,31 @@ export function AIEnginesClient({
 
     const toBinding = (val: string, category: 'LLM' | 'STT' | 'TTS' | 'REALTIME' | 'TASK_AI') => {
       if (!val) return null;
+      const existingBound = boundNodes.find((b) => b.nodeType === category);
       if (val.startsWith('preset:')) {
-        return { nodeType: category, presetKey: val.replace('preset:', '') };
+        const presetKey = val.replace('preset:', '');
+        const preset = getPresetByKey(presetKey);
+        const keepExistingKey = Boolean(
+          existingBound?.hasApiKey &&
+            preset &&
+            (existingBound.nodeName === preset.name || existingBound.baseUrl === preset.endpoint)
+        );
+        return { nodeType: category, presetKey, ...(keepExistingKey ? { keepExistingKey: true } : {}) };
       }
       const node = initialGlobalNodes.find((n) => n.id === val);
-      return node
-        ? {
-            nodeType: category,
-            globalNodeId: node.id,
-            nodeName: node.providerName,
-            baseUrl: node.baseUrl,
-            modelId: node.modelId,
-          }
-        : null;
+      if (!node) return null;
+      const keepExistingKey = Boolean(
+        existingBound?.hasApiKey &&
+          (existingBound.nodeName === node.providerName || existingBound.baseUrl === node.baseUrl)
+      );
+      return {
+        nodeType: category,
+        globalNodeId: node.id,
+        nodeName: node.providerName,
+        baseUrl: node.baseUrl,
+        modelId: node.modelId,
+        ...(keepExistingKey ? { keepExistingKey: true } : {}),
+      };
     };
 
     const taskAiBinding = taskAiCustom.enabled && taskAiCustom.baseUrl.trim()
@@ -468,6 +500,7 @@ export function AIEnginesClient({
       if (res.ok) {
         setBoundNodes([]);
         setOrgPipeline(defaultPipelineForNewClient());
+        setTaskAiCustom(EMPTY_TASK_AI_CUSTOM);
         setIsEditingPipeline(true);
         router.refresh();
       } else {
@@ -514,14 +547,14 @@ export function AIEnginesClient({
             exit={{ opacity: 0, y: -10 }}
             className="space-y-6"
           >
-            <div className="flex justify-between items-center">
+            <div className="flex flex-wrap justify-between items-center gap-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white">Master AI Catalog</h2>
                 <p className="text-sm text-slate-500 dark:text-slate-400">
                   Configure Nexus engine (Voice) and Task AI (CRM, orders, complaints, documents) nodes once, then reuse them across clients.
                 </p>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <Button
                   onClick={() => setShowTestModal(true)}
                   className="bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-bold rounded-xl py-2 px-4 flex items-center gap-2 transition-all"
@@ -531,7 +564,17 @@ export function AIEnginesClient({
                 <Button
                   onClick={() => {
                     setEditingNodeId(null);
-                    resetNodeForm('TASK_AI');
+                    resetNodeForm(TASK_AI_CATEGORY);
+                    setShowNodeModal(true);
+                  }}
+                  className="bg-violet-600 hover:bg-violet-500 text-white font-bold rounded-xl py-2 px-4 flex items-center gap-2"
+                >
+                  <Plus className="w-4 h-4" /> Add Task AI (Non-Voice)
+                </Button>
+                <Button
+                  onClick={() => {
+                    setEditingNodeId(null);
+                    resetNodeForm(REALTIME_CATEGORY);
                     setShowNodeModal(true);
                   }}
                   className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl py-2 px-4 flex items-center gap-2"
@@ -541,8 +584,58 @@ export function AIEnginesClient({
               </div>
             </div>
 
+            <div className="flex flex-wrap items-center gap-2">
+              {([
+                { id: 'ALL', label: `All Nodes (${initialGlobalNodes.length})` },
+                { id: 'TASK_AI', label: `Task AI — Non-Voice (${taskAiNodes.length})` },
+                { id: 'REALTIME', label: `Nexus Engine — Voice (${realtimeNodes.length})` },
+                { id: 'CASCADE', label: `LLM / STT / TTS (${llmNodes.length + sttNodes.length + ttsNodes.length})` },
+              ] as const).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setCatalogFilter(f.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                    catalogFilter === f.id
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-white dark:bg-slate-900/50 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:bg-slate-50'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {taskAiNodes.length === 0 && (
+              <div className="rounded-xl border border-violet-300/60 bg-violet-50/80 dark:bg-violet-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-violet-900 dark:text-violet-200">
+                  <b>No Global Task AI node configured yet (0 Task AI).</b> Add a Task AI node (FreeAI, OpenAI GPT, Claude, Grok, Groq, Gemini REST, or DeepSeek) for orders, complaint desk routing, student documents &amp; CRM — your Voice ({REALTIME_ENGINE_LABEL}) remains untouched.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingNodeId(null);
+                    resetNodeForm(TASK_AI_CATEGORY);
+                    setShowNodeModal(true);
+                  }}
+                  className="shrink-0 px-3.5 py-2 rounded-lg bg-violet-700 hover:bg-violet-600 text-white text-xs font-bold"
+                >
+                  + Setup Global Task AI
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-              {initialGlobalNodes.map((node) => (
+              {initialGlobalNodes
+                .filter((node) => {
+                  if (catalogFilter === 'TASK_AI') return isTaskAiCategory(node.category);
+                  if (catalogFilter === 'REALTIME') return isRealtimeCategory(node.category);
+                  if (catalogFilter === 'CASCADE') {
+                    return !isTaskAiCategory(node.category) && !isRealtimeCategory(node.category);
+                  }
+                  return true;
+                })
+                .map((node) => (
                 <div
                   key={node.id}
                   className="bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-white/10 rounded-xl p-5 hover:border-indigo-500/30 transition-all group"
