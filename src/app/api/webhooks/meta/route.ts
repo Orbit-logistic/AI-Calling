@@ -34,6 +34,10 @@ async function resolveOrgByChannelId(
       return row.organizationId;
     }
   }
+  if (rows.length === 1) {
+    console.warn(`[Meta Webhook] ${provider} channelId=${channelId} did not match exact stored ID; falling back to single active org ${rows[0].organizationId}`);
+    return rows[0].organizationId;
+  }
   return null;
 }
 
@@ -127,12 +131,32 @@ export async function POST(req: Request) {
       for (const entry of body.entry || []) {
         const pageId = entry?.id ? String(entry.id) : undefined;
         const orgId = await resolveOrgByChannelId(platform, pageId);
-        if (!orgId) continue;
+        if (!orgId) {
+          console.warn(`[Meta Webhook] No active ${platform} integration for entry.id=${pageId}`);
+          continue;
+        }
 
         for (const messaging of entry.messaging || []) {
           const senderId = messaging?.sender?.id ? String(messaging.sender.id) : '';
           const text = messaging?.message?.text ? String(messaging.message.text) : '';
           if (!senderId || !text || messaging?.message?.is_echo) continue;
+
+          await recordInboundMessage({
+            organizationId: orgId,
+            platform,
+            contactId: senderId,
+            contactName: senderId,
+            text,
+          });
+        }
+
+        // Instagram Webhooks v2 can also deliver DMs via entry.changes (field: "messages")
+        for (const change of entry.changes || []) {
+          if (change?.field !== 'messages') continue;
+          const val = change?.value || {};
+          const senderId = val?.sender?.id ? String(val.sender.id) : '';
+          const text = val?.message?.text ? String(val.message.text) : '';
+          if (!senderId || !text || val?.message?.is_echo) continue;
 
           await recordInboundMessage({
             organizationId: orgId,

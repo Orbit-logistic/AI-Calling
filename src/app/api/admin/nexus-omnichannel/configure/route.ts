@@ -70,6 +70,19 @@ export async function POST(request: Request) {
     });
 
     let telegramWebhookSet = false;
+    let metaPageSubscribed = false;
+    if ((provider === 'MESSENGER' || provider === 'INSTAGRAM') && credentials.access_token && credentials.phone_number_id) {
+      try {
+        const subRes = await fetch(
+          `https://graph.facebook.com/v21.0/${encodeURIComponent(credentials.phone_number_id)}/subscribed_apps?subscribed_fields=messages,messaging_postbacks&access_token=${encodeURIComponent(credentials.access_token)}`,
+          { method: 'POST' }
+        );
+        metaPageSubscribed = subRes.ok;
+      } catch {
+        metaPageSubscribed = false;
+      }
+    }
+
     if (provider === 'TELEGRAM' && credentials.access_token) {
       try {
         const origin = process.env.NEXT_PUBLIC_APP_URL || 'https://nexusaicall.com';
@@ -95,6 +108,7 @@ export async function POST(request: Request) {
       success: true,
       status: 'ACTIVE',
       telegramWebhookSet,
+      metaPageSubscribed,
     });
   } catch (error) {
     if (error instanceof AuthorizationError) {

@@ -111,8 +111,11 @@ export async function sendOmnichannelOutbound(params: {
       if (!creds.access_token) {
         return { ok: false, error: `${provider} access token missing` };
       }
+      const isIgToken = provider === 'INSTAGRAM' && creds.access_token.startsWith('IG');
+      const targetNode = isIgToken ? 'me' : creds.phone_number_id || 'me';
+      const graphHost = isIgToken ? 'https://graph.instagram.com' : 'https://graph.facebook.com';
       const res = await fetch(
-        `https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(creds.access_token)}`,
+        `${graphHost}/v21.0/${encodeURIComponent(targetNode)}/messages?access_token=${encodeURIComponent(creds.access_token)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
