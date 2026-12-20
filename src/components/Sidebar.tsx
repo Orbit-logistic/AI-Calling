@@ -25,6 +25,7 @@ import {
   Mic,
   LogOut,
   UserCircle,
+  Package,
 } from 'lucide-react';
 
 import { createClient } from '@/utils/supabase/client';
@@ -84,12 +85,13 @@ export const Sidebar = ({ role }: { role?: string }) => {
     {
       title: 'SYSTEM CONFIG',
       items: [
-        { href: '/admin/analytics/usage', label: 'Dashboard', icon: Activity },
+        { href: '/admin', label: 'Dashboard', icon: Activity },
         { href: '/admin/telephony', label: 'Telephony & SIP', icon: Settings2 },
         { href: '/admin/ai-engines', label: 'AI Engines', icon: Cpu },
         { href: '/admin/organizations', label: 'Organizations', icon: Building2 },
         { href: '/admin/omnichannel', label: 'Omnichannel Integrations', icon: Layers },
         { href: '/admin/billing', label: 'Billing & Config', icon: CreditCard },
+        { href: '/admin/packages', label: 'Packages', icon: Package },
         { href: '/admin/new-users', label: 'New Users (Approvals)', icon: Users },
       ],
     },
@@ -99,8 +101,10 @@ export const Sidebar = ({ role }: { role?: string }) => {
         { href: '/admin/ai-agent', label: 'AI Agent & Enquiries', icon: Bot },
         { href: '/admin/knowledge-base', label: 'Global Knowledge Base', icon: BookOpen },
         { href: '/admin/services-master', label: 'Services Master Center', icon: MessageSquare },
+        { href: '/admin/monitoring', label: '360° Monitoring', icon: Activity },
         { href: '/admin/call-logs', label: 'Call Logs', icon: Phone },
         { href: '/admin/call-summary', label: 'Call Summary', icon: FileText },
+        { href: '/admin/analytics/usage', label: 'Usage Analytics', icon: BarChart3 },
         { href: '/admin/audit-logs', label: 'System Logs', icon: Activity },
       ],
     },
@@ -127,7 +131,7 @@ export const Sidebar = ({ role }: { role?: string }) => {
           </svg>
         </button>
         <Link
-          href={isSuperAdmin ? '/admin/analytics/usage' : '/capabilities/dashboard'}
+          href={isSuperAdmin ? '/admin' : '/capabilities/dashboard'}
           onClick={() => setIsOpenMobile(false)}
           className="font-bold text-xl ml-4 text-white tracking-tight hover:opacity-90"
         >
@@ -155,7 +159,7 @@ export const Sidebar = ({ role }: { role?: string }) => {
         } pt-16 md:pt-0`}
       >
         <div className="hidden md:block p-6 border-b border-white/15">
-          <Link href={isSuperAdmin ? '/admin/analytics/usage' : '/capabilities/dashboard'} prefetch={false}>
+          <Link href={isSuperAdmin ? '/admin' : '/capabilities/dashboard'} prefetch={false}>
             <div className="flex items-center gap-3">
               <div className="bg-white/20 border border-white/35 backdrop-blur-md p-2 rounded-xl shadow-[0_6px_20px_rgba(255,255,255,0.16)]">
                 <Bot className="h-6 w-6 text-white" />
