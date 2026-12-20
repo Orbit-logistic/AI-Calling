@@ -6,7 +6,9 @@ import {
   DEFAULT_REALTIME_VOICE,
   REALTIME_CATEGORY,
   REALTIME_NODE_BASE_URL,
+  TASK_AI_CATEGORY,
   isRealtimeCategory,
+  isTaskAiCategory,
 } from '@/lib/ai/voice-engine';
 
 export async function GET() {
@@ -51,6 +53,10 @@ async function createEngine(req: Request) {
     data.modelId = data.modelId || 'default';
     const existingRealtime = await prisma.aIEngineConfig.count({ where: { category: REALTIME_CATEGORY } });
     if (existingRealtime === 0) data.isDefault = true;
+  } else if (isTaskAiCategory(data.category)) {
+    data.category = TASK_AI_CATEGORY;
+    const existingTaskAi = await prisma.aIEngineConfig.count({ where: { category: TASK_AI_CATEGORY } });
+    if (existingTaskAi === 0) data.isDefault = true;
   }
 
   if (data.isDefault) {
@@ -72,6 +78,10 @@ async function createEngine(req: Request) {
         apiKey: data.apiKey ? encryptSecret(data.apiKey) : '',
         modelId: data.modelId || 'default',
         voiceId: data.voiceId || null,
+        customHeadersJson:
+          typeof data.customHeadersJson === 'string' && data.customHeadersJson.trim()
+            ? data.customHeadersJson.trim()
+            : null,
         isDefault: Boolean(data.isDefault),
         status: data.status || 'ACTIVE',
       },

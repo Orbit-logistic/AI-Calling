@@ -1,10 +1,57 @@
 import { requireSuperAdmin, withAuth } from '@/lib/authorization';
 import { NextResponse } from 'next/server';
+import { prisma } from '@/lib/db';
+import { decryptSecret } from '@/lib/encryption';
+import { pingTaskAi } from '@/lib/ai/task-ai';
+import { isTaskAiCategory } from '@/lib/ai/voice-engine';
+import type { TaskAiProtocol } from '@/lib/ai/presets';
+
+function safeDecrypt(encrypted?: string | null): string {
+  if (!encrypted) return '';
+  try {
+    return decryptSecret(encrypted);
+  } catch {
+    return encrypted.includes(':') ? '' : encrypted;
+  }
+}
 
 async function testEngine(req: Request) {
   await requireSuperAdmin();
   const data = await req.json();
-  const { baseUrl, authType, authHeaderName, apiKey } = data;
+  let { baseUrl, authType, authHeaderName, apiKey, modelId, category, customHeadersJson, protocol } = data;
+
+  if (data.nodeId) {
+    const saved = await prisma.aIEngineConfig.findUnique({ where: { id: String(data.nodeId) } });
+    if (!saved) {
+      return NextResponse.json({ success: false, message: 'AI engine node not found.' }, { status: 404 });
+    }
+    baseUrl = baseUrl || saved.baseUrl;
+    authType = authType || saved.authType;
+    authHeaderName = authHeaderName || saved.authHeaderName;
+    modelId = modelId || saved.modelId;
+    category = category || saved.category;
+    customHeadersJson = customHeadersJson ?? saved.customHeadersJson;
+    if (!apiKey && saved.apiKey) apiKey = safeDecrypt(saved.apiKey);
+  }
+
+  if (isTaskAiCategory(category)) {
+    const result = await pingTaskAi({
+      baseUrl: String(baseUrl || ''),
+      modelId: String(modelId || 'default'),
+      apiKey: apiKey ? String(apiKey) : '',
+      authType,
+      authHeaderName,
+      customHeadersJson,
+      protocol: protocol as TaskAiProtocol | undefined,
+    });
+    return NextResponse.json({
+      success: result.ok,
+      latency: result.latencyMs,
+      message: result.ok
+        ? `Connected (${result.protocol} · ${result.model}) in ${result.latencyMs}ms — "${result.text.slice(0, 40)}"`
+        : `Failed (${result.status || 'network'}): ${result.error || 'No response'}`,
+    });
+  }
 
   try {
     const start = Date.now();

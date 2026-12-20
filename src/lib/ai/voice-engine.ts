@@ -9,7 +9,9 @@
  */
 export const REALTIME_BOT_PROVIDER = 'RAPIDX';
 export const REALTIME_CATEGORY = 'REALTIME';
+export const TASK_AI_CATEGORY = 'TASK_AI';
 export const REALTIME_ENGINE_LABEL = 'Nexus engine';
+export const TASK_AI_LABEL = 'Task AI';
 export const REALTIME_NODE_BASE_URL = 'nexus://realtime';
 export const DEFAULT_REALTIME_VOICE = 'Kore';
 export const REALTIME_VOICES = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede', 'Leda', 'Zephyr', 'Orus'] as const;
@@ -32,7 +34,13 @@ export function isRealtimeCategory(category?: string | null): boolean {
   return String(category || '').toUpperCase() === REALTIME_CATEGORY;
 }
 
-/** Badge text for a global node card, e.g. "LLM ENGINE" or "NEXUS ENGINE". */
+export function isTaskAiCategory(category?: string | null): boolean {
+  return String(category || '').toUpperCase() === TASK_AI_CATEGORY;
+}
+
+/** Badge text for a global node card, e.g. "LLM ENGINE", "TASK AI", or "NEXUS ENGINE". */
 export function getEngineCategoryLabel(category: string): string {
-  return isRealtimeCategory(category) ? 'NEXUS ENGINE' : `${category} ENGINE`;
+  if (isRealtimeCategory(category)) return 'NEXUS ENGINE';
+  if (isTaskAiCategory(category)) return 'TASK AI';
+  return `${category} ENGINE`;
 }

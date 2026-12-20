@@ -1,7 +1,9 @@
 import { requireSuperAdmin } from '@/lib/authorization';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { encryptSecret } from '@/lib/encryption';
 import { getPresetByKey } from '@/lib/ai/presets';
+import { invalidateEngineConfigCache } from '@/lib/ai/resolveEngine';
 import { isRealtimeCategory } from '@/lib/ai/voice-engine';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -16,9 +18,16 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       nodeName: true,
       baseUrl: true,
       modelId: true,
+      headersJson: true,
+      encryptedAuthToken: true,
     },
   });
-  return NextResponse.json(nodes);
+  return NextResponse.json(
+    nodes.map(({ encryptedAuthToken, ...rest }) => ({
+      ...rest,
+      hasApiKey: Boolean(encryptedAuthToken),
+    }))
+  );
 }
 
 interface IncomingBinding {
@@ -26,6 +35,9 @@ interface IncomingBinding {
   nodeName?: string;
   baseUrl?: string;
   modelId?: string;
+  apiKey?: string;
+  keepExistingKey?: boolean;
+  headersJson?: Record<string, string> | null;
   globalNodeId?: string;
   presetKey?: string;
 }
@@ -35,12 +47,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params;
   const data = (await req.json()) as IncomingBinding[];
 
+  const existingOrgNodes = await prisma.organizationAiNode.findMany({
+    where: { organizationId: id },
+    select: { nodeType: true, encryptedAuthToken: true },
+  });
+  const existingKeyByType = new Map(
+    existingOrgNodes.map((n) => [n.nodeType, n.encryptedAuthToken])
+  );
+
   const resolvedNodes: Array<{
     nodeType: string;
     nodeName: string;
     baseUrl: string;
     modelId: string;
     encryptedAuthToken: string | null;
+    headersJson: Record<string, string> | undefined;
   }> = [];
 
   for (const item of data) {
@@ -77,6 +98,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         baseUrl: globalNode.baseUrl,
         modelId: globalNode.modelId,
         encryptedAuthToken: globalNode.apiKey || null,
+        headersJson: undefined,
       });
     } else if (item.globalNodeId) {
       const globalNode = await prisma.aIEngineConfig.findUnique({
@@ -96,21 +118,35 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         baseUrl: globalNode.baseUrl,
         modelId: globalNode.modelId,
         encryptedAuthToken: globalNode.apiKey || null,
+        headersJson: undefined,
       });
     } else if (item.nodeName && item.baseUrl) {
-      const matchedGlobal = await prisma.aIEngineConfig.findFirst({
-        where: {
-          category: item.nodeType,
-          OR: [{ providerName: item.nodeName }, { baseUrl: item.baseUrl }],
-        },
-        orderBy: { createdAt: 'desc' },
-      });
+      const customApiKey = typeof item.apiKey === 'string' ? item.apiKey.trim() : '';
+      let encryptedAuthToken: string | null = null;
+      if (customApiKey) {
+        encryptedAuthToken = encryptSecret(customApiKey);
+      } else if (item.keepExistingKey) {
+        encryptedAuthToken = existingKeyByType.get(item.nodeType) || null;
+      } else {
+        const matchedGlobal = await prisma.aIEngineConfig.findFirst({
+          where: {
+            category: item.nodeType,
+            OR: [{ providerName: item.nodeName }, { baseUrl: item.baseUrl }],
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        encryptedAuthToken = matchedGlobal?.apiKey || null;
+      }
       resolvedNodes.push({
         nodeType: item.nodeType,
         nodeName: item.nodeName,
         baseUrl: item.baseUrl,
         modelId: item.modelId || 'default',
-        encryptedAuthToken: matchedGlobal?.apiKey || null,
+        encryptedAuthToken,
+        headersJson:
+          item.headersJson && typeof item.headersJson === 'object' && !Array.isArray(item.headersJson)
+            ? item.headersJson
+            : undefined,
       });
     }
   }
@@ -135,8 +171,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       baseUrl: n.baseUrl,
       modelId: n.modelId,
       encryptedAuthToken: n.encryptedAuthToken,
+      ...(n.headersJson ? { headersJson: n.headersJson } : {}),
     })),
   });
+
+  invalidateEngineConfigCache(id);
 
   const savedNodes = await prisma.organizationAiNode.findMany({
     where: { organizationId: id },
@@ -147,10 +186,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       nodeName: true,
       baseUrl: true,
       modelId: true,
+      headersJson: true,
+      encryptedAuthToken: true,
     },
   });
 
-  return NextResponse.json({ success: true, count: newNodes.count, nodes: savedNodes });
+  return NextResponse.json({
+    success: true,
+    count: newNodes.count,
+    nodes: savedNodes.map(({ encryptedAuthToken, ...rest }) => ({
+      ...rest,
+      hasApiKey: Boolean(encryptedAuthToken),
+    })),
+  });
 }
 
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -159,5 +207,6 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
   const deleted = await prisma.organizationAiNode.deleteMany({
     where: { organizationId: id },
   });
+  invalidateEngineConfigCache(id);
   return NextResponse.json({ success: true, count: deleted.count });
 }

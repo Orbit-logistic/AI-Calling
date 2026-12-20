@@ -8,18 +8,36 @@ import {
 import { Button } from '@/components/Button';
 import { useRouter } from 'next/navigation';
 import TestVoiceAgentModal from './components/TestVoiceAgentModal';
-import { AI_ENGINE_PRESETS, getPresetByKey, resolveSelectValueForAssignedNode } from '@/lib/ai/presets';
+import {
+  AI_ENGINE_PRESETS,
+  getPresetByKey,
+  resolveSelectValueForAssignedNode,
+  type TaskAiProtocol,
+} from '@/lib/ai/presets';
 import {
   DEFAULT_REALTIME_VOICE,
   REALTIME_CATEGORY,
   REALTIME_ENGINE_LABEL,
   REALTIME_NODE_BASE_URL,
   REALTIME_VOICES,
+  TASK_AI_CATEGORY,
+  TASK_AI_LABEL,
   getEngineCategoryLabel,
   isRealtimeCategory,
+  isTaskAiCategory,
 } from '@/lib/ai/voice-engine';
 
-const EMPTY_PIPELINE = { realtime: '', llm: '', stt: '', tts: '' };
+const EMPTY_PIPELINE = { realtime: '', llm: '', stt: '', tts: '', taskAi: '' };
+
+const EMPTY_TASK_AI_CUSTOM = {
+  enabled: false,
+  name: '',
+  baseUrl: '',
+  modelId: '',
+  apiKey: '',
+  protocol: 'OPENAI_COMPATIBLE' as TaskAiProtocol,
+  hasSavedKey: false,
+};
 
 interface GlobalNode {
   id: string;
@@ -28,6 +46,9 @@ interface GlobalNode {
   baseUrl: string;
   modelId: string;
   voiceId?: string | null;
+  authType?: string | null;
+  authHeaderName?: string | null;
+  customHeadersJson?: string | null;
   status?: string;
   isDefault?: boolean;
   hasReadableKey?: boolean;
@@ -60,15 +81,29 @@ export function AIEnginesClient({
     authKey: '',
     modelId: '',
     voiceId: '',
+    authType: 'BEARER_TOKEN',
+    authHeaderName: '',
+    protocol: 'OPENAI_COMPATIBLE' as TaskAiProtocol,
+    customHeadersJson: '',
   });
   const [testingNodeId, setTestingNodeId] = useState<string | null>(null);
   const [nodeTestResults, setNodeTestResults] = useState<Record<string, { ok: boolean; message: string }>>({});
   const isRealtime = isRealtimeCategory(nodeForm.type);
+  const isTaskAi = isTaskAiCategory(nodeForm.type);
 
   const [selectedOrgId, setSelectedOrgId] = useState<string>('');
   const [orgPipeline, setOrgPipeline] = useState(EMPTY_PIPELINE);
+  const [taskAiCustom, setTaskAiCustom] = useState(EMPTY_TASK_AI_CUSTOM);
   const [boundNodes, setBoundNodes] = useState<
-    Array<{ id: string; nodeType: string; nodeName: string; baseUrl: string; modelId?: string | null }>
+    Array<{
+      id: string;
+      nodeType: string;
+      nodeName: string;
+      baseUrl: string;
+      modelId?: string | null;
+      hasApiKey?: boolean;
+      headersJson?: Record<string, string> | null;
+    }>
   >([]);
   const [isEditingPipeline, setIsEditingPipeline] = useState(false);
   const [savingPipeline, setSavingPipeline] = useState(false);
@@ -77,6 +112,9 @@ export function AIEnginesClient({
   const llmNodes = initialGlobalNodes.filter((n) => n.category === 'LLM');
   const sttNodes = initialGlobalNodes.filter((n) => n.category === 'STT');
   const ttsNodes = initialGlobalNodes.filter((n) => n.category === 'TTS');
+  const taskAiNodes = initialGlobalNodes
+    .filter((n) => isTaskAiCategory(n.category) && n.status !== 'INACTIVE')
+    .sort((a, b) => Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault)));
   // Default node first, so it is the one picked automatically for a new client.
   const realtimeNodes = initialGlobalNodes
     .filter((n) => isRealtimeCategory(n.category) && n.status !== 'INACTIVE')
@@ -93,9 +131,32 @@ export function AIEnginesClient({
     llm: resolveSelectValueForAssignedNode(assigned.find((a) => a.nodeType === 'LLM'), initialGlobalNodes),
     stt: resolveSelectValueForAssignedNode(assigned.find((a) => a.nodeType === 'STT'), initialGlobalNodes),
     tts: resolveSelectValueForAssignedNode(assigned.find((a) => a.nodeType === 'TTS'), initialGlobalNodes),
+    taskAi: resolveSelectValueForAssignedNode(
+      assigned.find((a) => a.nodeType === TASK_AI_CATEGORY),
+      initialGlobalNodes
+    ),
   });
 
-  const unusedPresets = (category: 'LLM' | 'STT' | 'TTS', saved: GlobalNode[]) =>
+  const taskAiCustomFromAssigned = (assigned: typeof boundNodes) => {
+    const taskNode = assigned.find((a) => a.nodeType === TASK_AI_CATEGORY);
+    if (!taskNode) return EMPTY_TASK_AI_CUSTOM;
+    const matchedGlobal = resolveSelectValueForAssignedNode(taskNode, initialGlobalNodes);
+    const protocolHint = taskNode.headersJson?.['x-nexus-protocol'] as TaskAiProtocol | undefined;
+    if (!matchedGlobal) {
+      return {
+        enabled: true,
+        name: taskNode.nodeName,
+        baseUrl: taskNode.baseUrl,
+        modelId: taskNode.modelId || '',
+        apiKey: '',
+        protocol: protocolHint || 'OPENAI_COMPATIBLE',
+        hasSavedKey: Boolean(taskNode.hasApiKey),
+      };
+    }
+    return EMPTY_TASK_AI_CUSTOM;
+  };
+
+  const unusedPresets = (category: 'LLM' | 'STT' | 'TTS' | 'TASK_AI', saved: GlobalNode[]) =>
     AI_ENGINE_PRESETS.filter(
       (p) =>
         p.category === category &&
@@ -125,15 +186,31 @@ export function AIEnginesClient({
         setBoundNodes(assigned);
         setIsEditingPipeline(assigned.length === 0);
         setOrgPipeline(assigned.length === 0 ? defaultPipelineForNewClient() : pipelineFromAssigned(assigned));
+        setTaskAiCustom(taskAiCustomFromAssigned(assigned));
       }
     } catch {
       setBoundNodes([]);
       setIsEditingPipeline(true);
       setOrgPipeline(defaultPipelineForNewClient());
+      setTaskAiCustom(EMPTY_TASK_AI_CUSTOM);
     } finally {
       setLoadingOrgPipeline(false);
     }
   };
+
+  const resetNodeForm = (type = 'LLM') =>
+    setNodeForm({
+      name: '',
+      type,
+      endpoint: '',
+      authKey: '',
+      modelId: '',
+      voiceId: '',
+      authType: 'BEARER_TOKEN',
+      authHeaderName: '',
+      protocol: 'OPENAI_COMPATIBLE',
+      customHeadersJson: '',
+    });
 
   const handleSaveNode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -146,9 +223,25 @@ export function AIEnginesClient({
         modelId: nodeForm.modelId.trim() || 'default',
       };
       if (isRealtime) payload.voiceId = nodeForm.voiceId || DEFAULT_REALTIME_VOICE;
+      if (isTaskAi) {
+        payload.authType = nodeForm.authType || (nodeForm.authKey.trim() ? 'BEARER_TOKEN' : 'NONE');
+        if (nodeForm.authHeaderName.trim()) payload.authHeaderName = nodeForm.authHeaderName.trim();
+        let headersObj: Record<string, string> = {};
+        if (nodeForm.customHeadersJson.trim()) {
+          try {
+            headersObj = JSON.parse(nodeForm.customHeadersJson.trim()) as Record<string, string>;
+          } catch {
+            alert('Custom Headers JSON is invalid JSON.');
+            setSavingNode(false);
+            return;
+          }
+        }
+        headersObj['x-nexus-protocol'] = nodeForm.protocol || 'OPENAI_COMPATIBLE';
+        payload.customHeadersJson = JSON.stringify(headersObj);
+      }
       if (nodeForm.authKey.trim()) {
         payload.apiKey = nodeForm.authKey.trim();
-        payload.authType = 'BEARER_TOKEN';
+        if (!payload.authType) payload.authType = 'BEARER_TOKEN';
       }
 
       const res = await fetch(
@@ -162,7 +255,7 @@ export function AIEnginesClient({
               : {
                   ...payload,
                   providerType: 'CUSTOM_OPENSOURCE',
-                  authType: nodeForm.authKey.trim() ? 'BEARER_TOKEN' : 'NONE',
+                  authType: payload.authType || (nodeForm.authKey.trim() ? 'BEARER_TOKEN' : 'NONE'),
                   status: 'ACTIVE',
                 }
           ),
@@ -171,7 +264,7 @@ export function AIEnginesClient({
       if (res.ok) {
         setShowNodeModal(false);
         setEditingNodeId(null);
-        setNodeForm({ name: '', type: 'LLM', endpoint: '', authKey: '', modelId: '', voiceId: '' });
+        resetNodeForm('LLM');
         router.refresh();
       } else {
         const errBody = await res.json().catch(() => null);
@@ -181,6 +274,31 @@ export function AIEnginesClient({
       alert('Error saving');
     } finally {
       setSavingNode(false);
+    }
+  };
+
+  const handleTestTaskAiNode = async (node: GlobalNode) => {
+    setTestingNodeId(node.id);
+    try {
+      const res = await fetch('/api/admin/ai-engines/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nodeId: node.id, category: TASK_AI_CATEGORY }),
+      });
+      const body = (await res.json().catch(() => null)) as
+        | { success?: boolean; message?: string }
+        | null;
+      setNodeTestResults((prev) => ({
+        ...prev,
+        [node.id]: {
+          ok: Boolean(res.ok && body?.success),
+          message: body?.message || (res.ok ? 'Test finished.' : 'Test failed.'),
+        },
+      }));
+    } catch {
+      setNodeTestResults((prev) => ({ ...prev, [node.id]: { ok: false, message: 'Network error while testing.' } }));
+    } finally {
+      setTestingNodeId(null);
     }
   };
 
@@ -211,6 +329,24 @@ export function AIEnginesClient({
 
   const handleEditNode = (node: GlobalNode) => {
     setEditingNodeId(node.id);
+    let protocol: TaskAiProtocol = 'OPENAI_COMPATIBLE';
+    let cleanedHeaders = node.customHeadersJson || '';
+    if (node.customHeadersJson) {
+      try {
+        const parsed = JSON.parse(node.customHeadersJson) as Record<string, string>;
+        if (parsed['x-nexus-protocol']) {
+          protocol = parsed['x-nexus-protocol'] as TaskAiProtocol;
+          delete parsed['x-nexus-protocol'];
+        }
+        cleanedHeaders = Object.keys(parsed).length > 0 ? JSON.stringify(parsed, null, 2) : '';
+      } catch {
+        // leave as-is
+      }
+    } else if (node.baseUrl.includes('api.anthropic.com')) {
+      protocol = 'ANTHROPIC';
+    } else if (node.baseUrl.includes('generativelanguage.googleapis.com')) {
+      protocol = 'GEMINI';
+    }
     setNodeForm({
       name: node.providerName,
       type: node.category,
@@ -218,6 +354,10 @@ export function AIEnginesClient({
       authKey: '',
       modelId: node.modelId,
       voiceId: node.voiceId || '',
+      authType: node.authType || 'BEARER_TOKEN',
+      authHeaderName: node.authHeaderName || '',
+      protocol,
+      customHeadersJson: cleanedHeaders,
     });
     setShowNodeModal(true);
   };
@@ -252,7 +392,7 @@ export function AIEnginesClient({
   const handleSavePipeline = async () => {
     if (!selectedOrgId) return alert('Select org first');
 
-    const toBinding = (val: string, category: 'LLM' | 'STT' | 'TTS' | 'REALTIME') => {
+    const toBinding = (val: string, category: 'LLM' | 'STT' | 'TTS' | 'REALTIME' | 'TASK_AI') => {
       if (!val) return null;
       if (val.startsWith('preset:')) {
         return { nodeType: category, presetKey: val.replace('preset:', '') };
@@ -269,11 +409,25 @@ export function AIEnginesClient({
         : null;
     };
 
+    const taskAiBinding = taskAiCustom.enabled && taskAiCustom.baseUrl.trim()
+      ? {
+          nodeType: TASK_AI_CATEGORY,
+          nodeName: taskAiCustom.name.trim() || 'Custom Task AI',
+          baseUrl: taskAiCustom.baseUrl.trim(),
+          modelId: taskAiCustom.modelId.trim() || 'default',
+          ...(taskAiCustom.apiKey.trim()
+            ? { apiKey: taskAiCustom.apiKey.trim() }
+            : { keepExistingKey: taskAiCustom.hasSavedKey }),
+          headersJson: { 'x-nexus-protocol': taskAiCustom.protocol || 'OPENAI_COMPATIBLE' },
+        }
+      : toBinding(orgPipeline.taskAi, TASK_AI_CATEGORY);
+
     const nodesToBind = [
       toBinding(orgPipeline.realtime, REALTIME_CATEGORY),
       toBinding(orgPipeline.llm, 'LLM'),
       toBinding(orgPipeline.stt, 'STT'),
       toBinding(orgPipeline.tts, 'TTS'),
+      taskAiBinding,
     ].filter(Boolean);
 
     if (nodesToBind.length === 0) return alert('Select at least one engine');
@@ -364,7 +518,7 @@ export function AIEnginesClient({
               <div>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white">Master AI Catalog</h2>
                 <p className="text-sm text-slate-500 dark:text-slate-400">
-                  Configure LLM, STT, TTS and Nexus engine nodes once, then reuse them across clients.
+                  Configure Nexus engine (Voice) and Task AI (CRM, orders, complaints, documents) nodes once, then reuse them across clients.
                 </p>
               </div>
               <div className="flex items-center gap-3">
@@ -377,7 +531,7 @@ export function AIEnginesClient({
                 <Button
                   onClick={() => {
                     setEditingNodeId(null);
-                    setNodeForm({ name: '', type: 'LLM', endpoint: '', authKey: '', modelId: '', voiceId: '' });
+                    resetNodeForm('TASK_AI');
                     setShowNodeModal(true);
                   }}
                   className="bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl py-2 px-4 flex items-center gap-2"
@@ -439,6 +593,31 @@ export function AIEnginesClient({
                           className="mt-1 rounded-lg border border-emerald-500/30 bg-emerald-600/10 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-600/20 disabled:opacity-60 dark:text-emerald-400 font-sans"
                         >
                           {testingNodeId === node.id ? 'Testing…' : 'Test engine'}
+                        </button>
+                        {nodeTestResults[node.id] && (
+                          <p
+                            role="status"
+                            className={`text-xs font-sans ${nodeTestResults[node.id].ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}
+                          >
+                            {nodeTestResults[node.id].message}
+                          </p>
+                        )}
+                      </>
+                    ) : isTaskAiCategory(node.category) ? (
+                      <>
+                        <div className="flex gap-2 truncate">
+                          <span className="text-slate-500">URL:</span> {node.baseUrl}
+                        </div>
+                        <div className="flex gap-2 truncate">
+                          <span className="text-slate-500">Model:</span> {node.modelId}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleTestTaskAiNode(node)}
+                          disabled={testingNodeId === node.id}
+                          className="mt-1 rounded-lg border border-violet-500/30 bg-violet-600/10 px-3 py-1.5 text-xs font-bold text-violet-700 hover:bg-violet-600/20 disabled:opacity-60 dark:text-violet-400 font-sans"
+                        >
+                          {testingNodeId === node.id ? 'Testing…' : 'Test Task AI'}
                         </button>
                         {nodeTestResults[node.id] && (
                           <p
@@ -516,6 +695,15 @@ export function AIEnginesClient({
                         <span className="text-emerald-600 dark:text-emerald-400 font-semibold">(used for this client&apos;s calls)</span>
                       </p>
                     )}
+                    {boundNodes.some((a) => a.nodeType === TASK_AI_CATEGORY) && (
+                      <p className="text-slate-900 dark:text-white">
+                        <span className="font-bold">{TASK_AI_LABEL}:</span>{' '}
+                        {boundNodes.find((a) => a.nodeType === TASK_AI_CATEGORY)?.nodeName}{' '}
+                        <span className="text-violet-600 dark:text-violet-400 font-semibold">
+                          ({boundNodes.find((a) => a.nodeType === TASK_AI_CATEGORY)?.modelId || 'default'})
+                        </span>
+                      </p>
+                    )}
                     {(['LLM', 'STT', 'TTS'] as const).map((t) => {
                       const n = boundNodes.find((a) => a.nodeType === t);
                       return n ? (
@@ -529,6 +717,7 @@ export function AIEnginesClient({
                     type="button"
                     onClick={() => {
                       setOrgPipeline(pipelineFromAssigned(boundNodes));
+                      setTaskAiCustom(taskAiCustomFromAssigned(boundNodes));
                       setIsEditingPipeline(true);
                     }}
                     className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2.5 px-4 rounded-lg shadow-sm"
@@ -594,6 +783,101 @@ export function AIEnginesClient({
                               : 'Choose a Nexus engine for the best voice, or pick the LLM / STT / TTS engines below.'}
                         </p>
                       </div>
+                      <div className="rounded-lg border border-violet-200 dark:border-violet-500/30 bg-violet-50/60 dark:bg-violet-500/5 p-3 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-xs font-bold text-violet-700 dark:text-violet-300">
+                            Assigned {TASK_AI_LABEL} (orders, complaints, docs, CRM)
+                          </label>
+                          <label className="flex items-center gap-1.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={taskAiCustom.enabled}
+                              onChange={(e) => setTaskAiCustom({ ...taskAiCustom, enabled: e.target.checked })}
+                              className="rounded border-violet-400 text-violet-600 focus:ring-violet-500"
+                            />
+                            Custom API for this org
+                          </label>
+                        </div>
+
+                        {!taskAiCustom.enabled ? (
+                          <select
+                            value={orgPipeline.taskAi}
+                            onChange={(e) => setOrgPipeline({ ...orgPipeline, taskAi: e.target.value })}
+                            className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-2 text-slate-900 dark:text-white"
+                          >
+                            <option value="">-- None (use Global Default Task AI) --</option>
+                            {taskAiNodes.length > 0 && (
+                              <optgroup label="Saved Task AI Nodes">
+                                {taskAiNodes.map((n) => (
+                                  <option key={n.id} value={n.id}>
+                                    {n.providerName} ({n.modelId})
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            {unusedPresets('TASK_AI', taskAiNodes).length > 0 && (
+                              <optgroup label="Available Presets (Auto-Create)">
+                                {unusedPresets('TASK_AI', taskAiNodes).map((p) => (
+                                  <option key={p.key} value={`preset:${p.key}`}>
+                                    {p.label}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                          </select>
+                        ) : (
+                          <div className="space-y-2.5">
+                            <input
+                              type="text"
+                              value={taskAiCustom.name}
+                              onChange={(e) => setTaskAiCustom({ ...taskAiCustom, name: e.target.value })}
+                              placeholder="Display name (e.g. Client FreeAI / Claude)"
+                              className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white"
+                            />
+                            <input
+                              type="url"
+                              value={taskAiCustom.baseUrl}
+                              onChange={(e) => setTaskAiCustom({ ...taskAiCustom, baseUrl: e.target.value })}
+                              placeholder="Base URL (e.g. https://www.freeai.com/api/v1)"
+                              className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+                            />
+                            <input
+                              type="text"
+                              value={taskAiCustom.modelId}
+                              onChange={(e) => setTaskAiCustom({ ...taskAiCustom, modelId: e.target.value })}
+                              placeholder="Model ID (e.g. auto/chat:free, gpt-4o-mini)"
+                              className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+                            />
+                            <input
+                              type="password"
+                              autoComplete="new-password"
+                              value={taskAiCustom.apiKey}
+                              onChange={(e) => setTaskAiCustom({ ...taskAiCustom, apiKey: e.target.value })}
+                              placeholder={
+                                taskAiCustom.hasSavedKey
+                                  ? 'Leave blank to keep saved API key'
+                                  : 'Client API Key (encrypted in DB)'
+                              }
+                              className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-sm font-mono text-slate-900 dark:text-white"
+                            />
+                            <select
+                              value={taskAiCustom.protocol}
+                              onChange={(e) =>
+                                setTaskAiCustom({ ...taskAiCustom, protocol: e.target.value as TaskAiProtocol })
+                              }
+                              className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-sm text-slate-900 dark:text-white"
+                            >
+                              <option value="OPENAI_COMPATIBLE">OpenAI-Compatible (FreeAI / GPT / Grok / Groq / DeepSeek)</option>
+                              <option value="ANTHROPIC">Anthropic Claude (/v1/messages)</option>
+                              <option value="GEMINI">Google Gemini REST (:generateContent)</option>
+                            </select>
+                          </div>
+                        )}
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Completely separate from Voice ({REALTIME_ENGINE_LABEL}). Never touches live phone calls.
+                        </p>
+                      </div>
+
                       {orgPipeline.realtime && (
                         <button
                           type="button"
@@ -757,6 +1041,9 @@ export function AIEnginesClient({
                         modelId: preset.modelId,
                         name: preset.name,
                         voiceId: preset.category === REALTIME_CATEGORY ? DEFAULT_REALTIME_VOICE : '',
+                        protocol: preset.protocol || 'OPENAI_COMPATIBLE',
+                        authType: preset.authType || 'BEARER_TOKEN',
+                        authHeaderName: preset.authHeaderName || '',
                       });
                     }
                   }}
@@ -794,6 +1081,7 @@ export function AIEnginesClient({
                   onChange={(e) => setNodeForm({ ...nodeForm, type: e.target.value })}
                   className="w-full bg-gray-50 dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-4 py-3 text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
                 >
+                  <option value={TASK_AI_CATEGORY}>{TASK_AI_LABEL} (orders, complaints, docs, CRM — non-voice)</option>
                   <option value="LLM">LLM (Language Model)</option>
                   <option value="STT">STT (Speech to Text)</option>
                   <option value="TTS">TTS (Text to Speech)</option>
@@ -853,6 +1141,69 @@ export function AIEnginesClient({
                 />
               </div>
                 </>
+              )}
+              {isTaskAi && (
+                <div className="space-y-3 rounded-lg border border-violet-200 dark:border-violet-500/30 bg-violet-50/60 dark:bg-violet-500/5 p-3">
+                  <p className="text-xs text-violet-700 dark:text-violet-300">
+                    Used strictly for <b>non-voice tasks</b> (orders, complaint routing, student docs, CRM, RAG).
+                    Voice calls on <b>{REALTIME_ENGINE_LABEL}</b> are untouched.
+                  </p>
+                  <details className="text-xs">
+                    <summary className="cursor-pointer font-bold text-violet-700 dark:text-violet-300">
+                      Advanced Protocol / Auth / Custom Headers
+                    </summary>
+                    <div className="mt-3 space-y-2.5">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Protocol</label>
+                        <select
+                          value={nodeForm.protocol}
+                          onChange={(e) => setNodeForm({ ...nodeForm, protocol: e.target.value as TaskAiProtocol })}
+                          className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-slate-900 dark:text-white"
+                        >
+                          <option value="OPENAI_COMPATIBLE">OpenAI-Compatible (FreeAI / GPT / Grok / Groq / DeepSeek / Ollama)</option>
+                          <option value="ANTHROPIC">Anthropic Claude (/v1/messages)</option>
+                          <option value="GEMINI">Google Gemini REST (:generateContent)</option>
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Auth Type</label>
+                          <select
+                            value={nodeForm.authType}
+                            onChange={(e) => setNodeForm({ ...nodeForm, authType: e.target.value })}
+                            className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 text-slate-900 dark:text-white"
+                          >
+                            <option value="BEARER_TOKEN">Bearer Token</option>
+                            <option value="API_KEY_HEADER">Custom Header</option>
+                            <option value="NONE">None (Local)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">Header Name</label>
+                          <input
+                            type="text"
+                            value={nodeForm.authHeaderName}
+                            onChange={(e) => setNodeForm({ ...nodeForm, authHeaderName: e.target.value })}
+                            placeholder="x-api-key"
+                            className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 font-mono text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-1 uppercase">
+                          Custom Headers JSON (Optional)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={nodeForm.customHeadersJson}
+                          onChange={(e) => setNodeForm({ ...nodeForm, customHeadersJson: e.target.value })}
+                          placeholder='{"HTTP-Referer":"https://nexusaicall.com"}'
+                          className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 rounded-lg px-3 py-2 font-mono text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+                  </details>
+                </div>
               )}
               <div>
                 <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1 uppercase">

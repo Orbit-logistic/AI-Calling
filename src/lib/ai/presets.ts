@@ -1,13 +1,90 @@
+export type TaskAiProtocol = 'OPENAI_COMPATIBLE' | 'ANTHROPIC' | 'GEMINI';
+
 export interface AiEnginePreset {
   key: string;
   label: string;
   name: string;
-  category: 'LLM' | 'STT' | 'TTS' | 'REALTIME';
+  category: 'LLM' | 'STT' | 'TTS' | 'REALTIME' | 'TASK_AI';
   endpoint: string;
   modelId: string;
+  protocol?: TaskAiProtocol;
+  authType?: 'BEARER_TOKEN' | 'API_KEY_HEADER' | 'NONE';
+  authHeaderName?: string;
 }
 
 export const AI_ENGINE_PRESETS: AiEnginePreset[] = [
+  {
+    key: 'task_freeai',
+    label: 'FreeAI (OpenAI-compatible, Free)',
+    name: 'FreeAI Task AI',
+    category: 'TASK_AI',
+    endpoint: 'https://www.freeai.com/api/v1',
+    modelId: 'auto/chat:free',
+    protocol: 'OPENAI_COMPATIBLE',
+    authType: 'BEARER_TOKEN',
+  },
+  {
+    key: 'task_openai',
+    label: 'OpenAI GPT (Task AI)',
+    name: 'OpenAI GPT Task AI',
+    category: 'TASK_AI',
+    endpoint: 'https://api.openai.com/v1',
+    modelId: 'gpt-4o-mini',
+    protocol: 'OPENAI_COMPATIBLE',
+    authType: 'BEARER_TOKEN',
+  },
+  {
+    key: 'task_claude',
+    label: 'Anthropic Claude (Task AI)',
+    name: 'Anthropic Claude Task AI',
+    category: 'TASK_AI',
+    endpoint: 'https://api.anthropic.com/v1',
+    modelId: 'claude-3-5-sonnet-latest',
+    protocol: 'ANTHROPIC',
+    authType: 'API_KEY_HEADER',
+    authHeaderName: 'x-api-key',
+  },
+  {
+    key: 'task_grok',
+    label: 'xAI Grok (Task AI)',
+    name: 'xAI Grok Task AI',
+    category: 'TASK_AI',
+    endpoint: 'https://api.x.ai/v1',
+    modelId: 'grok-3-mini',
+    protocol: 'OPENAI_COMPATIBLE',
+    authType: 'BEARER_TOKEN',
+  },
+  {
+    key: 'task_groq',
+    label: 'Groq (Task AI, Fast)',
+    name: 'Groq Task AI',
+    category: 'TASK_AI',
+    endpoint: 'https://api.groq.com/openai/v1',
+    modelId: 'llama-3.3-70b-versatile',
+    protocol: 'OPENAI_COMPATIBLE',
+    authType: 'BEARER_TOKEN',
+  },
+  {
+    key: 'task_gemini',
+    label: 'Google Gemini REST (Task AI)',
+    name: 'Gemini REST Task AI',
+    category: 'TASK_AI',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta',
+    modelId: 'gemini-2.5-flash',
+    protocol: 'GEMINI',
+    authType: 'API_KEY_HEADER',
+    authHeaderName: 'x-goog-api-key',
+  },
+  {
+    key: 'task_deepseek',
+    label: 'DeepSeek (Task AI)',
+    name: 'DeepSeek Task AI',
+    category: 'TASK_AI',
+    endpoint: 'https://api.deepseek.com/v1',
+    modelId: 'deepseek-chat',
+    protocol: 'OPENAI_COMPATIBLE',
+    authType: 'BEARER_TOKEN',
+  },
   {
     key: 'nexus_engine',
     label: 'Nexus engine (realtime, best quality)',
