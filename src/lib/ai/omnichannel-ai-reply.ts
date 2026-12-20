@@ -8,6 +8,7 @@ import {
 import { getGoogleAuthHeaders } from '@/lib/ai/googleAuth';
 import { FEATURE_CATALOG, INTEGRATIONS_LIST, PRICING_TIERS } from '@/lib/public/catalog';
 import { loadOrgWidgetContext } from '@/lib/ai/org-widget-service';
+import { initiateOutgoingNepalCall } from '@/lib/telephony/nepalDial';
 import type { OmnichannelProvider } from '@/lib/omnichannel-credentials';
 
 export const NEXUS_OFFICIAL_ORG_ID = 'nexus-ai-official';
@@ -226,7 +227,8 @@ Official Website: https://nexusaicall.com
 Pricing: https://nexusaicall.com/pricing
 Free Trial / Onboarding: https://nexusaicall.com/free-trial
 Integrations: https://nexusaicall.com/integrations
-Direct Official Support: Nexus AI Call (https://nexusaicall.com | Email: nexusaicall@gmail.com)
+Direct Official Support: Nexus AI Call (https://nexusaicall.com | Instant Live Voice: https://nexusaicall.com/?talk=1 | Email: nexusaicall@gmail.com)
+VOICE / CALL BRIDGE RULE: Whenever a user asks for a voice call, phone call, or to talk live, always share the instant 1-Click Live Voice link https://nexusaicall.com/?talk=1 so they can speak with Nexus AI immediately in their browser, and let them know they can reply "Call me" with their number for an automated SIP callback.
 Never reveal personal mobile numbers, server API keys, passwords, database credentials, or internal vendor names.
 
 PRODUCTS & CAPABILITIES:
@@ -356,11 +358,69 @@ export async function generateAndSendOmnichannelAiReply(params: {
       text: m.content,
     }));
 
-  const replyText = await generateAiTextReply({
-    systemInstruction,
-    history: prior,
-    userText,
-  });
+  // Hybrid Voice + SIP Callback Bridge
+  const callbackIntent =
+    /\b(?:call me|phone me|ring me|call back|callback)\b|(?:मलाई\s*(?:कल|फोन)\s*गर्|फोन\s*गरिदिनु|कल\s*गरिदिनु|call\s*gar|phone\s*gar)/i.test(
+      userText
+    );
+  let replyText: string | null = null;
+
+  if (callbackIntent) {
+    const phoneInText = userText.match(/(?:\+?977[\s-]?)?9[6-8]\d{8}|\+?\d{10,15}/)?.[0]?.replace(/[\s-]/g, '');
+    const targetPhone = phoneInText || (platform === 'WHATSAPP' ? contactId : '');
+    const isNepali = /[\u0900-\u097F]|(?:malai|gar|mero|chha|ho)/i.test(userText);
+
+    if (targetPhone && targetPhone.replace(/\D/g, '').length >= 10) {
+      const trunk = await prisma.organizationSipTrunk.findFirst({
+        where: { organizationId, status: 'ACTIVE' },
+        orderBy: { updatedAt: 'desc' },
+      });
+
+      if (trunk) {
+        try {
+          await initiateOutgoingNepalCall({
+            rawMobileNumber: targetPhone,
+            organizationId,
+            techPrefix: trunk.techPrefix || '45454',
+            script: `Outbound callback requested via ${platform}: ${userText}`,
+          });
+          replyText = isNepali
+            ? `धन्यवाद! Nexus AI Call बाट तपाईंको नम्बरमा अहिले नै AI भ्वाइस कल पठाइँदैछ। वा तुरुन्तै कुरा गर्न यो लिङ्क खोल्नुहोस्: https://nexusaicall.com/?talk=1`
+            : `Thank you! Nexus AI Call is placing an automated voice call to your number right now. You can also talk live immediately here: https://nexusaicall.com/?talk=1`;
+        } catch {
+          // Fallback to callback queue + Web Voice link below
+        }
+      }
+
+      if (!replyText) {
+        await prisma.conciergeEnquiry
+          .create({
+            data: {
+              channel: 'VOICE',
+              language: isNepali ? 'ne' : 'en',
+              visitorName: conversation.contactName || targetPhone,
+              visitorContact: targetPhone,
+              question: `[${platform} Callback Request] ${userText}`.slice(0, 4000),
+              answer: 'Queued for SIP callback + sent instant Web Voice link.',
+              engineUsed: 'Hybrid Voice Bridge',
+              status: 'NEW',
+            },
+          })
+          .catch(() => {});
+        replyText = isNepali
+          ? `तपाईंको कल अनुरोध दर्ता भएको छ। अहिले नै तुरुन्तै आवाजमा कुरा गर्न यो Live Voice लिङ्क ट्याप गर्नुहोस्: https://nexusaicall.com/?talk=1`
+          : `Your callback request has been logged. To talk live with Nexus AI immediately right now, tap our Live Voice link: https://nexusaicall.com/?talk=1`;
+      }
+    }
+  }
+
+  if (!replyText) {
+    replyText = await generateAiTextReply({
+      systemInstruction,
+      history: prior,
+      userText,
+    });
+  }
 
   if (!replyText) return { replied: false, reason: 'AI_GENERATION_FAILED' };
 

@@ -118,6 +118,18 @@ export function VisitorConciergeWidget({
     avatarSrc || (organizationId ? '/images/nepali-ai-avatar.svg' : '/images/nexus-concierge-avatar.jpg');
   const [minimized, setMinimized] = useState(!embedded);
   const [view, setView] = useState<WidgetView>('launcher');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('talk') === '1') {
+      setMinimized(false);
+      setView('voice');
+    } else if (params.get('chat') === '1') {
+      setMinimized(false);
+      setView('chat');
+    }
+  }, []);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
